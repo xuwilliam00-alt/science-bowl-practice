@@ -1,0 +1,185 @@
+# Science Bowl Practice (React + Vite + TypeScript)
+
+Science Bowl trainer: bot/practice/room play, per-subject 0-10 ratings with subject-specific placement tests, weakness profile, AI explanations, PDF/text packet scanning for all subjects, and a password screen.
+
+```bash
+npm install
+npm run set-password -- "your long passphrase"   # optional site password
+npm run dev      # local
+npm run build    # dist/
+```
+
+- **AI:** Groq (`openai/gpt-oss-120b`; change `GROQ_MODEL` in `worker/wrangler.toml`, or `MODEL` in `src/platform.ts` for direct mode). Recommended: deploy `worker/` (Cloudflare Worker) so the key stays on the server, then set the repo variable `AI_PROXY_URL` (see worker/wrangler.toml). Without a proxy, each user pastes their own key on the Home screen. Never bake a key into the build.
+- **Moderator tools** (code word in `src/App.tsx`): enable subjects, scan packets in the background, download `bank.json` and commit it to `public/bank.json` so everyone gets the questions.
+- **Password screen** (`src/Gate.tsx`): a client-side check. It keeps casual visitors out but cannot protect anything a determined person can read from the site's code.
+- **Deploy:** `.github/workflows/deploy.yml` publishes to GitHub Pages on every push to `main`.
+
+- **Team games:** `worker/room.ts` is a Durable Object (one per room code) that runs seats, captains, clocks, buzz order, scoring and chat. Redeploy the Worker with `npx wrangler deploy` after pulling changes.
+- **Question rules (team games):** in the lobby, at the break, or while paused, a captain can propose where questions come from (AI / uploaded packets / both, subjects, source, year/set, round, difficulty range). The other captain accepts, declines, or proposes the same thing. The host's browser picks the questions; if no uploaded question fits, an AI-written one (🤖) is used.
+- **Accounts and friends:** `worker/accounts.ts` is a second Durable Object (SQLite storage, nothing extra to create). It stores usernames with PBKDF2-hashed passwords, 30-day sessions, each player's saved ratings/stats, friend requests and room invites. Sign-in needs the Worker (`AI_PROXY_URL`). There is no password recovery. Team games don't verify that a room name belongs to an account.
+- **Updating the Worker:** `cd worker && npx wrangler deploy`. The first deploy after this change runs migration `v2` (adds the accounts store). No new secrets are needed.
+- **Scanning many packets:** in Moderator tools, pick any number of files or a whole folder and scanning starts immediately in the background (files are opened one at a time, so hundreds are fine). The AI request count adapts to rate limits (set the maximum with "Speed"). Packets already scanned are skipped on the next pick; ones that had problems are retried. Keep the tab open until it finishes, then download `bank.json`.
+
+## Energy subject
+Energy is a sixth subject (like Biology, Chemistry and Earth & Space it is visible to moderators; turn it on under Moderator tools > Subjects). It has its own 0-10 rating, placement test, bot rating, filters and statistics. Packet scans put energy-resources questions (fossil fuels, nuclear, solar, wind, batteries, the grid…) there, and the AI can write Energy questions. The old ⚡ energy flag is gone: every question with a difficulty rating counts toward ratings. Re-scan packets to move older Energy-labelled questions out of Math/Physics.
+
+## Exponents and subscripts
+PDFs lose superscripts, so a variable written `x2`, `w2` or `y2` is shown as an exponent (x², w², y²) in every subject except Chemistry. Only a lone lowercase letter followed by a digit 2-9 is changed, so formulas such as H2O or CO2 are not touched. In Chemistry the digit could be a subscript, an ion charge or an exponent, so Moderator tools > Rate question difficulty > **Fix chemistry notation** asks the AI to decide and rewrite it in LaTeX (a rewrite is discarded if it changes anything but the formatting). Fixed text is saved in this browser and included in **Download everything**. Each question keeps its original id, so ratings stay attached.
+
+## Question files
+Every readable `.json` question file in `public/` (any subfolder) is loaded automatically. A file may be an array of questions, `{"qs":[...]}` or `{"questions":[...]}`. Unreadable files are listed under Moderator tools and in the Question database. Each question can carry flags: `energy`, `gs` (General Science, reclassified into a normal subject), accepted answers (`ax`, `bx`) and do-not-accept answers (`nx`, `bnx`).
+
+Math, chemistry and physics are written in LaTeX inside `$...$` and drawn with KaTeX (including `\ce{...}` chemistry).
+
+## Miscellaneous questions
+General Science questions, and any question that fits none of the subjects (it spans several or tests general scientific knowledge), are **Miscellaneous**. They have no difficulty rating, never appear in practice, bot games, placement tests, rooms or ratings, and can only be seen in the **Question database** (Subject filter > Miscellaneous). In `bank.json` they keep their original subject in `sub` and carry `"misc": true` (and `"gs": true` if the packet called them General Science), with no `d`/`dr`. New packet scans flag them automatically; for questions already in the bank, run **Rate question difficulty** (the AI flags Miscellaneous ones instead of rating them).
+
+## Difficulty ratings
+Concept level counts as well as difficulty of execution. In skill-based subjects (math, physics, chemistry/energy calculation) regionals questions top out around difficult single-variable calculus, so a question needing a concept beyond that (multivariable calculus, linear algebra, hyperspheres, Lagrangian mechanics...) is rated above 5 even if simple: easier ones just above 5 (about 5.2-6), harder ones higher. In knowledge-based subjects (biology, earth and space) an advanced concept means an obscure fact, rated by how little-known it is. The wording lives in `RUBRIC` in `src/engine.ts`. Ratings already saved in a browser are not silently changed when the rubric is updated. To apply the current scale to those questions, use **Delete all saved ratings** and then run **Rate the unrated**; this recalculates them with the current rubric.
+
+Moderator tools > Rate question difficulty asks the AI to rate every question on the current 0-10 scale (20 per request, saved as it goes, pauses 1 minute on a Groq rate limit). Ratings are stored locally by question id; use Download everything to publish them in a `public/*.json` file.
+
+## v41 changes
+- **Bot-at-your-rating indicator:** after a toss-up, the blue marker shows where a bot rated like you would have buzzed, and a line states the chance that bot answers it correctly (from its rating versus the question's difficulty; multiple choice never goes below 25%). If the question is well above your rating the marker is where it would have buzzed *if it knew the answer*.
+- **Practice setup:** Subjects is a dropdown with check boxes, so several subjects can be practiced at once.
+- **Rating:** a miss now costs less as confidence grows, and less still when the question is harder than your rating (`missKeep` in `src/engine.ts`: at full confidence about 30% of the old loss at your level, about 10% for a question 2+ points above you). Gains are unchanged.
+- **Buzz-time scatterplot:** outliers (beyond 1.5 x IQR of the residuals) are drawn as x and left out of the regression line, r and r-squared.
+
+## Bots
+A bot never buzzes before the earliest realistic point of a question (after the last number or formula, or after the choices for "which of the following"). The AI marks that point for each question (gray marker); without it a text rule is used. Stronger bots buzz closer to that point; knowledge decides whether they can answer at all.
+
+## Moderator mode, database browsing and practice setup
+- **Moderator mode:** entering the code word under Moderator tools turns moderator mode on for the tab session (Home shows a button to exit it). Everyone else only sees Math and Physics: Biology, Chemistry and Earth & Space questions, ratings and filters are hidden. Moderators choose which subjects they use under Moderator tools.
+- **Edit database titles:** Moderator tools > "Edit how the question database looks" changes the source, year, set and round shown for a packet, or renames a source on every packet. Edits work at once in this browser; **Download everything** includes them (`meta`) so a published `public/*.json` shows them to everyone.
+- **Question database:** "Browse questions" lists individual questions, 5 per page, sorted by difficulty (easiest or hardest first, or packet order) with subject, difficulty, source, year/set and round labels. Filter by source, year, round, subject, type and a difficulty range. The answer and bonus stay folded until opened.
+- **Practice setup:** Home > "Practice setup" practices (or plays the bot on) exactly the questions you filter to, in random or packet order.
+
+## End match, statistics, difficulty precision
+- **End match:** practice and bot games have an "End match" button. It stops the game and shows a summary (score, correct, negs and each subject's rating change). The match is already saved in History.
+- **Statistics:** Home > Statistics shows graphs of the questions you have gathered: questions by subject, the difficulty distribution (overall and split by subject), and mean difficulty by subject. A source picker limits every graph to one source, and a table compares sources. Your own game stats stay under History.
+- **Difficulty** is stored and shown to the nearest thousandth (e.g. 3.250). Re-rating asks the AI for three decimals.
+
+## Design
+The look follows the Game Hub's "craft tabletop" style: warm paper with a dot grid, tactile buttons, Newsreader serif for headings, JetBrains Mono for small labels, and **Literata** for question text (a serif made for reading on screens, set larger with open line spacing).
+
+- **Light and dark mode:** the sun/moon button in the header flips between them; Settings > Appearance offers Auto (follows the device), Light and Dark.
+- **Themes:** Parchment, Slate pine and Kyoto washi each have a light and a dark version. Settings > Appearance > Theme opens the picker, where **Add theme** lets you choose paper, ink and accent colors for light and for dark mode (everything else is worked out from them, with a contrast warning). Added themes are saved in this browser and can be edited or deleted.
+- **Settings** is a button in the header (practice, bot, appearance, AI connection). Built-in palettes live in `src/design.css`; added themes are handled in `src/platform.ts` and the picker in `src/settings.tsx`.
+- **Moderator tools** use two even columns of matched cards (subjects/publish, scan/rate, public files/clear, titles/notes) under a row of totals.
+
+## v24: math text rebuilt as LaTeX
+`public/bank.json` was run through a conservative converter (Math, Physics, Energy and Earth & Space; Chemistry and Biology untouched):
+- Bracketed "read as" descriptions (`[x squared plus 1 over y]`) are parsed and the garbled written expression next to them is replaced by `$...$` LaTeX, only when its characters match the description. The bracket stays.
+- Choices whose figure was lost but that have a description are rebuilt from the description.
+- "the fraction with numerator ... and denominator ..." becomes `\frac{...}{...}`; 2-by-2 matrix descriptions become `pmatrix`.
+- Flattened exponents (`x4`, `81x2`, `(x - 3)3`, `6.0 x 1012`) and `√` become `x^{4}` etc. in Math only (Physics digits can be subscripts).
+- Left as written when ambiguous (stacked fractions flattened into one line, `x12`, "the quantity x plus four cubed", expressions missing from the source, unclear radical extent).
+- Every changed question keeps its id (`k` holds the id of its original text) so saved ratings stay attached, and carries a "Formatting fixed" note for moderators. `topic` is unchanged.
+
+## v25
+- Confidence is 0% until the placement test is taken and reaches ~100% after 40-50 rated questions.
+- Speed, tiers and "buzzed at" are measured from the earliest realistic buzz point (negative = before it, always Lightning/Fast). "% of the question" counts the choices.
+- Pause button in practice and bot matches. Blue marker = where a bot rated like you would have buzzed.
+- Placement results sit about 0.15 below true level (PLACE_SHIFT in engine.ts); AI questions show true vs placement difficulty to moderators.
+- AI questions are rated against the rubric twice, replaced when off-level, and bonuses are checked/rewritten to stand alone. They live only in the "AI Generated" source.
+- Moderators: Edit question after any single-player question (text, choices, answers, accepted/rejected, difficulty, earliest buzz point), then Update in database / Upload to AI Generated.
+- Moderator tools: reports are stored on the server; reset a player's subject rating. Needs the updated worker (optional MOD_CODE secret, default code word unchanged).
+- Resume match lives in the top bar. Scatterplot only in Statistics, with r, r^2 and the LaTeX regression.
+
+## v26
+- Earliest realistic buzz point for multiple choice: W -> after W is read, X -> after X, Y or Z -> right after Y (before Z). "Identify all of the following ... statements" questions: after everything is read.
+- Questions whose choices were only inside the text (no choices list) now load as multiple choice.
+- Bot matches prefer questions you have not played (tracked in this browser, seeded from your history); played ones return oldest first.
+- Bonus right/wrong moves your rating (never the time taken). Being outbuzzed by a bot that was right costs a small amount, only when someone rated like you should have buzzed first.
+- Wrong interrupts vs the bot are labelled "the bot gets 4 points" instead of a neg. Typing time grows with answer length/formulas. Placement: 10 seconds to buzz after the read.
+- Reports are saved in the browser first, then sent to the server. Space bar works in editors. Database: "Edit question" (toss-up + bonus). Mod tools grouped into collapsible sections.
+
+## v28
+- Toss-ups and bonuses have separate difficulties. `bd` (optional, 0-10) is the bonus difficulty; when missing it equals the toss-up's `d`. Bonus rating changes use `bd`, the bonus card shows it, the editor and database show/edit it, and AI generation, calibration and re-rating now rate each separately.
+
+## v29
+- Short-answer questions that list items ("Order the following three ions ...: 1) ...; 2) ...; 3) ...", "Identify all of the following ...") are shown and read like multiple choice, one item per line, but you still buzz in and type the answer. Same for bonuses. The earliest realistic buzz point is after the last item. (Detected at load as `items` / `bitems`; nothing in bank.json changes.)
+- Questions whose answer is a letter like "X) ..." but whose choices were only in the text now load as true multiple choice.
+
+## v31
+- Moderator tools: reported questions can be edited (full question editor) and then dismissed in place.
+- Blue "bot at your rating" marker is now deterministic: shown wherever the question is at or below your rating, and only omitted (with the reason) when it is above it.
+
+## v32
+- Questions asking for the coordinates of an intercept reject a bare number (or "x = 3"); an ordered pair is required.
+
+## v33
+- Bot matches: an orange marker shows where the bot actually buzzed (legend says "the bot did not buzz in" when it stayed quiet).
+
+## v34
+- Scoreboard: a wrong interrupt now counts in the Neg column of whoever made it (you or the bot) and is marked "neg" in that question's log cell; against a bot the other side still gets +4.
+
+## v36
+- Moderators can switch subjects on or restrict them for specific usernames (Moderator tools > Players > Subject access for accounts). Stored on the server; applied when that player signs in or reloads. Needs the updated worker.
+- Typed-answer time now scales both ways: short answers get less time (a one-character answer about half the base), long answers and formulas more.
+
+## v37
+- Explanations (and any other text) now render LaTeX reliably: \(..\), \[..\], \begin{equation}, doubled backslashes, and bare commands like \frac{1}{2} outside dollar signs are all converted; a stray or currency "$" no longer swallows text; \degree / \SI style macros work. Explanation prompts no longer show the AI JSON-style doubled backslashes (src/texnorm.ts).
+
+## v38
+- The app now says regionals questions are typically difficulty 3 to 5 and nationals 5.5 to 7.5 (home page, rating tool text, and the level names shown for a rating: 4–4.5 is "Strong regionals", 4.5–5.5 is "Nationals hopeful").
+
+## v42 changes
+
+- **Moderator tools now have tabs** along the top (Overview, Scan & rate, Duplicates, Database, Reports, Players, Publish). Only one section shows at a time, so there is far less scrolling. The Overview tab has the stats and shortcut tiles. The last tab you used is remembered.
+- **New: Duplicates tab** (Find and merge duplicates). Scans for nearly identical questions (adjustable threshold, default 85%; numbers, answers, question type and subject must agree). For each group you pick the wording to keep, which copies to merge in, and how the merged rating is worked out (average, median, hardest, easiest, keeper's own, or a custom number). Options to combine accepted answers and fill in a missing bonus. "Not duplicates" and "Skip" are remembered. A bulk option merges every group at or above a chosen similarity.
+- **Merge history** lists recent merges with Undo / Undo all.
+- Merges are saved in this browser. To make them permanent for everyone, use **Publish → Download everything** and replace the published .json (delete older .json files). Exports now include a `removed` list so older files can't bring merged-away questions back.
+
+## v43 changes: moderator accounts
+
+- The shared code word is gone from the server. Moderator tools now require a **moderator account**; the Worker checks this on every moderator action (reports, subject access, player resets, promoting moderators).
+- Moderator accounts show a gold ★ next to their name (header, friends, invites, team rooms and chat) and can do everything a normal account can.
+- **First moderator:** create the account on the site, then in `worker/wrangler.toml` set `MOD_USERS = "yourusername"` (comma separated for several) and redeploy the Worker (`npx wrangler deploy`). Those accounts can then promote or remove others in Moderator tools → Players → Moderator accounts.
+- Without the Cloudflare server (local-only use) the old code word is still used as a fallback; that is not secure.
+- Note: question edits, merges and rating changes still happen in the moderator's browser until they download and publish the .json, which is protected by your GitHub login, not by this app.
+
+## v44 changes: placement test lengths
+
+- Choosing "Take placement test" (or "Retake") now asks for a length: **Express** (5 questions), **Rapid** (10) or **Full** (20). The old adaptive "stop early" rule is gone; the test always runs the chosen length.
+- Confidence after placement depends on length and on how informative the answers were: about 20% (Express), 33% (Rapid) and 50% (Full) on average, reaching roughly 38-65% for a Full test, never above 70%. A tighter final estimate (right and wrong answers that bracket your level) earns more; lots of "I don't know"s or lopsided results earn less.
+- The stored question count is set so the confidence you see matches, so later practice builds on it the same way as before. The result screen and History show the confidence.
+- Code: `placeConf` / `nForConf` / `PLACE_TIERS` in `src/engine.ts`.
+
+## v45 changes
+
+- Online team games: a neg no longer costs the negging team 4 points. The other team simply gets +4 (the neg is still counted in the player's Neg column with 0 points). Overturned negs (answer later ruled correct) are reversed accordingly. This is in `worker/room.ts`, so redeploy the Worker.
+
+## v46 changes
+
+- Online team game: **Captain controls now sit below the chat**. **@pings work**: `@yourname`, `@A-1`, `@A-C` / `@A-Captain`, `@all`, `@everyone` and `@here` highlight the message (gold bar), play a short beep, and add a red badge on the other chat tab. You are never pinged by your own message. **Emoji** button next to the chat box, and `:)`, `:D`, `<3`, `:fire:`, `:brain:`, `:gg:`, `:clap:`, `:lol:`, `:ok:` turn into emoji.
+- **Spacebar buzzes** everywhere (practice, vs bot, online) even if a button was clicked last; releasing space no longer "clicks" the focused button.
+- A pill above each question says **Toss-up / Bonus · Multiple choice / Short answer** in practice, vs bot and online.
+- Client-only change: no Worker redeploy needed.
+
+## v47 changes
+
+- A correct toss-up is now clearly confirmed before the bonus: solo and vs-bot show "✅ Correct! The answer is … +4" and wait about 2 seconds before the bonus starts. In online team games a green banner ("✅ Name got the toss-up right! Answer: …") shows during the pause and stays through the bonus; misses and negs show a red ❌ line. Client-only change.
+
+## v48 changes
+
+- Online team games: the time you get to answer after buzzing now depends on how long the answer is, from 2 seconds up. Typed answers: about 2.5 s for a one-character answer, 3 s for "Au", 7 s for "mitochondria", up to 10 s for a long answer (+2 s for formulas); picking a lettered choice: 2 to 5 s. The same scale applies to the captain's typed bonus answer. The timer is shown on the typing box. Changes are in `worker/room.ts` (`answerSecs`) and `src/team.tsx`, so redeploy the Worker.
+
+## v49 changes
+
+- Online team game: the player table was redesigned. Each team has a colored header (name, bonus points, big team total), players have a seat badge (C = captain, 1-4) and you are highlighted. Client-only change (`src/team.tsx`, `src/design.css`).
+
+## v50 changes (online team games)
+
+Redeploy the Worker (`cd worker && npx wrangler deploy`) — `worker/room.ts` changed a lot.
+
+- **Online play changes your ratings.** When a question is finished (after challenges/replacements), each player's browser updates *their own* ratings: toss-up buzzes (right, wrong, neg, timeouts, speed) and, for captains, the bonus — same formulas as solo play, for rated questions only. Reported questions don't count (and a rating change already applied is reversed on report). Each player's **average rating over their rated subjects** (★) shows next to their name on the scoreboard, seats, chat and recap.
+- **Tabs:** *Game* (scoreboard, question, chat, captain controls, toss-up panel and report buttons), *Scoreboard* (full player table, score by period, subject breakdown), *Question log* (every question, rulings, challenges, bonus, report buttons), *Rules & timing* (question rules, timing proposals, game format), and *Match recap* once the game ends.
+- **Chat auto-scrolls** to new messages (checkbox to turn it off; remembered).
+- **Reporting in online play:** during a bonus the toss-up is shown beside it with a report button; after a question ends you can report toss-up or bonus, and any earlier question from the log. Reports go to the moderator list like solo reports.
+- **Captain-agreed timing:** between questions, toss-up → bonus, bonus answer time, buzz window and break length — one captain proposes, the other accepts (or both propose the same).
+- **Periods:** halves, thirds, quarters, fifths, sixths (host picks in the lobby, plus minutes per period).
+- **Clock:** keeps running between questions unless fewer than 2:00 remain in the period; it stops the moment a challenge is made and restarts when the AI rules (also stopped during replacement searches).
+- **Team names:** a captain can rename their own team at any time.
+- **Match recap** after the game: final score, period scores, team stats, subject breakdown, top scorer, your rating changes, and "Play again" for the host.
+- Fixes: the toss-up answer in the green banner no longer reads "undefined"; misses/negs are logged again so they can be challenged (a v45 comment had swallowed that line); the solo "Report this question" rating reversal no longer throws on an undefined `user`.
