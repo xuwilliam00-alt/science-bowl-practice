@@ -1,0 +1,34 @@
+name = "buzzer-lab-ai"
+main = "index.ts"
+compatibility_date = "2025-06-01"
+
+[vars]
+# Origins (scheme + host, no path, no trailing slash) allowed to call this Worker. Change YOURNAME.
+ALLOWED_ORIGINS = "https://xuwilliam00-alt.github.io,http://localhost:5173"
+# Gemini model used for questions, explanations, challenge reviews and question fixing (see ai.google.dev/gemini-api/docs/models).
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+# Up to three Gemini keys (secrets GEMINI_API_KEY, GEMINI_API_KEY_2, GEMINI_API_KEY_3) and two Groq keys (GROQ_API_KEY, GROQ_API_KEY_2). Requests rotate between the keys, and a key that is rate-limited rests for a minute.
+# Every Gemini key is tried on gemini-3.5-flash-lite first, then on gemini-3.1-flash-lite, then Groq (gpt-oss-120b). GEMINI_MODEL is no longer needed.
+# Usernames that are moderators (comma separated, no spaces needed). Make the account first on the site, then list it here and redeploy.
+# These accounts can also make other accounts moderators from Moderator tools.
+MOD_USERS = "SillyBilly"
+# AI providers: set GEMINI_API_KEY and/or GROQ_API_KEY (Groq runs openai/gpt-oss-120b). AI_PROVIDER = "auto" (default: Gemini first, Groq as backup), "gemini" or "groq". PDF recovery needs Gemini.
+# Secrets (set with `npx wrangler secret put`): GEMINI_API_KEY, GROQ_API_KEY, ACCESS_CODE, and optionally DRIVE_API_KEY (a Google API key with the Drive API enabled; lets moderators point "Recover from PDF" at a whole shared folder)
+
+# Live team games: one Durable Object per room code.
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+# Accounts, friends and saved profiles: one Durable Object with built-in SQLite storage (nothing else to create).
+[[durable_objects.bindings]]
+name = "ACCOUNTS"
+class_name = "Accounts"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Accounts"]

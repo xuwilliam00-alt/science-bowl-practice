@@ -1,0 +1,330 @@
+// One Durable Object holds every account (SQLite-backed, so no separate database to set up).
+// Handles: sign-up / login / sessions, saving each player's profile, friend requests, and room invites.
+const enc = new TextEncoder()
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('')
+const rand = (n: number) => hex(crypto.getRandomValues(new Uint8Array(n)))
+const same = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0 }
+const ITER = 100000 // the most PBKDF2 iterations Workers allow
+async function pbkdf2(pw: string, saltHex: string) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits'])
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: Uint8Array.from(saltHex.match(/../g)!.map(h => parseInt(h, 16))), iterations: ITER, hash: 'SHA-256' }, k, 256))
+}
+const sha = async (s: string) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
+import { gemini } from './gemini'
+const HOUR = 3600000, UNUSED_MS = 30 * 86400000, MAX_GUEST_HOURS = 24, MAX_GUEST_CODES = 500 // a guest code never redeemed within 30 days stops working
+const DAY = 86400000, ONLINE = 45000, MAX_USERS = 5000, MAX_FRIENDS = 100, MAX_PENDING = 50, MAX_PROFILE = 400000
+class Fail extends Error { constructor(public status: number, msg: string) { super(msg) } }
+const uname = (v: any) => String(v ?? '').trim().toLowerCase()
+const validName = (u: string) => /^[a-z0-9_]{3,20}$/.test(u)
+
+/** Weeks start on Monday (UTC). */
+const weekId = (t: number) => Math.floor((t - 4 * 864e5) / (7 * 864e5))
+const confO = (n: number) => Math.min(1, 1.02 * (1 - Math.exp(-Math.max(0, n) / 11)))
+/** Overall rating: the same confidence-weighted cube mean the app shows. */
+const overall = (p: any): number | null => { let a = 0, w = 0; for (const k of Object.keys(p?.diag || {})) { const c = confO(p.n?.[k] || 0); if (!p.diag[k] || c <= 0) continue; const c2 = c * c, r = Math.max(0, p.r?.[k] ?? 5); a += r ** 3 * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
+/** Just what the friends screen needs from a profile. */
+const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: p?.diag || {}, st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
+export class Accounts {
+  sql: any
+  constructor(public state: any, public env: any) {
+    this.sql = state.storage.sql
+    for (const q of [
+      `CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT, hash TEXT, created INTEGER, seen INTEGER DEFAULT 0, profile TEXT, fails INTEGER DEFAULT 0, lock INTEGER DEFAULT 0)`,
+      `CREATE TABLE IF NOT EXISTS sessions(th TEXT PRIMARY KEY, name TEXT, exp INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS friends(a TEXT, b TEXT, status TEXT, PRIMARY KEY(a, b))`,
+      `CREATE TABLE IF NOT EXISTS access(name TEXT PRIMARY KEY, data TEXT)`,
+      `CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, ts INTEGER, data TEXT)`,
+      `CREATE TABLE IF NOT EXISTS hiddenq(qkey TEXT PRIMARY KEY, by TEXT, ts INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS guestcodes(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT UNIQUE, code TEXT, hours REAL, label TEXT, by TEXT, created INTEGER, first INTEGER DEFAULT 0, exp INTEGER DEFAULT 0, off INTEGER DEFAULT 0)`,
+      `CREATE TABLE IF NOT EXISTS reportlog(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, who TEXT, kind TEXT, rid TEXT, text TEXT)`,
+      `CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)`,
+      `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
+      `CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY AUTOINCREMENT, frm TEXT, too TEXT, room TEXT, ts INTEGER)`,
+    ]) this.sql.exec(q)
+    try { this.sql.exec('ALTER TABLE users ADD COLUMN mod INTEGER DEFAULT 0') } catch { /* column already there */ }
+    try { this.sql.exec('ALTER TABLE users ADD COLUMN off INTEGER DEFAULT 0') } catch { /* column already there */ } // 1 = deactivated by a moderator
+  }
+  log(who: string, kind: string, rid: string, text: string) { try { this.run('INSERT INTO reportlog(ts, who, kind, rid, text) VALUES(?,?,?,?,?)', Date.now(), who, kind.slice(0, 30), rid.slice(0, 40), text.slice(0, 600)); if (this.one('SELECT COUNT(*) AS n FROM reportlog').n > 3000) this.run('DELETE FROM reportlog WHERE id IN (SELECT id FROM reportlog ORDER BY id LIMIT 500)') } catch { /* the log is best-effort */ } }
+  rows(q: string, ...b: any[]): any[] { return this.sql.exec(q, ...b).toArray() }
+  one(q: string, ...b: any[]): any { return this.rows(q, ...b)[0] }
+  run(q: string, ...b: any[]) { this.sql.exec(q, ...b) }
+
+  async fetch(req: Request): Promise<Response> {
+    const path = new URL(req.url).pathname.replace(/^\/api\//, '')
+    try {
+      let b: any = {}; try { b = await req.json() } catch { /* no body */ }
+      return new Response(JSON.stringify(await this.route(path, b || {}, req.headers.get('authorization') || '')), { headers: { 'content-type': 'application/json' } })
+    } catch (e: any) {
+      if (!(e instanceof Fail)) console.error('accounts', path, e?.stack || e)
+      const f = e instanceof Fail ? e : new Fail(500, 'Server error in ' + path + ': ' + String(e?.message || e).slice(0, 220))
+      return new Response(JSON.stringify({ error: f.message }), { status: f.status, headers: { 'content-type': 'application/json' } })
+    }
+  }
+  async session(name: string) {
+    const t = rand(32); this.run('DELETE FROM sessions WHERE exp < ?', Date.now())
+    this.run('INSERT INTO sessions VALUES(?,?,?)', await sha(t), name, Date.now() + 30 * DAY)
+    this.run('DELETE FROM sessions WHERE name = ? AND th NOT IN (SELECT th FROM sessions WHERE name = ? ORDER BY exp DESC LIMIT 10)', name, name)
+    return t
+  }
+  async who(auth: string): Promise<string> {
+    const t = auth.replace(/^Bearer\s+/i, '').trim(); if (!t) throw new Fail(401, 'Not signed in')
+    const s = this.one('SELECT name, exp FROM sessions WHERE th = ?', await sha(t)); if (!s || s.exp < Date.now()) throw new Fail(401, 'Not signed in')
+    const u = this.one('SELECT seen, off FROM users WHERE name = ?', s.name); if (!u) throw new Fail(401, 'Not signed in')
+    if (u.off) throw new Fail(403, 'This account has been deactivated by a moderator.')
+    if (Date.now() - u.seen > 10000) this.run('UPDATE users SET seen = ? WHERE name = ?', Date.now(), s.name)
+    return s.name
+  }
+  /** Usernames listed in MOD_USERS (wrangler.toml / secret) are permanent moderators; others can be promoted by a moderator. */
+  owners(): string[] { return String(this.env.MOD_USERS || '').split(',').map(uname).filter(Boolean) }
+  modName(n: string): boolean { return this.owners().includes(n) || !!this.one('SELECT 1 x FROM users WHERE name = ? AND mod = 1', n) }
+  modList(): string[] { return [...new Set([...this.owners().filter(n => this.one('SELECT 1 x FROM users WHERE name = ?', n)), ...this.rows('SELECT name FROM users WHERE mod = 1').map((r: any) => r.name)])].sort() }
+  /** Moderator actions: the signed-in account must be a moderator (checked here on the server, never trusted from the browser). */
+  /** Every PDF / Google Doc in a shared folder tree (up to 5 levels deep), with its path, e.g. "Nationals/2019/Round 3.pdf". Kept for 15 minutes. */
+  async driveTree(root: string, key: string, rk = ''): Promise<{ id: string; path: string; mime: string }[]> {
+    const C: Map<string, { at: number; files: any[] }> = ((globalThis as any).__driveTree ||= new Map()), hit = C.get(root); if (hit && Date.now() - hit.at < 15 * 60000) return hit.files
+    const out: { id: string; path: string; mime: string }[] = []; let level = [{ id: root, path: '' }], folders = 0
+    for (let depth = 0; depth < 5 && level.length && folders < 400; depth++) {
+      const next: { id: string; path: string }[] = []
+      await Promise.all(level.map(async d => {
+        let tok = ''
+        for (let pg = 0; pg < 10; pg++) {
+          const rs = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`'${d.id}' in parents and trashed=false`)}&fields=nextPageToken,files(id,name,mimeType)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${tok ? '&pageToken=' + tok : ''}`, { headers: { 'x-goog-api-key': key, ...(rk && depth === 0 ? { 'X-Goog-Drive-Resource-Keys': `${root}/${rk}` } : {}) } })
+          if (!rs.ok) { if (depth === 0 && pg === 0) { let why = ''; try { const e: any = await rs.json(); why = String(e?.error?.message || '').slice(0, 200) + (e?.error?.errors?.[0]?.reason ? ' [' + e.error.errors[0].reason + ']' : '') } catch { /* no body */ } throw new Fail(400, `Google Drive would not list that folder (${rs.status}${why ? ': ' + why : ''}). ` + (rs.status === 401 || rs.status === 403 ? 'This is about the API key: it must be a plain API key with no “Application restrictions” (or set to None), and the Drive API must be enabled in the same Google Cloud project. Re-set it with: npx wrangler secret put DRIVE_API_KEY (no quotes or spaces) and redeploy.' : 'Share the folder as “Anyone with the link”, and use the folder’s own link.')) }; return }
+          const j: any = await rs.json()
+          for (const f of j.files || []) { const path = (d.path ? d.path + '/' : '') + f.name
+            if (f.mimeType === 'application/vnd.google-apps.folder') { if (folders++ < 400) next.push({ id: f.id, path }) }
+            else if (f.mimeType === 'application/pdf' || f.mimeType === 'application/vnd.google-apps.document') out.push({ id: f.id, path, mime: f.mimeType }) }
+          tok = j.nextPageToken || ''; if (!tok) break
+        }
+      }))
+      level = next
+    }
+    C.set(root, { at: Date.now(), files: out.slice(0, 5000) }); return out.slice(0, 5000)
+  }
+  /** Ranks the files by how well their path matches the question's tournament, year and round, then lets the AI choose between close matches. */
+  async pickDriveFiles(files: { id: string; path: string; mime: string }[], meta: any, cur: string): Promise<{ id: string; path: string; mime: string }[]> {
+    const year = String(meta.year || '').match(/\d{4}/)?.[0] || '', rnd = String(meta.rnd || ''), rn = rnd.match(/\d+/)?.[0] || '', set = String(meta.set || '').toLowerCase()
+    const words = [...new Set(String(meta.src || '').toLowerCase().split(/[^a-z0-9]+/).filter((w: string) => w.length >= 3 && !['the', 'science', 'bowl', 'national', 'regional', 'questions', 'set'].includes(w)))]
+    const sc = (p: string) => { const l = p.toLowerCase(); let x = 0
+      if (year) x += l.includes(year) ? 3 : /\b(19|20)\d\d\b/.test(l) ? -3 : 0
+      if (rn) x += new RegExp('(round|rd|r)[ _.-]*0*' + rn + '(?!\\d)').test(l) ? 2.5 : /(round|rd)[ _.-]*\d/.test(l) ? -1 : 0
+      else if (rnd) x += l.includes(rnd.toLowerCase()) ? 2.5 : 0
+      if (words.length) x += 1.5 * words.filter((w: string) => l.includes(w)).length / words.length
+      if (set && l.includes(set)) x += 1
+      return x }
+    const ranked = files.map(f => ({ f, s: sc(f.path) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 25)
+    if (!ranked.length) return []
+    if (ranked.length === 1 || ranked[0].s - ranked[1].s >= 1.5) return ranked.slice(0, 3).map(x => x.f)
+    try { // several close matches: let the AI choose from the file names
+      const t = await gemini(this.env, `A Science Bowl question needs its original source file. Its metadata: ${JSON.stringify({ source: meta.src, year: meta.year, set: meta.set, round: meta.rnd })}. Its text starts: ${cur.slice(0, 300)}\nCandidate files (index: path):\n${ranked.map((x, i) => i + ': ' + x.f.path).join('\n')}\nReturn ONLY JSON {"order":[indexes of the most likely files, best first, at most 3]}.`, { json: true, temp: 0, effort: 'low', maxTokens: 200 })
+      const ord: number[] = (JSON.parse(t).order || []).map(Number).filter((n: number) => Number.isInteger(n) && ranked[n]); if (ord.length) return [...new Set(ord)].slice(0, 3).map(n => ranked[n].f)
+    } catch { /* fall back to the score order */ }
+    return ranked.slice(0, 3).map(x => x.f)
+  }
+  async needMod(auth: string) { const me = await this.who(auth); if (!this.modName(me)) throw new Fail(403, 'Moderators only.'); return me }
+  /** Puts one subject back to a fresh start: default rating, no questions counted, placement needed again, confidence 0%. */
+  resetSub(p: any, sub: string) { if (p.hist) delete p.hist[sub]; p.r = { ...(p.r || {}), [sub]: 5 }; p.n = { ...(p.n || {}), [sub]: 0 }; p.diag = { ...(p.diag || {}), [sub]: false }; p.confidence = { ...(p.confidence || {}), [sub]: 0 } }
+  /** Guest codes: a moderator picks the code and how many hours (up to 24) it opens the app for. The clock starts the first time anyone uses the code. Returns the moment access ends, or null if the code is unknown, revoked or finished. */
+  guestCheck(code: string): number | null {
+    const k = String(code ?? '').trim().toLowerCase(); if (!k || k.length > 64) return null
+    const g = this.one('SELECT id, hours, first, exp, off, created FROM guestcodes WHERE k = ?', k), now = Date.now()
+    if (!g || g.off) return null
+    if (!g.first) { if (now - g.created > UNUSED_MS) return null; const exp = now + Math.round(g.hours * HOUR); this.run('UPDATE guestcodes SET first = ?, exp = ? WHERE id = ?', now, exp, g.id); return exp }
+    return g.exp > now ? g.exp : null
+  }
+  guestStatus(g: any, now: number): 'unused' | 'active' | 'expired' | 'revoked' { return g.off ? 'revoked' : !g.first ? (now - g.created > UNUSED_MS ? 'expired' : 'unused') : g.exp > now ? 'active' : 'expired' }
+  async route(path: string, b: any, auth: string): Promise<any> {
+    switch (path) {
+      case 'internal/guest-check': { const until = this.guestCheck(b.code); return until ? { ok: true, until } : { ok: false } } // only the Worker's own access check calls this; index.ts blocks it from the outside
+      case 'report': { // a player reports a question; moderators read these in Moderator tools
+        let by = 'guest'; try { by = await this.who(auth) } catch { /* guests can report too */ }
+        const d = JSON.stringify(b.report ?? {}).slice(0, 6000)
+        if (this.one('SELECT COUNT(*) AS n FROM reports').n >= 5000) this.run('DELETE FROM reports WHERE id IN (SELECT id FROM reports ORDER BY id LIMIT 500)')
+        this.run('INSERT INTO reports(by, ts, data) VALUES(?,?,?)', by, Date.now(), d)
+        { const rp: any = b.report || {}; this.log(by, 'reported', 's' + this.one('SELECT MAX(id) AS m FROM reports').m, `${String(rp.sub || '')} · ${String(rp.note || 'no note').slice(0, 200)} · ${String(rp.question || '').slice(0, 120)}`) }
+        // a question reported by a moderator account is hidden from every player until a moderator has fixed and re-approved it
+        const qk = String((b.report as any)?.key || '').slice(0, 80); if (qk && by !== 'guest' && this.modName(by)) this.run('INSERT OR REPLACE INTO hiddenq(qkey, by, ts) VALUES(?,?,?)', qk, by, Date.now())
+        return { ok: true }
+      }
+      case 'reports/list': { await this.needMod(auth); return { reports: this.rows('SELECT id, by, ts, data FROM reports ORDER BY id DESC LIMIT 500').map((r: any) => ({ id: r.id, by: r.by, ts: r.ts, ...JSON.parse(r.data || '{}') })) } }
+      case 'hidden/list': return { keys: this.rows('SELECT qkey FROM hiddenq LIMIT 5000').map((r: any) => r.qkey) }
+      case 'hidden/approve': { await this.needMod(auth); this.run('DELETE FROM hiddenq WHERE qkey = ?', String(b.key || '')); return { ok: true } }
+      case 'reports/delete': { await this.needMod(auth); this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true } }
+      case 'access/mine': { // which subjects a moderator turned on / off for this account
+        const me = await this.who(auth), r = this.one('SELECT data FROM access WHERE name = ?', me); return r?.data ? JSON.parse(r.data) : { on: [], off: [] }
+      }
+      case 'mod/access/get': { await this.needMod(auth); const r = this.one('SELECT data FROM access WHERE name = ?', uname(b.user)); return r?.data ? JSON.parse(r.data) : { on: [], off: [] } }
+      case 'mod/access/list': { await this.needMod(auth); return { list: this.rows('SELECT name, data FROM access ORDER BY name').map((r: any) => ({ name: r.name, ...JSON.parse(r.data || '{}') })) } }
+      case 'mod/access/set': {
+        await this.needMod(auth)
+        const n = uname(b.user); if (!this.one('SELECT name FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
+        const OKS = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy'], clean = (a: any) => (Array.isArray(a) ? a : []).map(String).filter((s: string) => OKS.includes(s)), off = clean(b.off), on = clean(b.on).filter((s: string) => !off.includes(s))
+        if (!on.length && !off.length) this.run('DELETE FROM access WHERE name = ?', n); else this.run('INSERT OR REPLACE INTO access(name, data) VALUES(?,?)', n, JSON.stringify({ on, off })); return { ok: true }
+      }
+      case 'mod/log/add': { const me = await this.needMod(auth); this.log(String(b.who || me).slice(0, 40), String(b.kind || 'note'), String(b.rid || ''), String(b.text || '')); return { ok: true } }
+      case 'mod/log/list': { await this.needMod(auth); return { log: this.rows('SELECT id, ts, who, kind, rid, text FROM reportlog ORDER BY id DESC LIMIT 400') } }
+      case 'mod/drive/get': { await this.needMod(auth); return { link: this.one("SELECT v FROM kv WHERE k = 'drive'")?.v || '' } }
+      case 'mod/drive/set': { const me = await this.needMod(auth), l = String(b.link || '').trim().slice(0, 500); if (l) { let u: URL; try { u = new URL(l) } catch { throw new Fail(400, 'That is not a link.') } if (!['drive.google.com', 'docs.google.com'].includes(u.hostname)) throw new Fail(400, 'Only Google Drive links are accepted.'); this.run("INSERT OR REPLACE INTO kv(k, v) VALUES('drive', ?)", l) } else this.run("DELETE FROM kv WHERE k = 'drive'"); this.log(me, 'drive', '', l ? 'Source link set: ' + l : 'Source link removed'); return { ok: true } }
+      case 'mod/recover': { // a moderator points at a source PDF, or a whole folder of them labelled by tournament / year / round; the AI finds the question and returns what it originally said
+        await this.needMod(auth)
+        const link = String(b.link || this.one("SELECT v FROM kv WHERE k = 'drive'")?.v || '').trim().slice(0, 500); if (!link) throw new Fail(400, 'No source folder is set. Paste a Google Drive link above the reports first.'); let u: URL; try { u = new URL(link) } catch { throw new Fail(400, 'That is not a link.') }
+        if (!['drive.google.com', 'docs.google.com'].includes(u.hostname)) throw new Fail(400, 'Only Google Drive or Google Docs links are accepted.')
+        const folder = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(u.pathname)?.[1] || '', fid = /\/d\/([A-Za-z0-9_-]{20,})/.exec(u.pathname)?.[1] || u.searchParams.get('id') || ''
+        const KEY = String(this.env.DRIVE_API_KEY || '').trim().replace(/^["']|["']$/g, ''), cur = JSON.stringify(b.question || {}).slice(0, 6000), note = String(b.note || '').slice(0, 400), meta = b.meta || {}
+        const targets: { name: string; get: () => Promise<ArrayBuffer> }[] = []
+        if (folder) {
+          if (!KEY) throw new Fail(400, 'Reading a folder needs a Google API key. Create one (Google Cloud → APIs → enable Google Drive API → Credentials → API key) and run: npx wrangler secret put DRIVE_API_KEY. The folder must be shared as “Anyone with the link”.')
+          let files: Awaited<ReturnType<typeof this.driveTree>>; try { files = await this.driveTree(folder, KEY, u.searchParams.get('resourcekey') || '') } catch (e: any) { if (e instanceof Fail) throw e; throw new Fail(502, 'Could not list the folder: ' + String(e?.message || e).slice(0, 160)) }
+          const pick = await this.pickDriveFiles(files, meta, cur)
+          if (!pick.length) throw new Fail(404, 'No PDF in that folder looks like this question’s tournament, year and round.')
+          for (const f of pick) targets.push({ name: f.path, get: async () => { const rs = await fetch(f.mime === 'application/pdf' ? `https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true` : `https://www.googleapis.com/drive/v3/files/${f.id}/export?mimeType=application%2Fpdf`, { headers: { 'x-goog-api-key': KEY } }); if (!rs.ok) throw new Fail(400, 'Drive refused the download of ' + f.path + ' (' + rs.status + ').'); return rs.arrayBuffer() } })
+        } else {
+          if (!/^[A-Za-z0-9_-]{20,}$/.test(fid)) throw new Fail(400, 'Could not find a file or folder id in that link.')
+          const url = u.hostname === 'docs.google.com' && /\/document\//.test(u.pathname) ? `https://docs.google.com/document/d/${fid}/export?format=pdf` : `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`
+          targets.push({ name: 'the linked file', get: async () => { const rs = await fetch(url, { redirect: 'follow' }); if (!rs.ok) throw new Fail(400, 'Google Drive refused the download (' + rs.status + '). The file must be shared as “Anyone with the link can view”.'); return rs.arrayBuffer() } })
+        }
+        let last: any = null
+        for (const t of targets.slice(0, 3)) { // the best-matching file first; a second and third guess only if the question is not in it
+          let buf: ArrayBuffer; try { buf = await t.get() } catch (e: any) { if (e instanceof Fail) throw e; throw new Fail(502, 'Could not download ' + t.name + ': ' + String(e?.message || e).slice(0, 160)) }
+          if (buf.byteLength > 14e6) { last = { found: false, why: t.name + ' is larger than 14 MB.' }; continue }
+          if (!new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(8, buf.byteLength))).startsWith('%PDF')) { last = { found: false, why: t.name + ' did not give a PDF.' }; continue }
+          const u8 = new Uint8Array(buf), b64: string[] = []; for (let k = 0; k < u8.length; k += 0x7ff8) b64.push(btoa(String.fromCharCode(...u8.subarray(k, k + 0x7ff8)))) // 0x7ff8 is a multiple of 3, so the pieces join into valid base64
+          const prompt = `A Science Bowl question in our bank was reported as broken or incomplete${note ? '. The reporter\'s exact reason, which tells you what to look for and must be addressed in "why": "' + note + '"' : ''}. The attached PDF is a possible original source (a question set${t.name !== 'the linked file' ? ', file ' + t.name : ''}). Find this question in the PDF and give back exactly what it originally said.\nBank copy (may be cut off, garbled or missing details):\n${cur}\n\nRules: copy the original wording, numbers, units and choices faithfully; use LaTeX in $...$ for math. Do NOT guess: if you cannot find the question in the PDF, or the PDF itself does not contain the missing detail (for example a figure that cannot be read), say so.\nReturn ONLY JSON: {"found":true|false,"page":number|null,"tu":"toss-up text","choices":{"W":"","X":"","Y":"","Z":""}|null,"ans":"answer (a letter if multiple choice)","bn":"bonus text or null","bc":{...}|null,"ba":"bonus answer or null","why":"one sentence about what was missing or changed"}.`
+          let text = ''; try { text = await gemini(this.env, prompt, { json: true, temp: 0.1, effort: 'medium', maxTokens: 4096, parts: [{ inline_data: { mime_type: 'application/pdf', data: b64.join('') } }] }) } catch (e: any) { throw new Fail(502, 'The AI could not read ' + t.name + ' (' + String(e?.message || 'error') + ').') }
+          let j: any; try { j = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim()) } catch { last = { found: false, why: 'The AI did not return a usable answer for ' + t.name + '.' }; continue }
+          j.file = t.name; if (j.found) return { result: j }; last = j
+        }
+        return { result: last || { found: false, why: 'Nothing to read.' } }
+      }
+      case 'mod/reset': {
+        await this.needMod(auth)
+        const n = uname(b.user), sub = String(b.sub || '').slice(0, 30), u = this.one('SELECT profile FROM users WHERE name = ?', n)
+        if (!u) throw new Fail(404, 'No player with that username.'); if (!/^[a-z-]+$/.test(sub)) throw new Fail(400, 'Pick a subject.')
+        const p = u.profile ? JSON.parse(u.profile) : {}; this.resetSub(p, sub); p.mr = { ...(p.mr || {}), [sub]: Date.now() }
+        this.run('UPDATE users SET profile = ? WHERE name = ?', JSON.stringify(p), n); return { ok: true }
+      }
+      case 'guest/create': {
+        const me = await this.needMod(auth), code = String(b.code ?? '').trim(), k = code.toLowerCase(), hours = Number(b.hours), label = String(b.label ?? '').trim().slice(0, 60)
+        if (!/^[\x21-\x7e]{8,40}$/.test(code)) throw new Fail(400, 'The guest code must be 8–40 characters: letters, numbers or symbols, no spaces.')
+        if (!Number.isFinite(hours) || hours < 0.25 || hours > MAX_GUEST_HOURS) throw new Fail(400, `Hours must be between 0.25 and ${MAX_GUEST_HOURS}.`)
+        const master = String(this.env.ACCESS_CODE || '').trim().toLowerCase(); if (master && k === master) throw new Fail(400, 'That is the main access code. Pick a different guest code.')
+        if (this.one('SELECT 1 x FROM guestcodes WHERE k = ?', k)) throw new Fail(409, 'That guest code already exists. Remove the old one from the list first, or pick another.')
+        if (this.one('SELECT COUNT(*) c FROM guestcodes').c >= MAX_GUEST_CODES) throw new Fail(429, 'Too many guest codes. Remove old ones first.')
+        this.run('INSERT INTO guestcodes(k, code, hours, label, by, created) VALUES(?,?,?,?,?,?)', k, code, Math.round(hours * 100) / 100, label, me, Date.now()); return { ok: true }
+      }
+      case 'guest/list': { await this.needMod(auth); const now = Date.now(); return { now, codes: this.rows('SELECT id, code, hours, label, by, created, first, exp, off FROM guestcodes ORDER BY id DESC').map((g: any) => ({ id: g.id, code: g.code, hours: g.hours, label: g.label, by: g.by, created: g.created, first: g.first, exp: g.exp, status: this.guestStatus(g, now) })) } }
+      case 'guest/revoke': { await this.needMod(auth); this.run('UPDATE guestcodes SET off = 1 WHERE id = ?', +b.id || 0); return { ok: true } } // takes effect on the very next request
+      case 'guest/delete': { await this.needMod(auth); this.run('DELETE FROM guestcodes WHERE id = ?', +b.id || 0); return { ok: true } }
+      case 'register': {
+        const n = uname(b.username), pw = String(b.password ?? '')
+        if (!validName(n)) throw new Fail(400, 'Username must be 3–20 letters, numbers or underscores.')
+        if (pw.length < 8 || pw.length > 128) throw new Fail(400, 'Password must be 8–128 characters.')
+        if (this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(409, 'That username is taken.')
+        if (this.one('SELECT COUNT(*) c FROM users').c >= MAX_USERS) throw new Fail(503, 'This site is full.')
+        const salt = rand(16); this.run('INSERT INTO users(name, salt, hash, created, seen) VALUES(?,?,?,?,?)', n, salt, await pbkdf2(pw, salt), Date.now(), Date.now())
+        return { token: await this.session(n), username: n, mod: this.modName(n) }
+      }
+      case 'login': {
+        const n = uname(b.username), pw = String(b.password ?? '').slice(0, 128), u = this.one('SELECT * FROM users WHERE name = ?', n)
+        if (u && u.off) throw new Fail(403, 'This account has been deactivated by a moderator.')
+        if (u && u.lock > Date.now()) throw new Fail(429, `Too many wrong passwords. Try again in ${Math.ceil((u.lock - Date.now()) / 1000)} seconds.`)
+        const salt = u?.salt || '00'.repeat(16), h = await pbkdf2(pw, salt) // always hash, so timing doesn't reveal which usernames exist
+        if (!u || !same(h, u.hash)) {
+          if (u) { const f = u.fails + 1; this.run('UPDATE users SET fails = ?, lock = ? WHERE name = ?', f, f >= 5 ? Date.now() + Math.min(900000, 30000 * 2 ** (f - 5)) : 0, n) }
+          throw new Fail(401, 'Wrong username or password.')
+        }
+        this.run('UPDATE users SET fails = 0, lock = 0, seen = ? WHERE name = ?', Date.now(), n)
+        return { token: await this.session(n), username: n, mod: this.modName(n) }
+      }
+      case 'logout': { const t = auth.replace(/^Bearer\s+/i, '').trim(); if (t) this.run('DELETE FROM sessions WHERE th = ?', await sha(t)); return { ok: true } }
+      case 'me': { const me = await this.who(auth); return { username: me, mod: this.modName(me) } }
+      case 'mods': return { mods: this.modList() } // public: who gets the golden badge
+      case 'mod/list': { await this.needMod(auth); const o = this.owners(); return { mods: this.modList().map(name => ({ name, owner: o.includes(name) })) } }
+      case 'mod/accounts': { // every account on the server (moderators only): who is active, who is deactivated
+        await this.needMod(auth); const now = Date.now(), o = this.owners()
+        return { accounts: this.rows('SELECT name, created, seen, mod, off, profile FROM users ORDER BY seen DESC LIMIT 5000').map((r: any) => {
+          let rated = 0, avg: number | null = null; try { const p = r.profile ? JSON.parse(r.profile) : null; if (p?.r) { const ks = Object.keys(p.diag || {}).filter(k => p.diag[k]); rated = ks.length; if (ks.length) avg = +(ks.reduce((a: number, k: number | string) => a + (+p.r[k as any] || 5), 0) / ks.length).toFixed(2) } } catch { /* unreadable profile */ }
+          return { name: r.name, created: r.created, seen: r.seen, online: now - r.seen < 120000, mod: this.modName(r.name), owner: o.includes(r.name), off: !!r.off, rated, avg, sessions: this.one('SELECT COUNT(*) c FROM sessions WHERE name = ? AND exp > ?', r.name, now).c }
+        }), now }
+      }
+      case 'mod/account/off': { // deactivate (or reactivate) an account: it is signed out everywhere and can't sign in until reactivated
+        const me = await this.needMod(auth), n = uname(b.user), on = !!b.off
+        if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
+        if (on && n === me) throw new Fail(400, 'You can’t deactivate your own account.')
+        if (on && this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deactivated.')
+        this.run('UPDATE users SET off = ? WHERE name = ?', on ? 1 : 0, n); if (on) this.run('DELETE FROM sessions WHERE name = ?', n); return { ok: true }
+      }
+      case 'mod/account/delete': { // permanently removes an account and everything attached to it
+        const me = await this.needMod(auth), n = uname(b.user)
+        if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
+        if (n === me) throw new Fail(400, 'You can’t delete your own account here.')
+        if (this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deleted.')
+        for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
+        return { ok: true }
+      }
+      case 'mod/grant': {
+        const me = await this.needMod(auth), n = uname(b.user), on = !!b.on
+        if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
+        if (!on && this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be removed here.')
+        if (!on && n === me && this.modList().length <= 1) throw new Fail(400, 'You are the only moderator.')
+        this.run('UPDATE users SET mod = ? WHERE name = ?', on ? 1 : 0, n); return { ok: true }
+      }
+      case 'profile/get': { const me = await this.who(auth), p = this.one('SELECT profile FROM users WHERE name = ?', me).profile; return { profile: p ? JSON.parse(p) : null } }
+      case 'profile/put': {
+        const me = await this.who(auth), s = JSON.stringify(b.profile ?? null)
+        if (!b.profile || typeof b.profile !== 'object' || Array.isArray(b.profile)) throw new Fail(400, 'Bad profile.')
+        if (s.length > MAX_PROFILE) throw new Fail(413, 'Profile too large.')
+        // a moderator reset made while this player was away (or online with an old copy) must not be overwritten by their stale profile
+        const old = this.one('SELECT profile FROM users WHERE name = ?', me).profile, op = old ? JSON.parse(old) : null; let prof = b.profile, changed = false
+        if (op?.mr) for (const [sub, ts] of Object.entries(op.mr as Record<string, number>)) if (!((prof.mr || {})[sub] >= ts)) { this.resetSub(prof, sub); prof.mr = { ...(prof.mr || {}), [sub]: ts }; changed = true }
+        try { const wk = weekId(Date.now()); if (!this.one('SELECT 1 AS x FROM snap WHERE name = ? AND wk = ?', me, wk)) { this.run('DELETE FROM snap WHERE name = ? AND wk < ?', me, wk - 2); this.run('INSERT OR IGNORE INTO snap(name, wk, data) VALUES(?,?,?)', me, wk, JSON.stringify(brief(op || prof))) } } catch { /* the weekly baseline is a nicety */ }
+        this.run('UPDATE users SET profile = ? WHERE name = ?', changed ? JSON.stringify(prof) : s, me); return changed ? { ok: true, profile: prof } : { ok: true }
+      }
+      case 'friends': return this.social(await this.who(auth))
+      case 'friends/request': {
+        const me = await this.who(auth), to = uname(b.to)
+        if (to === me) throw new Fail(400, 'That’s you!')
+        if (!this.one('SELECT 1 x FROM users WHERE name = ?', to)) throw new Fail(404, 'No player with that username.')
+        const ex = this.one('SELECT * FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)', me, to, to, me)
+        if (ex?.status === 'accepted') throw new Fail(409, 'You’re already friends.')
+        if (ex && ex.a === me) throw new Fail(409, 'Request already sent.')
+        if (ex) { this.run('UPDATE friends SET status = ? WHERE a = ? AND b = ?', 'accepted', to, me); return { ok: true, accepted: true } } // they had already asked you
+        if (this.one('SELECT COUNT(*) c FROM friends WHERE a = ? AND status = ?', me, 'pending').c >= MAX_PENDING) throw new Fail(429, 'Too many pending requests.')
+        this.run('INSERT INTO friends VALUES(?,?,?)', me, to, 'pending'); return { ok: true }
+      }
+      case 'friends/accept': {
+        const me = await this.who(auth), from = uname(b.from)
+        if (this.one('SELECT COUNT(*) c FROM friends WHERE status = ? AND (a = ? OR b = ?)', 'accepted', me, me).c >= MAX_FRIENDS) throw new Fail(429, 'Friend list is full.')
+        this.run('UPDATE friends SET status = ? WHERE a = ? AND b = ? AND status = ?', 'accepted', from, me, 'pending'); return { ok: true }
+      }
+      case 'friends/decline': { const me = await this.who(auth), from = uname(b.from); this.run('DELETE FROM friends WHERE a = ? AND b = ? AND status = ?', from, me, 'pending'); return { ok: true } }
+      case 'friends/remove': { const me = await this.who(auth), o = uname(b.user); this.run('DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)', me, o, o, me); return { ok: true } }
+      case 'invite': {
+        const me = await this.who(auth), to = uname(b.to), room = String(b.room ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+        if (!room) throw new Fail(400, 'Bad room code.')
+        if (!this.one('SELECT 1 x FROM friends WHERE status = ? AND ((a = ? AND b = ?) OR (a = ? AND b = ?))', 'accepted', me, to, to, me)) throw new Fail(403, 'You can only invite friends.')
+        this.run('DELETE FROM invites WHERE frm = ? AND too = ?', me, to); this.run('INSERT INTO invites(frm, too, room, ts) VALUES(?,?,?,?)', me, to, room, Date.now()); return { ok: true }
+      }
+      case 'invite/dismiss': { const me = await this.who(auth); this.run('DELETE FROM invites WHERE id = ? AND too = ?', +b.id || 0, me); return { ok: true } }
+    }
+    throw new Fail(404, 'Not found')
+  }
+  social(me: string) {
+    const now = Date.now(); this.run('DELETE FROM invites WHERE ts < ?', now - 600000)
+    const wk = weekId(now)
+    const info = (n: string) => {
+      const u = this.one('SELECT seen, profile FROM users WHERE name = ?', n); let p: any = {}; try { p = JSON.parse(u?.profile || '{}') || {} } catch { /* none */ }
+      const b = brief(p); let base: any = null; try { const x = this.one('SELECT data FROM snap WHERE name = ? AND wk = ?', n, wk); base = x ? JSON.parse(x.data) : null } catch { /* none */ }
+      const dr: Record<string, number> = {}; if (base) for (const k of Object.keys(b.r)) if (b.d[k] && base.r?.[k] != null && base.d?.[k]) dr[k] = +(b.r[k] - base.r[k]).toFixed(3)
+      return { name: n, online: !!u && now - u.seen < ONLINE, seen: u?.seen || 0, r: Object.fromEntries(Object.keys(b.r).filter(k => b.d[k]).map(k => [k, b.r[k]])), ov: b.ov, st: b.st, wk: base ? { dov: b.ov != null && base.ov != null ? +(b.ov - base.ov).toFixed(3) : null, dr, tu: Math.max(0, b.st.tu - base.st.tu), ok: Math.max(0, b.st.ok - base.st.ok) } : null }
+    }
+    const all = this.rows('SELECT * FROM friends WHERE a = ? OR b = ?', me, me)
+    return {
+      me, self: info(me),
+      friends: all.filter(x => x.status === 'accepted').map(x => info(x.a === me ? x.b : x.a)).sort((p, q) => +q.online - +p.online || p.name.localeCompare(q.name)),
+      incoming: all.filter(x => x.status === 'pending' && x.b === me).map(x => x.a),
+      outgoing: all.filter(x => x.status === 'pending' && x.a === me).map(x => x.b),
+      invites: this.rows('SELECT id, frm, room FROM invites WHERE too = ? ORDER BY ts DESC', me),
+    }
+  }
+}
