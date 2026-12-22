@@ -4,7 +4,7 @@ import { QuestionEditor } from './qedit'
 import { qkey, qMeta } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
-import { createGuestCode, deleteAccount, deleteGuestCode, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
+import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
 import { confirmBox, toast } from './dialog'
 import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
@@ -209,4 +209,13 @@ export function ModAI() {
     </div>)}</div>
     {st.using && <div className="mu" style={{ marginTop: 8 }}>This browser last used: {st.using}.</div>}
   </div>
+}
+
+/** Mod tool: checks the Google Drive key the server uses to read source folders. */
+export function ModDrive() {
+  const [r, setR] = useState<{ ok: boolean; msg: string } | null>(null), [busy, setBusy] = useState(false)
+  const run = async () => { setBusy(true); setR(null); try { setR(await testDrive()) } catch (e: any) { setR({ ok: false, msg: e?.message === 'Not found' ? 'The server does not have this check yet. Redeploy the Worker (npx wrangler deploy).' : e?.message || 'The check failed.' }) } setBusy(false) }
+  return <div><button onClick={run} disabled={busy}>{busy ? 'Checking…' : 'Check Drive key'}</button>
+    {r && <div role="status" style={{ marginTop: 8, color: r.ok ? 'var(--ok)' : 'var(--bad)', overflowWrap: 'anywhere' }}>{r.ok ? '✅ ' : '❌ '}{r.msg}</div>}
+    <div className="mu" style={{ marginTop: 6 }}>Uses the server’s DRIVE_API_KEY and the source folder saved above the reports. You need to be signed in as a moderator.</div></div>
 }

@@ -4,7 +4,7 @@ import { Marked } from './marked'
 import { Ability, PLACE_TIERS, PlacementPool, clamp, confOf, PLACE_SHIFT, levelName, tops, topic, unrate, upd } from './engine'
 import { QuestionEditor } from './qedit'
 import { bonusChoices, bonusD, qkey, qtypeLabel, qtypeOf } from './read'
-import { ModAccess, ModAI, ModAccounts, ModGuestCodes, ModReportLog, ModReports, ModReset, ModUsers } from './modx'
+import { ModAccess, ModAI, ModDrive, ModAccounts, ModGuestCodes, ModReportLog, ModReports, ModReset, ModUsers } from './modx'
 import { DuplicateFinder, MergeHistory } from './dupesui'
 import { Database, MetaEditor, PracticeSetup } from './browse'
 import { Statistics } from './stats'
@@ -22,12 +22,12 @@ import TeamGame, { activeRoom, weightedElo } from './team'
 import { Icon, ModeToggle, Settings, AiStatusCard } from './settings'
 import { API, coach, getGuestUntil, isMod, loadReport, lsSet, modSub, setAccess, setMod, store } from './platform'
 import { KindBanner, ModBadge } from './badge'
-import { accGet, listHidden, available, isModAccount, dismissInvite, friendAction, getProfile, putProfile, refreshAccess, scheduleSave, sendReport, setServerProfileHandler, signIn, signOut, social, useUser, verify, type Friend, type Social } from './account'
+import { invite, acceptDuel, accGet, listHidden, available, isModAccount, dismissInvite, friendAction, getProfile, putProfile, refreshAccess, scheduleSave, sendReport, setServerProfileHandler, signIn, signOut, social, useUser, verify, type Friend, type Social } from './account'
 import { pdfText } from './pdf'
 import { TypedBox } from './typed'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
-type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
+type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
 
 /** Fills in anything missing from a saved profile (older saves, or one loaded from an account). */
 const normProfile = (s: any): Profile => { const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
@@ -51,7 +51,7 @@ export default function App() {
   useEffect(() => { if (user) verify().then(ok => { if (API && !isModAccount()) setMod(false); if (ok) authed(user) }); else { setAccess(null); if (API) setMod(false) } }, [user])
   useEffect(() => { // friend list, requests, invites and our "online" heartbeat
     if (!user) return void setSoc(null); let dead = false
-    const f = () => social().then(s => !dead && setSoc(s)).catch(() => {}); f(); const t = setInterval(f, 20000); return () => { dead = true; clearInterval(t) }
+    const f = () => social().then(s => !dead && setSoc(s)).catch(() => {}); f(); const t = setInterval(f, 10000); return () => { dead = true; clearInterval(t) }
   }, [user])
   useEffect(() => { // questions a moderator reported stay hidden from everyone until re-approved; moderators' devices also let the AI repair reported questions (formatting and answer key only, never the wording)
     const go = () => { if (API) listHidden().then(k => store.setHidden(k)).catch(() => {}); autoFixReports().then(n => { if (n) toast(`AI repaired the formatting/answer of ${n} reported question${n === 1 ? '' : 's'} (wording untouched). Review them in Reports.`) }).catch(() => {}) }
@@ -60,12 +60,25 @@ export default function App() {
   useEffect(() => { setServerProfileHandler(p => adopt({ ...newProfile(), ...p })); return () => setServerProfileHandler(null) }, [])
   const home = () => setScr({ k: 'home' })
   // The online room stays connected in the background while you look at settings, stats and so on (see the Ongoing team match button).
-  const [teamOn, setTeamOn] = useState(false), [roomCode, setRoomCode] = useState<string | null>(null), [teamKey, setTeamKey] = useState(0), autoRef = useRef<string | undefined>()
+  const [teamOn, setTeamOn] = useState(false), [roomCode, setRoomCode] = useState<string | null>(null), [teamKey, setTeamKey] = useState(0), autoRef = useRef<string | undefined>(), duelRef = useRef<'A' | 'B' | undefined>()
   useEffect(() => { const r = activeRoom(); if (r) openTeam(r) }, []) // refreshed while in an online room: rejoin it (the server holds your seat)
-  const openTeam = (code?: string) => { if (code) { autoRef.current = code; setTeamKey(k => k + 1) } setTeamOn(true); setScr({ k: 'team', code }) }
+  const openTeam = (code?: string, duel?: 'A' | 'B') => { duelRef.current = duel; if (code) { autoRef.current = code; setTeamKey(k => k + 1) } setTeamOn(true); setScr({ k: 'team', code }) }
   const gk = useRef(0), bgMatch = useRef<Match | null>(null); const play = (o: Omit<Opts, 'getP' | 'mutate'>) => { gk.current++; bgMatch.current = (o.kind === 'bot' || o.kind === 'prac') ? new Match({ ...o, getP: () => ref.current, mutate, saveGame: g => addGame(user || '', g) }) : null; setScr({ k: 'game', o }) }
   const weak = () => { const t = tops(P); if (!t.length) return void tell('Not enough data yet', 'Play a few more questions first so I can find your weak spots.'); const [s, ...n] = t[0].k.split(':'); play({ kind: 'prac', fix: s as Sub, tp: n.join(':') }) }
-  const teamEl = teamOn ? <div key="team" style={{ display: scr.k === 'team' ? 'block' : 'none' }}><TeamGame key={teamKey} P={P} user={user} auto={autoRef.current} getP={() => ref.current} mutate={mutate} exit={() => { setTeamOn(false); setRoomCode(null); home() }} hidden={scr.k !== 'team'} minimize={home} onRoom={setRoomCode} saveGame={g => addGame(user || '', g)} /></div> : null
+  // ---- 1v1 with a friend: request → they accept → both land in a private 1-on-1 room, already seated
+  const duelSeen = useRef(new Set<number>()), waiting = !!soc?.duels?.length
+  useEffect(() => { if (!user || !waiting) return; const t = setInterval(() => social().then(setSoc).catch(() => {}), 3000); return () => clearInterval(t) }, [user, waiting]) // check often while waiting for an answer
+  useEffect(() => {
+    for (const d of soc?.duels || []) if (d.ok && !duelSeen.current.has(d.id)) { duelSeen.current.add(d.id); void dismissInvite(d.id).catch(() => {}); if (roomCode) toast(`@${d.too} accepted your 1v1 in room ${d.room}. Leave your current room to join it.`); else { toast(`@${d.too} accepted your 1v1!`); openTeam(d.room, 'A') } }
+    for (const i of soc?.invites || []) if (i.kind === 'duel' && !duelSeen.current.has(i.id)) { duelSeen.current.add(i.id); toast(`⚔️ @${i.frm} challenges you to a 1v1. Accept it on the home or Friends screen.`) }
+  }, [soc])
+  const acceptInvite = async (i: { id: number; room: string; kind?: string }) => {
+    if (i.kind !== 'duel') { dismissInvite(i.id); return openTeam(i.room) }
+    if (roomCode) return void toast('Leave your current room first.', false)
+    try { openTeam(await acceptDuel(i.id), 'B') } catch (e: any) { toast(e.message, false) }
+    social().then(setSoc).catch(() => {})
+  }
+  const teamEl = teamOn ? <div key="team" style={{ display: scr.k === 'team' ? 'block' : 'none' }}><TeamGame key={teamKey} P={P} user={user} auto={autoRef.current} duel={duelRef.current} getP={() => ref.current} mutate={mutate} exit={() => { setTeamOn(false); setRoomCode(null); home() }} hidden={scr.k !== 'team'} minimize={home} onRoom={setRoomCode} saveGame={g => addGame(user || '', g)} /></div> : null
   if (scr.k === 'game') return <><Game key={gk.current} o={{ ...scr.o, getP: () => ref.current, mutate, saveGame: g => addGame(user || '', g) }} exit={home} existing={bgMatch.current} />{teamEl}</>
   const pct = job.files ? Math.round(job.filesDone / job.files * 100) : 0, rc = (...s: string[]) => job.rows.filter(r => s.includes(r.state)).length
   const banner = job.running ? <div className="card"><div className="row"><div className="mu" style={{ flex: 4 }}>Scanning {job.files} file(s) in the background: <b>{rc('done', 'partial', 'failed', 'skipped')} finished</b> · {rc('reading', 'scanning')} in progress · {rc('queued')} waiting{job.failed ? ` · ⚠ ${job.failed} failed` : ''} · {job.added} questions found. Keep this tab open; you can keep using the app.</div><button onClick={cancelScan}>Stop</button></div>{job.pauseUntil > Date.now() && <div className="mu" style={{ margin: '6px 0' }}>⏸ Gemini’s rate limit was hit, so scanning is paused. It resumes by itself in <b><Countdown until={job.pauseUntil} /></b>.</div>}<div className="bar" style={{ marginTop: 6 }}><i style={{ width: pct + '%' }} /></div></div>
@@ -74,14 +87,15 @@ export default function App() {
   const roomBar = roomCode && scr.k !== 'team' ? <div className="card ok"><div className="row" style={{ alignItems: 'center' }}><span>🏁 You’re still in team room <b>{roomCode}</b> (the game keeps running).</span><button className="p" onClick={() => setScr({ k: 'team' })}>Return to the match</button></div></div> : null
   const wrap = (el: JSX.Element | null) => <>{banner}{rrBanner}{roomBar}{el}{teamEl}</>
   if (scr.k === 'hist') return wrap(<History user={user || ''} exit={home} />)
-  if (scr.k === 'profile') return wrap(<Profile_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
+  if (scr.k === 'profile') return wrap(<Profile_ P={P} exit={home} weak={weak} topics={() => setScr({ k: 'topics' })} />)
+  if (scr.k === 'topics') return wrap(<Topics_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
   if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} />)
   if (scr.k === 'db') return wrap(<Database play={play} exit={home} />)
   if (scr.k === 'stats') return wrap(<Statistics exit={home} user={user || ""} mine={P.r} wpm={P.p.wpm} P={P} />)
   if (scr.k === 'setup') return wrap(<PracticeSetup play={play} exit={home} />)
   if (scr.k === 'team') return wrap(null)
   if (scr.k === 'acct') return wrap(<Account exit={home} done={async n => { await authed(n); home() }} />)
-  if (scr.k === 'friends') return wrap(<Friends soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} />)
+  if (scr.k === 'friends') return wrap(<Friends soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
   const skipPlace = (l: string[]) => mutate(c => { for (const x of l) if (!c.diag[x]) { c.diag[x] = true; c.r[x] = c.r[x] ?? 5; c.n[x] = c.n[x] || 0; c.confidence ||= {}; c.confidence[x] = 0 } })
   const subs = store.subjects(), placed = subs.filter(s => P.diag[s]), can = placed.length > 0
   return wrap(<>
@@ -99,11 +113,11 @@ export default function App() {
         {!can && <div className="card"><b>Take a placement test to unlock play, or skip it.</b><div style={{ margin: '6px 0' }}><button onClick={() => skipPlace(subs)} title="Every subject starts at 5.000 with 0% confidence; ratings move quickly at first and settle as you play.">Skip placement for all subjects</button></div><div className="mu">Each subject has its own adaptive test (Express 5, Rapid 10 or Full 20 questions; longer tests give a more confident rating) that is read out like a real round and gets harder or easier based on your answers. You can press “I don’t know” instead of guessing. Questions marked 🤖 were written by AI.</div></div>}
       </div>
       <div>
-        {soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> invited you to team game <b>{i.room}</b></span><button className="p" onClick={() => { dismissInvite(i.id); openTeam(i.room) }}>Join</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}
+        {soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}
         <h2>Play</h2>
         <div className="row"><button className="p" disabled={!can} onClick={() => play({ kind: 'bot' })}>Play vs bot</button><button disabled={!can} onClick={() => play({ kind: 'prac' })}>Practice</button><button onClick={() => setScr({ k: 'setup' })}>Practice setup</button></div>
         
-        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={weak}>Work on my weaknesses</button><button onClick={() => setScr({ k: 'profile' })}>Profile</button><button onClick={() => setScr({ k: 'hist' })}>History</button><button onClick={() => setScr({ k: 'stats' })}>Statistics</button></div>
+        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={weak}>Work on my weaknesses</button><button onClick={() => setScr({ k: 'profile' })}>Profile</button><button onClick={() => setScr({ k: 'topics' })}>Topics</button><button onClick={() => setScr({ k: 'hist' })}>History</button><button onClick={() => setScr({ k: 'stats' })}>Statistics</button></div>
         <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={() => openTeam()}>{roomCode ? 'Team game (room ' + roomCode + ')' : 'Team game (online)'}</button><button onClick={() => setScr({ k: 'db' })}>Question database</button><button onClick={() => setScr({ k: 'upload' })}>Moderator tools</button></div>
         {mod && <div className="mu" style={{ marginTop: 8 }}>🛡 Moderator mode is on: you can see every subject. <button style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setMod(false)}>Exit moderator mode</button></div>}
         {available && <div className="row" style={{ marginTop: 10 }}>{user ? <button onClick={() => setScr({ k: 'friends' })}>Friends{soc && soc.incoming.length + soc.invites.length > 0 ? <span className="bub r">{soc.incoming.length + soc.invites.length}</span> : null}</button> : <button onClick={() => setScr({ k: 'acct' })}>Sign in / create account</button>}</div>}
@@ -195,15 +209,34 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
   </>
 }
 
-function Profile_({ P, exit, weak, clearTopics }: { P: Profile; exit: () => void; weak: () => void; clearTopics: () => void }) {
-  const [ex, setEx] = useState(''), t = tops(P), st = P.st
+/** Every topic the player has answered: filter by subject, search, sort, and see accuracy at a glance. */
+function Topics_({ P, exit, weak, clearTopics }: { P: Profile; exit: () => void; weak: () => void; clearTopics: () => void }) {
+  const [sb, setSb] = useState('all'), [sort, setSort] = useState<'weak' | 'strong' | 'most'>('weak'), [q, setQ] = useState('')
+  const all = Object.entries(P.t || {}).filter(([, v]) => v.a > 0).map(([k, v]) => { const i = k.indexOf(':'); return { k, sub: k.slice(0, i), name: k.slice(i + 1), a: v.a, c: v.c, r: (v.c + 1) / (v.a + 2) } })
+  const rows = all.filter(x => (sb === 'all' || x.sub === sb) && x.name.toLowerCase().includes(q.trim().toLowerCase())).sort((x, y) => sort === 'most' ? y.a - x.a || x.r - y.r : sort === 'weak' ? x.r - y.r || y.a - x.a : y.r - x.r || y.a - x.a)
+  const subs = ALL_SUBJECTS.filter(([k]) => all.some(x => x.sub === k)), tot = rows.reduce((n, x) => n + x.a, 0), ok = rows.reduce((n, x) => n + x.c, 0)
+  const chip = (on: boolean, t: string, f: () => void, k: string) => <button key={k} className={on ? 'p' : ''} style={{ padding: '3px 10px', fontSize: 13 }} onClick={f}>{t}</button>
+  return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Topics</h1>
+    <div className="card">
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>{chip(sb === 'all', 'All', () => setSb('all'), 'all')}{subs.map(([k, n]) => chip(sb === k, n, () => setSb(k), k))}</div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6, margin: '8px 0', alignItems: 'center' }}>{chip(sort === 'weak', 'Weakest', () => setSort('weak'), 'w')}{chip(sort === 'strong', 'Strongest', () => setSort('strong'), 's')}{chip(sort === 'most', 'Most practiced', () => setSort('most'), 'm')}<input placeholder="Search topics" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 1, minWidth: 160 }} /></div>
+      <div className="mu" style={{ marginBottom: 6 }}>{rows.length.toLocaleString()} topic{rows.length === 1 ? '' : 's'}{tot ? ` · ${Math.round(ok / tot * 100)}% correct over ${tot.toLocaleString()} answers` : ''}</div>
+      {rows.length ? rows.map(x => { const p = Math.round(x.c / x.a * 100); return <div key={x.k} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(80px,1fr) 96px', gap: 10, alignItems: 'center', padding: '5px 0', borderTop: '1px solid color-mix(in srgb, var(--mu) 18%, transparent)' }}>
+        <div style={{ minWidth: 0 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.name}</div><div className="mu" style={{ fontSize: 12 }}>{subName(x.sub as any)}</div></div>
+        <div style={{ height: 10, borderRadius: 5, background: 'color-mix(in srgb, var(--mu) 18%, transparent)' }}><div style={{ width: p + '%', height: '100%', borderRadius: 5, background: p >= 70 ? 'var(--ok)' : p >= 40 ? '#d97706' : 'var(--bad)' }} /></div>
+        <span className="mu" style={{ textAlign: 'right' }}>{p}% · {x.c}/{x.a}</span></div> }) : <div className="mu">{all.length ? 'No topics match.' : 'Answer a few questions and your topics will appear here.'}</div>}
+    </div>
+    <div className="row"><button className="p" onClick={weak}>Practice my weakest topic</button>{all.length > 0 && <button onClick={clearTopics} title="Erase this topic history. Your ratings are not changed.">Clear topic history</button>}</div></>
+}
+
+function Profile_({ P, exit, weak, topics }: { P: Profile; exit: () => void; weak: () => void; topics: () => void }) {
+  const [ex, setEx] = useState(''), st = P.st
   return <><div className="row"><button onClick={exit}>← Home</button></div><h1>{P.name || 'Your'} profile</h1>
     <div className="card"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 8 }}>{store.subjects().map(s => <div key={s} style={{ padding: '6px 10px', borderRadius: 10, border: '1px solid color-mix(in srgb, var(--mu) 30%, transparent)' }}><div className="mu" style={{ fontSize: 12.5 }}>{subName(s)}</div><b style={{ fontSize: 18, fontVariantNumeric: 'tabular-nums' }}>{(P.r[s] ?? 5).toFixed(3)}</b><span className="mu" style={{ fontSize: 12 }}> · {P.n[s] || 0} rated</span></div>)}</div>
       <div className="mu" style={{ marginTop: 8 }}>{st.tu} toss-ups · {st.tu ? Math.round(st.ok / st.tu * 100) : 0}% correct · {st.neg} negs · avg speed score {(st.tu ? st.tm / st.tu : 0).toFixed(2)}</div></div>
     <div className="three"><div className="card"><b>Rating by subject</b><Hex size={230} series={[{ name: 'You', color: 'var(--ac)', vals: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, P.diag[k] && confOf(P.n[k] || 0) > 0 ? P.r[k] ?? 5 : null])) }]} /></div><div className="card"><b>How the overall rating is built</b><OverallCalc P={P} /></div><div className="card"><b>Performance by subject</b><PerfBars P={P} /></div></div>
     <h2>How each subject’s rating is built</h2><div className="card"><SubjectBuild P={P} /></div>
-    <h2>Topics (weakest first)</h2><div className="card">{t.length > 0 && <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 6 }}><button style={{ padding: '3px 9px', fontSize: 12.5 }} onClick={clearTopics} title="Erase this topic history. Your ratings are not changed.">Clear topic history</button></div>}{t.length ? t.map(x => <div className="tb" key={x.k}><span style={{ width: '45%' }}>{x.k.replace(':', ' · ')}</span><i style={{ width: Math.round(x.r * 40) + '%' }} /><span className="mu">{x.c}/{x.a}</span></div>) : <span className="mu">Answer a few questions per topic to see strengths and weaknesses.</span>}</div>
-    <div className="row"><button className="p" onClick={async () => { setEx('Analyzing…'); try { await coach(`You coach a high-school Science Bowl player. Given their data, summarize strengths and weaknesses by topic, spot patterns (e.g. negging too much, slow buzzes), and give a concrete 3-step study plan. Under 220 words, plain text.\nRatings (0-10): ${JSON.stringify(P.r)}\nOverall: ${JSON.stringify(P.st)}\nTopics (a=attempts,c=correct): ${JSON.stringify(P.t)}`, setEx) } catch { setEx('AI analysis unavailable.') } }}>AI analysis</button><button onClick={weak}>Practice my weakest topic</button></div>
+    <div className="row"><button className="p" onClick={async () => { setEx('Analyzing…'); try { await coach(`You coach a high-school Science Bowl player. Given their data, summarize strengths and weaknesses by topic, spot patterns (e.g. negging too much, slow buzzes), and give a concrete 3-step study plan. Under 220 words, plain text.\nRatings (0-10): ${JSON.stringify(P.r)}\nOverall: ${JSON.stringify(P.st)}\nTopics (a=attempts,c=correct): ${JSON.stringify(P.t)}`, setEx) } catch { setEx('AI analysis unavailable.') } }}>AI analysis</button><button onClick={weak}>Practice my weakest topic</button><button onClick={topics}>See topics</button></div>
     {ex && <div className="card ex">{ex}</div>}</>
 }
 
@@ -234,10 +267,10 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   const RANK: Record<string, number> = { scanning: 0, reading: 1, queued: 2, failed: 3, partial: 3, stopped: 4, done: 5, skipped: 6 }
   const cnt = (...s: string[]) => job.rows.filter(r => s.includes(r.state)).length
   /** One card of the moderator grid: numbered badge, title, one-line summary, then the body; the footer (buttons) always sits at the bottom so paired cards line up. */
-  const ICONS: Record<string, string> = { '01': '👥', '02': '📤', '03': '🔍', '04': '📊', '05': '📁', '06': '🗑', '07': '✏️', '08': '🚩', '17': '📜', '18': '🤖', '09': '📝', '10': '♻️', '11': '🔑', '12': '🧬', '13': '↩️', '14': '🛡', '16': '🎟', '↻': '⏳', '!': '⚠️' }
-  const ORDER: Record<string, number> = { '↻': -2, '!': -1, '08': 1, '17': 2, '01': 10, '10': 11, '11': 12, '14': 13, '15': 14, '16': 15, '18': 16, '03': 20, '04': 21, '12': 22, '13': 23, '05': 24, '07': 25, '09': 26, '02': 30, '06': 31 }
+  const ICONS: Record<string, string> = { '01': '👥', '02': '📤', '03': '🔍', '04': '📊', '05': '📁', '06': '🗑', '07': '✏️', '08': '🚩', '17': '📜', '18': '🤖', '19': '🔑', '09': '📝', '10': '♻️', '11': '🔑', '12': '🧬', '13': '↩️', '14': '🛡', '16': '🎟', '↻': '⏳', '!': '⚠️' }
+  const ORDER: Record<string, number> = { '↻': -2, '!': -1, '08': 1, '17': 2, '01': 10, '10': 11, '11': 12, '14': 13, '15': 14, '16': 15, '18': 16, '19': 17, '03': 20, '04': 21, '12': 22, '13': 23, '05': 24, '07': 25, '09': 26, '02': 30, '06': 31 }
   /** Which tab each tool card lives on: only the open tab's cards are shown, so the page stays short. */
-  const TAB: Record<string, string> = { '↻': 'scan', '!': 'scan', '03': 'scan', '04': 'scan', '12': 'dupes', '13': 'dupes', '05': 'data', '07': 'data', '09': 'data', '08': 'reports', '17': 'reports', '18': 'ai', '01': 'players', '10': 'players', '11': 'players', '14': 'accounts', '15': 'accounts', '16': 'guests', '02': 'publish', '06': 'publish' }
+  const TAB: Record<string, string> = { '↻': 'scan', '!': 'scan', '03': 'scan', '04': 'scan', '12': 'dupes', '13': 'dupes', '05': 'data', '07': 'data', '09': 'data', '08': 'reports', '17': 'reports', '18': 'ai', '19': 'ai', '01': 'players', '10': 'players', '11': 'players', '14': 'accounts', '15': 'accounts', '16': 'guests', '02': 'publish', '06': 'publish' }
   const setTab = (k: string) => { setTabS(k); try { sessionStorage.setItem('bl-mod-tab', k) } catch { /* private mode */ } window.scrollTo?.({ top: 0 }) }
   const TABS: [string, string][] = [['overview', 'Overview'], ['scan', 'Scan & rate'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['players', 'Players'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI'], ['publish', 'Publish']]
   /** One collapsible tool card. Cards are grouped by CSS order into Reports / Players / Questions / Publishing. */
@@ -308,6 +341,7 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
       {M('07', 'Edit database titles', <>Change the source, year, set or round shown for a packet. Edits apply at once in this browser; use <b>Download everything</b> to show them to everyone.</>, <MetaEditor />)}
       {M('08', 'Reported questions', 'Reports from every player are stored on the server and listed here (plus any made in this browser).', <ModReports />, undefined, true)}
       {M('18', 'AI keys', 'The AI keys in the order they are used, and whether each one is working right now.', <ModAI />)}
+      {M('19', 'Drive key', 'Check that the Google Drive key works and can read the source folder.', <ModDrive />)}
       {M('17', 'Report log', 'Everything that happens to reports: new reports, AI reviews, recoveries from the source folder and moderator actions. Shared by all moderators.', <ModReportLog />, undefined, true)}
       {M('12', 'Find and merge duplicates', 'Look for nearly identical questions and merge them into one, choosing the merged rating from the ratings of the copies.', <DuplicateFinder />, undefined, true)}
       {M('13', 'Merge history', 'Every merge made in this browser, each with Undo.', <MergeHistory />, undefined, true)}
@@ -343,19 +377,23 @@ function Account({ exit, done }: { exit: () => void; done: (name: string) => Pro
       <div className="mu" style={{ marginTop: 8 }}>Usernames are 3–20 letters, numbers or underscores. There’s no password recovery, so choose one you’ll remember.</div></form></>
 }
 
-function Friends({ soc, reload, exit, join }: { soc: Social | null; reload: () => void; exit: () => void; join: (room: string) => void }) {
+function Friends({ soc, reload, exit, join, room, accept }: { soc: Social | null; reload: () => void; exit: () => void; join: (room: string) => void; room: string; accept: (i: { id: number; room: string; kind?: string }) => void }) {
   const [to, setTo] = useState(''), [msg, setMsg] = useState(''), [sure, setSure] = useState('')
   const act = async (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => { setMsg(''); try { const r: any = await friendAction(a, who); if (a === 'request') { setTo(''); setMsg(r.accepted ? `You and @${who} are now friends.` : `Request sent to @${who}.`) } } catch (e: any) { setMsg(e.message) } setSure(''); reload() }
-  useEffect(() => { reload() }, [])
+  useEffect(() => { reload(); const t = setInterval(reload, 30000); return () => clearInterval(t) }, []) // keeps "online" and "last online" current
+  // invite a friend to the room you are in, or open a new room and invite them to it
+  const play = async (who: string) => { setMsg(''); const code = room || Math.random().toString(36).slice(2, 6).toUpperCase(); try { await invite(who, code); if (room) setMsg(`Invited @${who} to room ${code}.`); else join(code) } catch (e: any) { setMsg(e.message) } }
+  const challenge = async (who: string) => { setMsg(''); try { await invite(who, Math.random().toString(36).slice(2, 6).toUpperCase(), 'duel'); setMsg(`1v1 request sent to @${who}. The room opens by itself when they accept.`); reload() } catch (e: any) { setMsg(e.message) } }
   return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Friends</h1>
     <div className="home"><div>
       <div className="card"><b>Add a friend</b><form className="row" style={{ marginTop: 8 }} onSubmit={e => { e.preventDefault(); if (to.trim()) act('request', to.trim().toLowerCase()) }}><input placeholder="Their username" autoCapitalize="none" value={to} onChange={e => setTo(e.target.value)} style={{ flex: 3 }} /><button className="p" type="submit">Send request</button></form>
         {msg && <div className="mu" style={{ marginTop: 6 }}>{msg}</div>}</div>
-      {soc && soc.invites.length > 0 && <div className="card"><b>Game invites</b>{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '6px 0' }}><span>@{i.frm}<ModBadge name={i.frm} /> · room <b>{i.room}</b></span><button className="p" onClick={() => { dismissInvite(i.id); join(i.room) }}>Join</button><button onClick={() => dismissInvite(i.id).then(reload)}>Dismiss</button></div>)}</div>}
+      {soc && soc.invites.length > 0 && <div className="card"><b>Game invites</b>{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '6px 0' }}><span>@{i.frm}<ModBadge name={i.frm} /> · {i.kind === 'duel' ? '⚔️ wants a 1v1' : <>room <b>{i.room}</b></>}</span><button className="p" onClick={() => accept(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => dismissInvite(i.id).then(reload)}>Dismiss</button></div>)}</div>}
+      {soc?.duels && soc.duels.length > 0 && <div className="card"><b>Your 1v1 requests</b>{soc.duels.map(d => <div className="row" key={d.id} style={{ margin: '6px 0', alignItems: 'center' }}><span>⚔️ Waiting for @{d.too}…</span><button onClick={() => dismissInvite(d.id).then(reload)}>Cancel</button></div>)}<div className="mu">Requests expire after 10 minutes.</div></div>}
       {soc && soc.incoming.length > 0 && <div className="card"><b>Friend requests</b>{soc.incoming.map(n => <div className="row" key={n} style={{ margin: '6px 0' }}><span>@{n}<ModBadge name={n} /></span><button className="p" onClick={() => act('accept', n)}>Accept</button><button onClick={() => act('decline', n)}>Decline</button></div>)}</div>}
       {soc && soc.outgoing.length > 0 && <div className="card"><b>Waiting for a reply</b>{soc.outgoing.map(n => <div className="row" key={n} style={{ margin: '6px 0' }}><span>@{n}</span><button onClick={() => act('remove', n)}>Cancel</button></div>)}</div>}
     </div><div>
-      <FriendBoard soc={soc} sure={sure} setSure={setSure} act={act} />
+      <FriendBoard soc={soc} sure={sure} setSure={setSure} act={act} play={play} challenge={challenge} room={room} />
     </div></div></>
 }
 
@@ -372,7 +410,8 @@ const signed = (x: number | null | undefined, d = 3) => x == null ? '–' : (x >
 const dcol = (x: number | null | undefined) => x == null || Math.abs(x) < .0005 ? 'var(--mu)' : x > 0 ? 'var(--ok)' : 'var(--bad)'
 
 /** Friends list (last seen, overall + per-subject ratings, this week's change) and a leaderboard among you and your friends. */
-function FriendBoard({ soc, sure, setSure, act }: { soc: Social | null; sure: string; setSure: (s: string) => void; act: (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => void }) {
+function FriendBoard({ soc, sure, setSure, act, play, challenge, room }: { soc: Social | null; sure: string; setSure: (s: string) => void; act: (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => void; play: (who: string) => void; challenge: (who: string) => void; room: string }) {
+  const [cmp, setCmp] = useState(''), [find, setFind] = useState(''), [order, setOrder] = useState<'online' | 'rating' | 'name'>('online')
   const [view, setView] = useState<'list' | 'board'>('list'), [scope, setScope] = useState('overall'), [per, setPer] = useState<'all' | 'week'>('all')
   const abb = Object.fromEntries(HEX_ORDER), subs = HEX_ORDER.map(([k]) => k)
   const people: Friend[] = soc ? [...(soc.self ? [{ ...soc.self, name: soc.me }] : []), ...soc.friends] : []
@@ -382,16 +421,21 @@ function FriendBoard({ soc, sure, setSure, act }: { soc: Social | null; sure: st
   const chip = (on: boolean, t: string, f: () => void, k: string) => <button key={k} className={on ? 'p' : ''} style={{ padding: '3px 10px', fontSize: 13 }} onClick={f}>{t}</button>
   return <div className="card">
     <div className="row" style={{ gap: 6, marginBottom: 8 }}>{tabBtn('list', `Friends${soc ? ` (${soc.friends.length})` : ''}`)}{tabBtn('board', 'Leaderboard')}</div>
-    {!soc ? <div className="mu">Loading…</div> : view === 'list' ? (!soc.friends.length ? <div className="mu">No friends yet. Send a request with their username.</div> : soc.friends.map(f => <div key={f.name} style={{ padding: '10px 0', borderTop: '1px solid color-mix(in srgb, var(--mu) 20%, transparent)' }}>
+    {!soc ? <div className="mu">Loading…</div> : view === 'list' ? (!soc.friends.length ? <div className="mu">No friends yet. Send a request with their username.</div> : <>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><input placeholder="Search friends" value={find} onChange={e => setFind(e.target.value)} style={{ flex: 1, minWidth: 140 }} />{chip(order === 'online', 'Online first', () => setOrder('online'), 'on')}{chip(order === 'rating', 'Rating', () => setOrder('rating'), 'ra')}{chip(order === 'name', 'A–Z', () => setOrder('name'), 'az')}</div>
+      <div className="mu" style={{ fontSize: 12.5, margin: '6px 0' }}>{soc.friends.filter(f => f.online).length} of {soc.friends.length} online{highlights(soc)}</div>
+      {soc.friends.filter(f => f.name.includes(find.trim().toLowerCase())).sort((a, b) => order === 'name' ? a.name.localeCompare(b.name) : order === 'rating' ? (b.ov ?? -1) - (a.ov ?? -1) : +b.online - +a.online || (b.seen || 0) - (a.seen || 0)).map(f => <div key={f.name} style={{ padding: '10px 0', borderTop: '1px solid color-mix(in srgb, var(--mu) 20%, transparent)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span title={f.online ? 'Online now' : 'Offline'} style={{ width: 10, height: 10, borderRadius: 99, background: f.online ? 'var(--ok)' : 'color-mix(in srgb, var(--mu) 45%, transparent)', flex: 'none' }} />
         <div style={{ flex: 1, minWidth: 0 }}><b>@{f.name}</b><ModBadge name={f.name} /><div className="mu" style={{ fontSize: 12.5 }}>{f.online ? 'Online now' : 'Last online ' + ago(f.seen)}{f.st?.tu ? ` · ${f.st.tu.toLocaleString()} toss-ups · ${Math.round(f.st.ok / f.st.tu * 100)}% correct` : ''}</div></div>
         <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11.5 }}>Overall</div><b style={{ fontSize: 19 }}>{f.ov != null ? f.ov.toFixed(3) : '–'}</b>{f.wk && f.wk.dov != null && <div style={{ fontSize: 12, color: dcol(f.wk.dov) }} title="Change in overall rating this week">{signed(f.wk.dov)} this week</div>}</div>
         <button onClick={() => sure === f.name ? act('remove', f.name) : setSure(f.name)}>{sure === f.name ? 'Sure?' : 'Remove'}</button></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,minmax(0,1fr))', gap: 6, marginTop: 8 }}>{subs.map(k => <div key={k} title={`${subName(k as any)}${f.wk?.dr[k] != null ? ', this week ' + signed(f.wk.dr[k]) : ''}`} style={{ textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11 }}>{abb[k]}</div><b style={{ fontSize: 13.5 }}>{f.r[k] != null ? (+f.r[k]).toFixed(2) : '–'}</b></div>)}</div>
-    </div>)) : <>
+      <div className="row" style={{ gap: 6, marginTop: 8 }}><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => setCmp(cmp === f.name ? '' : f.name)} aria-expanded={cmp === f.name}>{cmp === f.name ? 'Hide comparison' : 'Compare with me'}</button><button className="p" style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room || !!soc.duels?.some(d => d.too === f.name)} title={room ? 'Leave your current room first' : ''} onClick={() => challenge(f.name)}>{soc.duels?.some(d => d.too === f.name) ? '1v1 requested' : '⚔️ 1v1'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => play(f.name)}>{room ? `Invite to room ${room.toUpperCase()}` : 'Play together'}</button></div>
+      {cmp === f.name && soc.self && <Compare me={soc.self} them={f} />}
+    </div>)}</>) : <>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>{chip(per === 'all', 'All-time', () => setPer('all'), 'a')}{chip(per === 'week', 'This week', () => setPer('week'), 'w')}</div>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>{chip(scope === 'overall', 'Overall', () => setScope('overall'), 'o')}{subs.map(k => chip(scope === k, subName(k as any), () => setScope(k), k))}</div>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>{chip(scope === 'overall', 'Overall', () => setScope('overall'), 'o')}{subs.map(k => chip(scope === k, k === 'chemistry' ? 'Chem' : subName(k as any), () => setScope(k), k))}</div>
       <div className="mu" style={{ fontSize: 12.5, marginBottom: 4 }}>{per === 'all' ? 'Ranked by current rating.' : 'Ranked by rating change since Monday (UTC). It starts at zero each week, so a quiet week shows ±0.'} You and your friends only.</div>
       {rows.map((x, i) => { const me = x.f.name === soc.me; return <div key={x.f.name} style={{ display: 'grid', gridTemplateColumns: '28px 1fr auto auto', gap: 10, alignItems: 'center', padding: '7px 8px', borderRadius: 8, background: me ? 'color-mix(in srgb, var(--ac) 14%, transparent)' : undefined, fontVariantNumeric: 'tabular-nums' }}>
         <b style={{ textAlign: 'center' }}>{x.v == null ? '–' : i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</b>
@@ -401,4 +445,27 @@ function FriendBoard({ soc, sure, setSure, act }: { soc: Social | null; sure: st
       {!soc.friends.length && <div className="mu" style={{ marginTop: 6 }}>Add friends to compete with them.</div>}
     </>}
     <div className="mu" style={{ marginTop: 10 }}>To play together, start a Team game and use <b>Invite friends</b> in the lobby. Friends who are online get an invite on their home screen.</div></div>
+}
+
+/** A line under the friends search: who has been busiest and who has gained the most since Monday. */
+function highlights(soc: Social) {
+  const all = [...(soc.self ? [{ ...soc.self, name: soc.me }] : []), ...soc.friends]
+  const busy = all.filter(f => f.wk && f.wk.tu > 0).sort((a, b) => b.wk!.tu - a.wk!.tu)[0], up = all.filter(f => (f.wk?.dov ?? 0) > .0005).sort((a, b) => b.wk!.dov! - a.wk!.dov!)[0]
+  return (busy ? ` · most active this week: @${busy.name} (${busy.wk!.tu} toss-ups)` : '') + (up ? ` · biggest gain: @${up.name} (${signed(up.wk!.dov)})` : '')
+}
+
+/** You against one friend: both rating shapes on one graph, and the difference subject by subject. */
+function Compare({ me, them }: { me: Friend; them: Friend }) {
+  const subs = HEX_ORDER.map(([k]) => k).filter(k => me.r[k] != null || them.r[k] != null)
+  const acc = (f: Friend) => f.st?.tu ? Math.round(f.st.ok / f.st.tu * 100) + '%' : '–', negs = (f: Friend) => f.st?.tu ? (f.st.neg / f.st.tu * 100).toFixed(1) + '%' : '–'
+  const line = (label: string, a: string, b: string, d?: number | null) => <div key={label} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 62px 62px 62px', gap: 6, padding: '3px 0', borderTop: '1px solid color-mix(in srgb, var(--mu) 18%, transparent)', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}><span>{label}</span><b style={{ textAlign: 'right' }}>{a}</b><b style={{ textAlign: 'right' }}>{b}</b><span style={{ textAlign: 'right', color: dcol(d) }}>{d === undefined ? '' : signed(d, 2)}</span></div>
+  const diff = (a?: number | null, b?: number | null) => a != null && b != null ? a - b : null
+  return <div style={{ marginTop: 8 }}>
+    {subs.length > 0 && <Hex size={220} subjects={subs} series={[{ name: 'You', color: 'var(--ac)', vals: me.r }, { name: '@' + them.name, color: '#c026d3', vals: them.r }]} />}
+    <div className="mu" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 62px 62px 62px', gap: 6, fontSize: 11.5, textTransform: 'uppercase' }}><span /><span style={{ textAlign: 'right', color: 'var(--ac)' }}>You</span><span style={{ textAlign: 'right', color: '#c026d3' }}>Them</span><span style={{ textAlign: 'right' }}>Diff</span></div>
+    {line('Overall', me.ov != null ? me.ov.toFixed(2) : '–', them.ov != null ? them.ov.toFixed(2) : '–', diff(me.ov, them.ov))}
+    {subs.map(k => line(subName(k as any), me.r[k] != null ? (+me.r[k]).toFixed(2) : '–', them.r[k] != null ? (+them.r[k]).toFixed(2) : '–', diff(me.r[k], them.r[k])))}
+    {line('Toss-ups correct', acc(me), acc(them))}
+    {line('Neg rate', negs(me), negs(them))}
+  </div>
 }

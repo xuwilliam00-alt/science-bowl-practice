@@ -35,7 +35,7 @@ const ACTIVE = 'bl-active-room'
 export const activeRoom = (): string | null => { try { const j = JSON.parse(localStorage.getItem(ACTIVE) || 'null'); return j?.code && Date.now() - j.at < 12 * 3600e3 ? String(j.code) : null } catch { return null } }
 const rememberRoom = (code: string | null) => { try { if (code) localStorage.setItem(ACTIVE, JSON.stringify({ code, at: Date.now() })); else localStorage.removeItem(ACTIVE) } catch { /* private mode */ } }
 export const forgetRoom = () => rememberRoom(null)
-export default function TeamGame({ P, user, auto, getP, mutate, exit, hidden = false, minimize, onRoom, saveGame }: { P: Profile; user: string; auto?: string; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; onRoom?: (code: string | null) => void; saveGame?: (g: GameRec) => void }) {
+export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidden = false, minimize, onRoom, saveGame }: { P: Profile; user: string; auto?: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; onRoom?: (code: string | null) => void; saveGame?: (g: GameRec) => void }) {
   const [rc, setRc] = useState(''), [go, setGo] = useState<{ code: string; name: string } | null>(null)
   const join = async (c: string) => {
     if (!getCode()) { const a = await askText('Access password', 'Enter the site password.', 'password'); if (!a) return; setCode(a) }
@@ -44,7 +44,7 @@ export default function TeamGame({ P, user, auto, getP, mutate, exit, hidden = f
   }
   useEffect(() => { void loadMods(); if (auto) join(auto) }, [])
   useEffect(() => { onRoom?.(go ? go.code : null); if (go) rememberRoom(go.code) }, [go])
-  if (go) return <Room {...go} getP={getP} mutate={mutate} exit={() => { rememberRoom(null); setGo(null) }} hidden={hidden} minimize={minimize} saveGame={saveGame} />
+  if (go) return <Room {...go} duel={go.code === auto?.toUpperCase() ? duel : undefined} getP={getP} mutate={mutate} exit={() => { rememberRoom(null); setGo(null) }} hidden={hidden} minimize={minimize} saveGame={saveGame} />
   return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Team game</h1>
     {!BASE ? <div className="card">Online team games need the Cloudflare server. Set the <code>AI_PROXY_URL</code> repository variable and redeploy.</div> :
       <div className="card"><div className="mu">Create a room and share the code, or enter one. Everyone can be on a different device. Up to 5 per team; the host sets team sizes and half length.</div>
@@ -67,7 +67,7 @@ const tierOf = (rel: number, intr: boolean) => !intr ? 'After the full read' : r
 const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 
 /** Hotkeys players can change (saved in this browser). A key can be one key or two quick presses (like "cc"). */
-const HK: [string, string, string][] = [['buzz', 'Buzz', ' '], ['pause', 'Pause / resume (captain)', 'p'], ['resume', 'Resume (captain)', 'r'], ['challenge', 'Open challenge (captain)', 'cc'], ['endbreak', 'End break (captain)', 'e'], ['next', 'Next question / go to bonus (captain)', 'n'], ['ready', 'Ready to start (captain)', 'g'], ['W', 'Choose W', 'w'], ['X', 'Choose X', 'x'], ['Y', 'Choose Y', 'y'], ['Z', 'Choose Z', 'z'], ['bsub', 'Submit short-answer bonus (captain)', ' '], ['chat', 'Jump to the chat box', '/']]
+const HK: [string, string, string][] = [['buzz', 'Buzz', ' '], ['pause', 'Pause / resume (captain)', 'p'], ['resume', 'Resume (captain)', 'r'], ['challenge', 'Open challenge (captain)', 'cc'], ['endbreak', 'End break (captain)', 'e'], ['next', 'Next question / go to bonus (captain)', 'n'], ['ready', 'Ready to start (captain)', 'g'], ['W', 'Choose W', 'w'], ['X', 'Choose X', 'x'], ['Y', 'Choose Y', 'y'], ['Z', 'Choose Z', 'z'], ['bsub', 'Submit short-answer bonus (captain)', ' '], ['chat', 'Jump to the chat box', '/'], ['tabprev', 'Previous tab', '['], ['tabnext', 'Next tab', ']']]
 const loadKeys = (): Record<string, string> => { let o: any = {}; try { o = JSON.parse(localStorage.getItem('bl-hotkeys') || '{}') } catch { /* defaults */ } return Object.fromEntries(HK.map(([k, , d]) => [k, typeof o[k] === 'string' && o[k].length >= 1 && o[k].length <= 2 ? o[k] : d])) }
 const keyName = (k: string) => k === ' ' ? 'space' : k
 function HotkeyCard({ keys, setKeys }: { keys: Record<string, string>; setKeys: (k: Record<string, string>) => void }) {
@@ -85,7 +85,7 @@ function HotkeyCard({ keys, setKeys }: { keys: Record<string, string>; setKeys: 
     addEventListener('keydown', kd, true); return () => { removeEventListener('keydown', kd, true); clearTimeout(t) }
   }, [cap])
   const dup = (k: string) => HK.some(([o]) => o !== k && keys[o] === keys[k] && !(['buzz', 'bsub'].includes(o) && ['buzz', 'bsub'].includes(k)))
-  return <div className="card"><b>Hotkeys</b><div className="mu" style={{ margin: '4px 0 8px' }}>Click a key, then press the new key (press two keys quickly for a two-press hotkey such as “cc”; Esc cancels). Hotkeys don’t work while you are typing in a box.</div>
+  return <div className="card"><b>Hotkeys</b><div className="mu" style={{ margin: '4px 0 8px' }}>Click a key, then press the new key (press two keys quickly for a two-press hotkey such as “cc”; Esc cancels). Number keys 1–6 also jump straight to a tab. Hotkeys don’t work while you are typing in a box.</div>
     {HK.map(([k, l]) => <div key={k} className="row" style={{ margin: '4px 0', alignItems: 'center' }}><span style={{ flex: 3 }}>{l}</span><button style={{ flex: 1, minWidth: 90 }} className={cap === k ? 'p' : ''} onClick={() => setCap(cap === k ? null : k)}>{cap === k ? 'press a key…' : <b>{keyName(keys[k]).toUpperCase()}</b>}</button>{dup(k) && <span className="mu" title="Two actions share this key">⚠ shared</span>}</div>)}
     <button style={{ marginTop: 8 }} onClick={() => { const n = Object.fromEntries(HK.map(([k, , d]) => [k, d])); setKeys(n); try { localStorage.removeItem('bl-hotkeys') } catch { /* ignore */ } }}>Reset to defaults</button></div>
 }
@@ -105,7 +105,7 @@ function QInfo({ e, qd, wpm, NM }: { e: any; qd?: any; wpm: number; NM: Record<s
       : <div className="mu" style={{ marginTop: 6 }}>No rating change for you on this question{e.ai ? '' : rated ? '' : ' (unrated question)'}.</div>}</div>
 }
 
-function Room({ code, name, getP, mutate, exit, hidden = false, minimize, saveGame }: { code: string; name: string; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; saveGame?: (g: GameRec) => void }) {
+function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, saveGame }: { code: string; name: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; saveGame?: (g: GameRec) => void }) {
   const ws = useRef<WebSocket>(), [me, setMe] = useState(''), [S, setS] = useState<any>(null), [pv, setPv] = useState<any>(null), [rv, setRv] = useState<any>(null), [tuv, setTuv] = useState<any>(null), [tuAns, setTuAns] = useState('')
   const [qOpen, setQOpen] = useState(false), [ex, setEx] = useState(''), [ping, setPing] = useState(0), [err, setErr] = useState(''), [chat, setChat] = useState<any[]>([]), [text, setText] = useState(''), [, tk] = useState(0), [panel, setPanel] = useState<string | null>(null), [emoOpen, setEmoOpen] = useState(false), [res, setRes] = useState<any>(null)
   const [tab, setTab] = useState<'main' | 'team'>('main'), user = useUser(), [un, setUn] = useState({ main: 0, team: 0, mm: 0, tm: 0 })
@@ -238,7 +238,7 @@ function Room({ code, name, getP, mutate, exit, hidden = false, minimize, saveGa
     }
     // the connection can drop (Wi-Fi blip, phone sleep): reconnect on its own. The server keeps the seat for a while, so you come back to the same seat and score.
     const connect = () => {
-      const w = new WebSocket(`${BASE}/room/${code}?c=${encodeURIComponent(getCode() || '')}&n=${encodeURIComponent(name)}&k=${clientKey()}`); ws.current = w
+      const w = new WebSocket(`${BASE}/room/${code}?c=${encodeURIComponent(getCode() || '')}&n=${encodeURIComponent(name)}&k=${clientKey()}${duel ? '&d=' + duel : ''}`); ws.current = w
       w.onmessage = onMsg
       w.onopen = () => { tries = 0; setErr(e => e.startsWith('Reconnecting') ? '' : e) }
       w.onclose = () => { if (dead || ws.current !== w) return; if (tries < 10) { tries++; setErr(`Reconnecting… (attempt ${tries})`); retry = setTimeout(connect, Math.min(500 * tries, 4000)) } else setErr('Couldn’t connect or the connection dropped. Check the password and that this site is allowed in wrangler.toml.') }
@@ -252,6 +252,7 @@ function Room({ code, name, getP, mutate, exit, hidden = false, minimize, saveGa
       const now = performance.now(), b = kb.current; b.s = now - b.t > 700 ? k : (b.s + k).slice(-2); b.t = now
       const hit = Object.entries(R.current.keys as Record<string, string>).filter(([, v]) => b.s.endsWith(v)).sort((x, y) => y[1].length - x[1].length)[0]
       if (hit) { e.preventDefault(); b.s = ''; act.current(hit[0]) }
+      else if (/^[1-6]$/.test(k)) { e.preventDefault(); b.s = ''; act.current('tab' + k) } // number keys jump straight to a tab
     }
     addEventListener('keydown', kd); return () => { clearInterval(a); clearInterval(b); removeEventListener('keydown', kd); dead = true; clearTimeout(retry); ws.current?.close() }
   }, [])
@@ -317,6 +318,7 @@ function Room({ code, name, getP, mutate, exit, hidden = false, minimize, saveGa
   const logE = qlog.find(x => x.qn === S.qn), letters = (c: any) => Object.keys(c || {})
   act.current = (a: string) => {
     if (a === 'chat') { setPage('game'); setTimeout(() => chatIn.current?.focus(), 30); return }
+    if (a.startsWith('tab')) { const i = pages.findIndex(p => p[0] === page), n = a === 'tabprev' ? (i - 1 + pages.length) % pages.length : a === 'tabnext' ? (i + 1) % pages.length : +a.slice(3) - 1; if (pages[n]) goPage(pages[n][0]); return }
     if (a === 'buzz') { if (isCap && capBonus && S.bsa && readDone && !S.bt) return void send({ t: 'bsub' }); return void (canBuzz && send({ t: 'buzz' })) } // space also submits the bonus answer
     if (['W', 'X', 'Y', 'Z'].includes(a)) { if (amAns && !S.typed && pv?.q.choices?.[a]) send({ t: 'ans', k: a }); else if (capBonus && !S.bsa && readDone && pv?.q.choices?.[a]) send({ t: 'bans', k: a }); return }
     if (!isCap) return
@@ -347,7 +349,8 @@ function Room({ code, name, getP, mutate, exit, hidden = false, minimize, saveGa
     {S.phase === 'lobby' && !isHost && <div className="card mu">{S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm (set by the host).</div>}
     {S.phase === 'lobby' && startCard}
     {user && S.phase === 'lobby' && <Invite code={code} />}
-    {S.phase !== 'lobby' && !over && <div className="card">{resBanner}{pv && <KindBanner bonus={pv.kind === 'bonus'} mc={!!(pv.kind === 'bonus' ? bonusChoices(pv.q) : pv.q.choices)} />}<div className="mu">{pv && <><span className={'fmt ' + (qtypeOf(pv.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(pv.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(pv.q)}</span></>}{pv ? `${subName(pv.q.sub)} · ${pv.q.topic}${pv.q.ai ? ' · 🤖 AI-generated' : ''} · ${pv.kind === 'bonus' ? 'bonus 10 pts' : 'toss-up 4 pts'}` : ''}</div>
+    {S.phase === 'break' && <div className="card" style={{ textAlign: 'center', padding: '34px 14px' }}><div className="big">{S.half * 2 === np ? 'Halftime!' : 'Break!'}</div></div>}
+    {S.phase !== 'lobby' && S.phase !== 'break' && !over && <div className="card">{resBanner}{pv && <KindBanner bonus={pv.kind === 'bonus'} mc={!!(pv.kind === 'bonus' ? bonusChoices(pv.q) : pv.q.choices)} />}<div className="mu">{pv && <><span className={'fmt ' + (qtypeOf(pv.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(pv.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(pv.q)}</span></>}{pv ? `${subName(pv.q.sub)} · ${pv.q.topic}${pv.q.ai ? ' · 🤖 AI-generated' : ''} · ${pv.kind === 'bonus' ? 'bonus 10 pts' : 'toss-up 4 pts'}` : ''}</div>
       <div className="q"><Tex s={shown} /></div>{barTot > 0 && !S.judging && <div className="track" title="time left"><i style={{ width: barPct + '%' }} /></div>}<div className="mu">{S.note || (S.st === 'ans' ? `${pl.find(p => p.id === S.buzzer)?.name || ''} is answering… ${secs()}s` : S.st === 'win' ? `Buzz now! ${secs()}s` : S.st === 'bgap' ? `Bonus for ${NM[S.won]} in ${secs()}s` : S.st === 'gap' ? (S.hold ? '⏸ A captain is preparing a challenge…' : `Next question in ${secs()}s`) : S.st === 'bonus' && !(isCap && mt === S.won) ? `${NM[S.won]}’s captain is answering the bonus` : '')}</div></div>}
     {over && <div className="card"><b>Game over.</b> Final score {NM.A} {S.score.A} – {NM.B} {S.score.B}. <button className="p" onClick={() => setPage('recap')}>Open the match recap</button></div>}
     {canBuzz && <button className="p buzz" onClick={() => send({ t: 'buzz' })}>BUZZ ({kn('buzz')})</button>}
@@ -447,7 +450,10 @@ function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string
   const rs: Record<string, Record<string, { d: number; s: number }[]>> = { A: {}, B: {} }
   for (const e of log) { if (!(e.dr || e.ai) || typeof e.d !== 'number') continue; for (const x of e.ev) { if (!x.pid || x.ch === 'voided' || (x.team !== 'A' && x.team !== 'B')) continue; (rs[x.team][e.sub] ||= []).push({ d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }) } }
   const vals = (T: string) => Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, perfRating(rs[T][k] || [])]))
-  return <Hex size={250} subjects={ruleSubs(cleanRules(S.rules))} series={[{ name: NM.A, color: 'var(--ta)', vals: vals('A') }, { name: NM.B, color: 'var(--tb)', vals: vals('B') }]} /> // only the subjects in play: 3 give a triangle, 4 a square, 5 a pentagon, 6 a hexagon
+  // a subject joins the graph once its first question pair is over: 1 = a line, 2 = a line through the centre, 3 = a triangle, 4 = a square…
+  const seen = [...new Set(log.map(e => e.sub as string))]
+  if (!seen.length) return <div className="mu" style={{ padding: 24, textAlign: 'center' }}>Subjects appear here after their first question.</div>
+  return <Hex size={250} subjects={seen} series={[{ name: NM.A, color: 'var(--ta)', vals: vals('A') }, { name: NM.B, color: 'var(--tb)', vals: vals('B') }]} />
 }
 /** Team scores period by period (end-of-period snapshots from the server). */
 function PeriodTable({ S, NM, np }: { S: any; NM: Record<string, string>; np: number }) {
@@ -565,25 +571,33 @@ function TopicPick({ F, val, subs, on }: { F: Facets; val: string[]; subs: strin
     </div></details>
 }
 /** Packets in order: the captain filters packets (source, year, round) the same way as for a normal game, then queues them. They are played one after another, each in its own question order. */
-function PacketQueue({ d, set }: { d: Rules; set: (p: Partial<Rules>) => void }) {
+function PacketQueue({ d, set, hidden, secret, setSecret }: { d: Rules; set: (p: Partial<Rules>) => void; hidden: string[]; secret: string[]; setSecret: (a: string[]) => void }) {
+  const [lo, setLo] = useState(1), [hi, setHi] = useState(10), masked = (k: string) => hidden.includes(k) || secret.includes(k)
   const [q, setQ] = useState(''), bank = store.roomBank(), t = q.trim().toLowerCase()
-  const all = useMemo(() => { const m = new Map<string, { n: number; m: ReturnType<typeof qMetaC> }>(); for (const x of bank) { const k = x.pk || ''; if (!k) continue; const e = m.get(k); if (e) e.n++; else m.set(k, { n: 1, m: qMetaC(x) }) } return m }, [bank])
+  const all = useMemo(() => { const m = new Map<string, { n: number; sum: number; nd: number; m: ReturnType<typeof qMetaC> }>(); for (const x of bank) { const k = x.pk || ''; if (!k) continue; let e = m.get(k); if (!e) m.set(k, e = { n: 0, sum: 0, nd: 0, m: qMetaC(x) }); e.n++; if (typeof x.d === 'number') { e.sum += x.d; e.nd++ } } return m }, [bank])
   const hits = [...all].filter(([k, v]) => (!d.srcs.length || d.srcs.some(s => sourceMatches(v.m.src, s))) && (!d.ys.length || d.ys.includes(ysOf(v.m))) && (!d.rounds.length || d.rounds.includes(v.m.rnd || '')) && (!t || k.toLowerCase().includes(t))).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: 'base' })), shown = hits.slice(0, 50)
-  const add = (k: string) => set({ pk: [...d.pk, k] }), del = (i: number) => set({ pk: d.pk.filter((_, j) => j !== i) }), mv = (i: number, by: number) => { const a = [...d.pk], j = i + by; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; set({ pk: a }) }
+  // random pick: packets passing the filters whose average difficulty is in range (at least 10 rated questions, so the average means something)
+  const pool = hits.filter(([k, v]) => !d.pk.includes(k) && v.nd >= 10 && v.sum / v.nd >= Math.min(lo, hi) && v.sum / v.nd <= Math.max(lo, hi)), steps = Array.from({ length: 19 }, (_, i) => 1 + i / 2)
+  const roll = () => { if (!pool.length) return; const k = pool[Math.floor(Math.random() * pool.length)][0]; setSecret([...secret, k]); set({ pk: [...d.pk, k] }) }
+  const add = (k: string) => d.pk.includes(k) ? undefined : set({ pk: [...d.pk, k] }), del = (i: number) => set({ pk: d.pk.filter((_, j) => j !== i) }), mv = (i: number, by: number) => { const a = [...d.pk], j = i + by; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; set({ pk: a }) }
   const total = d.pk.reduce((n, k) => n + (all.get(k)?.n || 0), 0)
   return <div className="card" style={{ margin: '6px 0' }}>
-    <b>Queue</b> <span className="mu">· {d.pk.length ? `${d.pk.length} packet${d.pk.length === 1 ? '' : 's'}, ${total.toLocaleString()} questions` : 'empty: add packets below'}. Subjects, subtopics and difficulty are locked; Source / Year / Round only help you find packets.</span>
-    {d.pk.map((k, i) => <div key={k} className="row" style={{ margin: '3px 0', alignItems: 'center' }}><span className="mu" style={{ width: 22 }}>{i + 1}.</span><span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{k} <span className="mu">· {all.get(k)?.n ?? 0} Q</span></span>
+    <b>Queue</b> <span className="mu">· {d.pk.length ? `${d.pk.length} packet${d.pk.length === 1 ? '' : 's'}${d.pk.some(masked) ? '' : `, ${total.toLocaleString()} questions`}` : 'empty: add packets below'}. Subjects, subtopics and difficulty are locked; Source / Year / Round only help you find packets.</span>
+    {d.pk.map((k, i) => <div key={k} className="row" style={{ margin: '3px 0', alignItems: 'center' }}><span className="mu" style={{ width: 22 }}>{i + 1}.</span><span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{masked(k) ? <i>Hidden packet</i> : <>{k} <span className="mu">· {all.get(k)?.n ?? 0} Q</span></>}</span>
       <button type="button" title="Move up" disabled={!i} onClick={() => mv(i, -1)}>▲</button><button type="button" title="Move down" disabled={i === d.pk.length - 1} onClick={() => mv(i, 1)}>▼</button><button type="button" title="Remove" onClick={() => del(i)}>✕</button></div>)}
+    <div className="row" style={{ margin: '8px 0 0', alignItems: 'center' }}><span className="mu">Random packet, average difficulty</span>
+      <select value={lo} onChange={e => setLo(+e.target.value)} aria-label="Lowest average difficulty">{steps.map(x => <option key={x}>{x}</option>)}</select><span className="mu" style={{ flex: 'none' }}>to</span>
+      <select value={hi} onChange={e => setHi(+e.target.value)} aria-label="Highest average difficulty">{steps.map(x => <option key={x}>{x}</option>)}</select>
+      <button type="button" disabled={!pool.length} onClick={roll}>🎲 Add one ({pool.length.toLocaleString()} fit)</button></div>
     <input style={{ width: '100%', boxSizing: 'border-box', margin: '8px 0 4px' }} placeholder="Search packets by name" value={q} onChange={e => setQ(e.target.value)} />
     <div className="mu">{hits.length.toLocaleString()} packet{hits.length === 1 ? '' : 's'} match the filters{hits.length > shown.length ? ` · showing the first ${shown.length}; narrow the filters or search` : ''}</div>
-    <div style={{ maxHeight: 260, overflowY: 'auto' }}>{shown.map(([k, v]) => <div key={k} className="row" style={{ margin: '2px 0', alignItems: 'center' }}><span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{k} <span className="mu">· {v.n} Q</span></span>
-      <button type="button" disabled={d.pk.includes(k)} onClick={() => add(k)}>{d.pk.includes(k) ? 'Queued' : '＋ Add'}</button></div>)}</div>
+    <div style={{ maxHeight: 260, overflowY: 'auto' }}>{shown.map(([k, v]) => <div key={k} className="row" style={{ margin: '2px 0', alignItems: 'center' }}><span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{k} <span className="mu">· {v.n} Q{v.nd ? ` · avg ${(v.sum / v.nd).toFixed(1)}` : ''}</span></span>
+      <button type="button" disabled={d.pk.includes(k) && !masked(k)} onClick={() => add(k)}>{d.pk.includes(k) && !masked(k) ? 'Queued' : '＋ Add'}</button></div>)}</div>
     {hits.length > 0 && <button type="button" style={{ marginTop: 6 }} onClick={() => set({ pk: [...d.pk, ...hits.map(h => h[0]).filter(k => !d.pk.includes(k))].slice(0, 80) })}>Add all {hits.length > 80 ? 'first 80 ' : ''}matching</button>}
   </div>
 }
 function RulesCardInner({ S, isCap, mt, send, editable = true }: { S: any; isCap: boolean; mt?: string; send: (m: any) => void; editable?: boolean }) {
-  const [d, setD] = useState<Rules | null>(null), rules: Rules = S.rules || DEFAULT_RULES, prop = S.prop as { by: string; rules: Rules } | null
+  const [secret, setSecret] = useState<string[]>([]), [d, setD] = useState<Rules | null>(null), rules: Rules = S.rules || DEFAULT_RULES, prop = S.prop as { by: string; rules: Rules } | null
   const F = facets(store.roomBank()), NR = d ? narrow(store.roomBank(), d.srcs, d.ys) : { ys: F.ys, rounds: F.rounds }, opts = (a: string[], cur: string[]) => [...new Set([...a, ...cur].filter(Boolean))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' })).map(x => [x, x] as [string, string])
   const set = (p: Partial<Rules>) => setD({ ...d!, ...p }), lv = Array.from({ length: 19 }, (_, i) => 1 + i / 2)
   return <div className="card"><b>Question rules</b>
@@ -602,7 +616,7 @@ function RulesCardInner({ S, isCap, mt, send, editable = true }: { S: any; isCap
         <Multi label="Year/set" opts={opts(d.srcs.length || d.ys.length ? NR.ys : F.ys, d.ys)} val={d.ys} on={v => { const n2 = narrow(store.roomBank(), d.srcs, v); set({ ys: v, rounds: d.rounds.filter(x => !v.length || n2.rounds.includes(x)) }) }} />
         <Multi label="Round" opts={opts(d.srcs.length || d.ys.length ? NR.rounds : F.rounds, d.rounds)} val={d.rounds} on={v => set({ rounds: v })} />
         <fieldset disabled={d.ino} style={{ display: 'inline-block', border: 0, padding: 0, margin: 0, opacity: d.ino ? .45 : 1 }} title={d.ino ? 'Locked while playing packets in order' : undefined}><TopicPick F={F} val={d.tps} subs={d.subs} on={v => set({ tps: v })} /></fieldset></div>
-      {d.ino && <PacketQueue d={d} set={set} />}
+      {d.ino && <PacketQueue d={d} set={set} hidden={[...(rules.pk || []), ...(prop?.rules.pk || [])]} secret={secret} setSecret={setSecret} />}
       <fieldset disabled={d.ino} style={{ border: 0, padding: 0, margin: 0, opacity: d.ino ? .45 : 1 }} title={d.ino ? 'Locked while playing packets in order' : undefined}><div className="row" style={{ margin: '6px 0' }}><label className="mu">Easiest<select style={{ width: '100%' }} value={d.dMin} onChange={e => set({ dMin: +e.target.value })}>{lv.map(x => <option key={x}>{x}</option>)}</select></label>
         <label className="mu">Hardest<select style={{ width: '100%' }} value={d.dMax} onChange={e => set({ dMax: +e.target.value })}>{lv.map(x => <option key={x}>{x}</option>)}</select></label></div>
       <details style={{ margin: '6px 0' }}><summary className="mu">Per-subject mix and difficulty (optional)</summary>

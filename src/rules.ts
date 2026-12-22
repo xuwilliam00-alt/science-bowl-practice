@@ -49,7 +49,7 @@ export const picksPackets = (r: Rules) => !!((r.ino && r.pk.length) || r.srcs.le
 export const ysOf = (m: { year?: string; set?: string }) => [m.year, m.set].filter(Boolean).join(' ') || 'Unknown'
 export function rulesText(r0: any): string {
   const r = cleanRules(r0), any = (a: string[], all: string) => a.length ? a.join(', ') : all
-  if (r.ino && r.pk.length) return 'Packets in order: ' + (r.pk.length <= 3 ? r.pk.join(' → ') : r.pk.slice(0, 2).join(' → ') + ' … (' + r.pk.length + ' packets)')
+  if (r.ino && r.pk.length) return 'Packets in order: ' + r.pk.length + (r.pk.length === 1 ? ' packet' : ' packets') + ' (names hidden)'
   return [MODES.find(m => m[0] === r.mode)![1], any(r.subs.map(subName), 'all subjects'), 'source: ' + any(r.srcs, 'any'), 'year/set: ' + any(r.ys, 'any'), 'round: ' + any(r.rounds, 'any'), ...(Object.keys(r.sd).length ? ['own difficulty ranges: ' + Object.entries(r.sd).map(([k, v]) => subName(k) + ' ' + v[0] + '–' + v[1]).join(', ')] : []), ...(Object.keys(r.mix).length ? ['mix: ' + Object.entries(r.mix).map(([k, v]) => subName(k) + ' ' + v + '%').join(', ')] : []), ...(r.tps.length ? ['subtopics: ' + (r.tps.length <= 4 ? r.tps.map(k => k.slice(k.indexOf(':') + 1)).join(', ') : r.tps.length + ' selected')] : []), `difficulty ${r.dMin}–${r.dMax}`].join(' · ')
 }
 

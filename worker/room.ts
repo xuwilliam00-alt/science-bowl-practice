@@ -45,7 +45,7 @@ export class Room {
   async fetch(req: Request): Promise<Response> {
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 })
     const pair = new (globalThis as any).WebSocketPair(), [c, s] = Object.values(pair) as any[]
-    this.attach(s, new URL(req.url).searchParams.get('n') || 'Player', new URL(req.url).searchParams.get('k') || '')
+    this.attach(s, new URL(req.url).searchParams.get('n') || 'Player', new URL(req.url).searchParams.get('k') || '', new URL(req.url).searchParams.get('d') || '')
     const until = Number(req.headers.get('x-guest-until')) // set by the Worker for guest codes only: hang up when the guest's time is over
     if (until > 0) setTimeout(() => { try { s.close(4001, 'Guest access ended') } catch { /* already closed */ } }, Math.max(0, Math.min(until - Date.now(), 2 ** 31 - 1)))
     return new Response(null, { status: 101, webSocket: c } as any)
@@ -64,7 +64,7 @@ export class Room {
 
   /** Players on a browser that sends its private key come back as the same person (same id, so the same stats and, if it is still free, the same seat). The id shown to others is only a hash of that key. */
   gone = new Map<string, { seat: string; elo: number | null }>()
-  attach(ws: any, name: string, key = '') {
+  attach(ws: any, name: string, key = '', duel = '') {
     ws.accept(); const ok = /^[A-Za-z0-9_-]{8,64}$/.test(key); let h = 2166136261; if (ok) for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619)
     const id = ok ? 'u' + (h >>> 0).toString(16).padStart(8, '0') : crypto.randomUUID().slice(0, 8), prev = this.pl.get(id), g = this.gone.get(id)
     const p: Pl = { id, name: name.slice(0, 20) || 'Player', seat: prev?.seat ?? null, ws, elo: prev?.elo ?? g?.elo ?? null }
@@ -73,6 +73,12 @@ export class Room {
     if (!prev && g && this.phase !== 'lobby') { const [tm, r] = g.seat.split('-'); if ((r === 'C' ? 0 : +r) < this.size(tm as T) && ![...this.pl.values()].some(x => x.seat === g.seat)) { p.seat = g.seat; back = true } }
     this.gone.delete(id); this.pl.set(id, p)
     if (!this.host || !this.pl.has(this.host)) this.setHost(id)
+    // a 1v1 between friends: a fresh room becomes 1 on 1 and each of the two is seated as their team's captain
+    if ((duel === 'A' || duel === 'B') && this.phase === 'lobby' && !p.seat) {
+      this.cfg = { ...this.cfg, sizeA: 1, sizeB: 1 }
+      for (const x of this.pl.values()) if (x.seat && x.seat[2] !== 'C') x.seat = null
+      const seat = duel + '-C'; if (![...this.pl.values()].some(x => x.seat === seat)) p.seat = seat
+    }
     this.send(p, { t: 'hello', id }); this.send(p, { t: 'logs', list: this.qlog.map(e => this.pub(e)) }); this.sys(`${p.name} ${back ? 'is back' : 'joined'}${back && p.seat ? ' in ' + p.seat.replace('-C', '-Captain') : ''}.`); this.dirty = true
     if (!this.iv) this.iv = setInterval(() => this.tick(), 250)
     ws.addEventListener('message', (e: any) => { try { this.msg(p, JSON.parse(e.data)) } catch { /* ignore bad message */ } })

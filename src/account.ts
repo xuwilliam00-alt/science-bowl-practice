@@ -3,7 +3,7 @@ import { API, accessCode, getCode, loseCode, lsGet, lsSet, setAccess, setMod } f
 import type { Profile } from './types'
 export interface FriendWeek { dov: number | null; dr: Record<string, number>; tu: number; ok: number }
 export interface Friend { name: string; online: boolean; seen?: number; r: Record<string, number>; ov?: number | null; st?: { tu: number; ok: number; neg: number }; wk?: FriendWeek | null }
-export interface Social { me: string; self?: Friend; friends: Friend[]; incoming: string[]; outgoing: string[]; invites: { id: number; frm: string; room: string }[] }
+export interface Social { me: string; self?: Friend; friends: Friend[]; incoming: string[]; outgoing: string[]; invites: { id: number; frm: string; room: string; kind?: string }[]; duels?: { id: number; too: string; room: string; ok: number }[] }
 /** Sign-in state. The session token lives in this browser (or just this tab if the browser blocks storage). */
 let tok = lsGet('bl-token') || '', user = lsGet('bl-user') || ''
 const L = new Set<() => void>(), ping = () => L.forEach(f => f())
@@ -120,7 +120,8 @@ export const social = async (): Promise<Social> => {
   return call<Social>('friends')
 }
 export const friendAction = (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => call('friends/' + a, a === 'request' ? { to: who } : a === 'remove' ? { user: who } : { from: who })
-export const invite = (to: string, room: string) => call('invite', { to, room })
+export const invite = (to: string, room: string, kind?: 'duel') => call('invite', { to, room, kind })
+export const acceptDuel = async (id: number): Promise<string> => (await call('invite/accept', { id })).room
 export const dismissInvite = (id: number) => call('invite/dismiss', { id })
 export const listMods = async (): Promise<{ name: string; owner: boolean }[]> => (await call('mod/list')).mods || []
 export const grantMod = async (user: string, on: boolean) => { await call('mod/grant', { user, on }); await loadMods() }
@@ -142,6 +143,7 @@ export const listHidden = async (): Promise<string[]> => (await call('hidden/lis
 export const approveQuestion = (key: string) => call('hidden/approve', { key })
 /** Moderators: the AI reads a Google Drive PDF (shared as "anyone with the link") and returns what the question originally said. */
 export const recoverFromDrive = async (link: string, question: unknown, note: string, meta?: unknown): Promise<any> => (await call('mod/recover', { link, question, note, meta })).result // an empty link means the saved source folder
+export const testDrive = async (): Promise<{ ok: boolean; msg: string }> => call('mod/drive/test', {})
 export const getDriveLink = async (): Promise<string> => (await call('mod/drive/get', {})).link || ''
 export const setDriveLink = async (link: string): Promise<void> => { await call('mod/drive/set', { link }) }
 export interface RepLog { id: number; ts: number; who: string; kind: string; rid: string; text: string }

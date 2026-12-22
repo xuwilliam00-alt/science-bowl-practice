@@ -41,6 +41,8 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
       `CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY AUTOINCREMENT, frm TEXT, too TEXT, room TEXT, ts INTEGER)`,
     ]) this.sql.exec(q)
+    try { this.sql.exec("ALTER TABLE invites ADD COLUMN kind TEXT DEFAULT ''") } catch { /* column already there */ } // 'duel' = a 1v1 request
+    try { this.sql.exec('ALTER TABLE invites ADD COLUMN ok INTEGER DEFAULT 0') } catch { /* column already there */ } // 1 = the 1v1 was accepted
     try { this.sql.exec('ALTER TABLE users ADD COLUMN mod INTEGER DEFAULT 0') } catch { /* column already there */ }
     try { this.sql.exec('ALTER TABLE users ADD COLUMN off INTEGER DEFAULT 0') } catch { /* column already there */ } // 1 = deactivated by a moderator
   }
@@ -165,6 +167,22 @@ export class Accounts {
       case 'mod/log/list': { await this.needMod(auth); return { log: this.rows('SELECT id, ts, who, kind, rid, text FROM reportlog ORDER BY id DESC LIMIT 400') } }
       case 'mod/drive/get': { await this.needMod(auth); return { link: this.one("SELECT v FROM kv WHERE k = 'drive'")?.v || '' } }
       case 'mod/drive/set': { const me = await this.needMod(auth), l = String(b.link || '').trim().slice(0, 500); if (l) { let u: URL; try { u = new URL(l) } catch { throw new Fail(400, 'That is not a link.') } if (!['drive.google.com', 'docs.google.com'].includes(u.hostname)) throw new Fail(400, 'Only Google Drive links are accepted.'); this.run("INSERT OR REPLACE INTO kv(k, v) VALUES('drive', ?)", l) } else this.run("DELETE FROM kv WHERE k = 'drive'"); this.log(me, 'drive', '', l ? 'Source link set: ' + l : 'Source link removed'); return { ok: true } }
+      case 'mod/drive/test': { // is the Drive API key there, accepted by Google, and able to see the saved source folder?
+        await this.needMod(auth)
+        const KEY = String(this.env.DRIVE_API_KEY || '').trim().replace(/^["']|["']$/g, '')
+        if (!KEY) return { ok: false, msg: 'No DRIVE_API_KEY is set on the server. Run: npx wrangler secret put DRIVE_API_KEY, then npx wrangler deploy.' }
+        const link = String(this.one("SELECT v FROM kv WHERE k = 'drive'")?.v || ''), folder = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(link)?.[1] || '', rk = /[?&]resourcekey=([A-Za-z0-9_-]+)/.exec(link)?.[1] || ''
+        const get = async (path: string) => { const r = await fetch('https://www.googleapis.com/drive/v3/' + path, { headers: { 'x-goog-api-key': KEY, ...(rk && folder ? { 'X-Goog-Drive-Resource-Keys': `${folder}/${rk}` } : {}) } }); const j: any = await r.json().catch(() => ({})); return { s: r.status, j, why: String(j?.error?.message || '').slice(0, 220) } }
+        const hint = ' ••••' + KEY.slice(-4)
+        try {
+          // without a folder, ask for a file that does not exist: "not found" means Google accepted the key
+          if (!folder) { const r = await get('files/0000000000000000000000000000'); return r.s === 404 ? { ok: true, msg: 'Key' + hint + ' works. No source folder is saved, so folder access was not checked.' } : { ok: false, msg: `Google rejected key${hint} (${r.s}): ${r.why || 'no reason given'}` } }
+          const r = await get(`files?q=${encodeURIComponent(`'${folder}' in parents and trashed=false`)}&pageSize=10&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`)
+          if (r.s !== 200) return { ok: false, msg: `Google rejected the request with key${hint} (${r.s}): ${r.why || 'no reason given'}` }
+          const n = (r.j.files || []).length
+          return n ? { ok: true, msg: `Key${hint} works and can see the saved folder.` } : { ok: false, msg: `Key${hint} was accepted, but the saved folder shows no files. Share it as “Anyone with the link”, or check that it is not empty.` }
+        } catch (e: any) { return { ok: false, msg: 'Could not reach Google Drive: ' + String(e?.message || e).slice(0, 160) } }
+      }
       case 'mod/recover': { // a moderator points at a source PDF, or a whole folder of them labelled by tournament / year / round; the AI finds the question and returns what it originally said
         await this.needMod(auth)
         const link = String(b.link || this.one("SELECT v FROM kv WHERE k = 'drive'")?.v || '').trim().slice(0, 500); if (!link) throw new Fail(400, 'No source folder is set. Paste a Google Drive link above the reports first.'); let u: URL; try { u = new URL(link) } catch { throw new Fail(400, 'That is not a link.') }
@@ -303,9 +321,14 @@ export class Accounts {
         const me = await this.who(auth), to = uname(b.to), room = String(b.room ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
         if (!room) throw new Fail(400, 'Bad room code.')
         if (!this.one('SELECT 1 x FROM friends WHERE status = ? AND ((a = ? AND b = ?) OR (a = ? AND b = ?))', 'accepted', me, to, to, me)) throw new Fail(403, 'You can only invite friends.')
-        this.run('DELETE FROM invites WHERE frm = ? AND too = ?', me, to); this.run('INSERT INTO invites(frm, too, room, ts) VALUES(?,?,?,?)', me, to, room, Date.now()); return { ok: true }
+        this.run('DELETE FROM invites WHERE frm = ? AND too = ?', me, to); this.run('INSERT INTO invites(frm, too, room, ts, kind) VALUES(?,?,?,?,?)', me, to, room, Date.now(), b.kind === 'duel' ? 'duel' : ''); return { ok: true }
       }
-      case 'invite/dismiss': { const me = await this.who(auth); this.run('DELETE FROM invites WHERE id = ? AND too = ?', +b.id || 0, me); return { ok: true } }
+      case 'invite/accept': {
+        const me = await this.who(auth), v = this.one("SELECT room FROM invites WHERE id = ? AND too = ? AND kind = 'duel' AND ts > ?", +b.id || 0, me, Date.now() - 600000)
+        if (!v) throw new Fail(404, 'That 1v1 request has expired or was cancelled.')
+        this.run('UPDATE invites SET ok = 1 WHERE id = ?', +b.id); return { room: v.room }
+      }
+      case 'invite/dismiss': { const me = await this.who(auth); this.run('DELETE FROM invites WHERE id = ? AND (too = ? OR frm = ?)', +b.id || 0, me, me); return { ok: true } }
     }
     throw new Fail(404, 'Not found')
   }
@@ -324,7 +347,8 @@ export class Accounts {
       friends: all.filter(x => x.status === 'accepted').map(x => info(x.a === me ? x.b : x.a)).sort((p, q) => +q.online - +p.online || p.name.localeCompare(q.name)),
       incoming: all.filter(x => x.status === 'pending' && x.b === me).map(x => x.a),
       outgoing: all.filter(x => x.status === 'pending' && x.a === me).map(x => x.b),
-      invites: this.rows('SELECT id, frm, room FROM invites WHERE too = ? ORDER BY ts DESC', me),
+      invites: this.rows('SELECT id, frm, room, kind FROM invites WHERE too = ? AND ok = 0 ORDER BY ts DESC', me),
+      duels: this.rows("SELECT id, too, room, ok FROM invites WHERE frm = ? AND kind = 'duel'", me),
     }
   }
 }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { confOf } from './engine'
+import { Tex } from './tex'
 import { ALL_SUBJECTS, subName } from './types'
 import type { Profile } from './types'
 
@@ -18,16 +19,17 @@ export function Hex({ series, size = 240, unit = '', subjects }: { series: HexSe
   const shown = hov ? order.find(x => x[0] === hov) : null
   return <div style={{ textAlign: 'center' }}>
     <svg viewBox={`0 0 ${size} ${size}`} style={{ width: '100%', maxWidth: size + 60, height: 'auto', overflow: 'visible' }} role="img" aria-label="Rating per subject" onMouseLeave={() => setHov(null)}>
-      {[2.5, 5, 7.5, 10].map(v => <polygon key={v} points={ring(v)} fill="none" stroke="var(--mu)" strokeOpacity={v === 10 ? .55 : .25} strokeWidth="1" />)}
+      {[2.5, 5, 7.5, 10].map(v => n > 2 ? <polygon key={v} points={ring(v)} fill="none" stroke="var(--mu)" strokeOpacity={v === 10 ? .55 : .25} strokeWidth="1" /> : <g key={v}>{order.map((_, i) => { const [x, y] = pt(i, v); return <line key={i} x1={x - 7} x2={x + 7} y1={y} y2={y} stroke="var(--mu)" strokeOpacity={v === 10 ? .55 : .3} /> })}</g>)}
+      {n < 3 && <circle cx={C} cy={C} r="2.5" fill="var(--mu)" />}
       {order.map((_, i) => { const [x, y] = pt(i, 10); return <line key={i} x1={C} y1={C} x2={x} y2={y} stroke="var(--mu)" strokeOpacity=".25" /> })}
-      {series.map(s => <polygon key={s.name} points={order.map(([k], i) => pt(i, Math.max(0, Math.min(10, s.vals[k] ?? 0))).map(x => x.toFixed(1)).join(',')).join(' ')} fill={s.color} fillOpacity=".22" stroke={s.color} strokeWidth="2" strokeLinejoin="round" />)}
+      {n > 2 ? series.map(s => <polygon key={s.name} points={order.map(([k], i) => pt(i, Math.max(0, Math.min(10, s.vals[k] ?? 0))).map(x => x.toFixed(1)).join(',')).join(' ')} fill={s.color} fillOpacity=".22" stroke={s.color} strokeWidth="2" strokeLinejoin="round" />) : series.map((s, si) => { const off = (si - (series.length - 1) / 2) * 6, val = (i: number) => pt(i, Math.max(0, Math.min(10, s.vals[order[i][0]] ?? 0))), a = val(0), b = n === 2 ? val(1) : [C, C]; return <line key={s.name} x1={a[0] + off} y1={a[1]} x2={b[0] + off} y2={b[1]} stroke={s.color} strokeWidth="4" strokeLinecap="round" /> })}
       {order.map(([k, lab], i) => { const a = ang(i), co = Math.cos(a), si = Math.sin(a), lx = C + (R + 11) * co, ly = C + (R + 11) * si
         // labels sit just outside their vertex, pushed away from the shape: left/right of side vertices, above top ones, below bottom ones
         const anchor = co > .3 ? 'start' : co < -.3 ? 'end' : 'middle', base = si < -.3 ? 'auto' : si > .3 ? 'hanging' : 'middle', dy = si < -.3 ? -1 : si > .3 ? 1 : 0
         return <g key={k} style={{ cursor: 'default' }}>
           {n > 1 && <polygon points={sector(i)} fill="transparent" onMouseEnter={() => setHov(k)} onTouchStart={() => setHov(k)} />}
           <text x={lx} y={ly + dy} pointerEvents="none" fontSize="9.5" textAnchor={anchor} dominantBaseline={base} fill="var(--mu)" fontWeight={hov === k ? 700 : 500}>{lab}</text>
-          {series.map(s => { const v = s.vals[k], [x, y] = pt(i, Math.max(0, Math.min(10, v ?? 0))); return <circle key={s.name} cx={x} cy={y} r={3.5} fill={s.color} stroke={hov === k ? 'var(--tx)' : 'var(--pa, #fff)'} strokeWidth={hov === k ? 2 : 1} pointerEvents="none"><title>{`${subName(k as any)}${series.length > 1 ? ' · ' + s.name : ''}: ${v == null ? 'n/a' : v.toFixed(2) + unit}`}</title></circle> })}
+          {series.map(s => { const v = s.vals[k], [x, y] = pt(i, Math.max(0, Math.min(10, v ?? 0))); return <circle key={s.name} cx={x + (n < 3 ? (series.indexOf(s) - (series.length - 1) / 2) * 6 : 0)} cy={y} r={3.5} fill={s.color} stroke={hov === k ? 'var(--tx)' : 'var(--pa, #fff)'} strokeWidth={hov === k ? 2 : 1} pointerEvents="none"><title>{`${subName(k as any)}${series.length > 1 ? ' · ' + s.name : ''}: ${v == null ? 'n/a' : v.toFixed(2) + unit}`}</title></circle> })}
         </g> })}
     </svg>
     <div className="mu" style={{ fontSize: 12.5, minHeight: 34, lineHeight: '17px', whiteSpace: 'normal', overflowWrap: 'anywhere', paddingTop: 2 }}>{shown ? <>{subName(shown[0] as any)}: {series.map(s => <b key={s.name} style={{ color: series.length > 1 ? s.color : undefined }}>{series.length > 1 ? s.name + ' ' : ''}{s.vals[shown[0]] == null ? 'n/a' : (s.vals[shown[0]] as number).toFixed(2) + unit}{' '}</b>)}</> : 'Hover a corner to see its subject and value'}</div>
@@ -40,7 +42,7 @@ export function OverallCalc({ P }: { P: Profile }) {
   const ov = tw > 0 ? Math.cbrt(used.reduce((a, x) => a + x.c * x.c * x.r ** 3, 0) / tw) : null
   const abb = Object.fromEntries(HEX_ORDER), maxW = Math.max(1e-9, ...used.map(x => x.c * x.c / tw))
   return <div>
-    <div className="mu" style={{ display: 'grid', gridTemplateColumns: '34px minmax(60px,1fr) 52px 40px', gap: 8, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.04em', paddingBottom: 3, borderBottom: '1px solid color-mix(in srgb, var(--mu) 25%, transparent)' }}><span>Subj.</span><span>Rating bar</span><span style={{ textAlign: 'right' }}>Rating</span><span style={{ textAlign: 'right' }}>Weight</span></div>
+    <div className="mu" style={{ display: 'grid', gridTemplateColumns: '34px minmax(60px,1fr) 52px 40px', gap: 8, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.04em', paddingBottom: 3, borderBottom: '1px solid color-mix(in srgb, var(--mu) 25%, transparent)' }}><span>Subj.</span><span>Rating bar</span><span style={{ textAlign: 'right' }}>Rating</span><span style={{ textAlign: 'right' }}>Wt</span></div>
     {rows.map(x => { const w = x.has && tw ? x.c * x.c / tw : 0; return <div key={x.k} title={x.has ? `${subName(x.k as any)}: rating ${x.r.toFixed(2)}, confidence ${Math.round(x.c * 100)}%, weight ${Math.round(w * 100)}% (confidence²)` : `${subName(x.k as any)}: no rating yet, not counted`} style={{ display: 'grid', gridTemplateColumns: '34px minmax(60px,1fr) 52px 40px', gap: 8, alignItems: 'center', margin: '4px 0', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
       <span className="mu">{abb[x.k]}</span>
       <div style={{ position: 'relative', height: 18 }}>
@@ -51,7 +53,8 @@ export function OverallCalc({ P }: { P: Profile }) {
       <b style={{ textAlign: 'right', fontWeight: 600 }}>{x.has ? x.r.toFixed(2) : <span className="mu">n/a</span>}</b><span className="mu" style={{ textAlign: 'right' }}>{x.has ? Math.round(w * 100) + '%' : ''}</span></div> })}
     <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 10, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontSize: 13 }}>{ov === null ? <span className="mu">No subject has a rating yet.</span> : <>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><span>Overall rating</span><b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{ov.toFixed(3)}</b></div>
-      <div className="mu" style={{ fontSize: 12.5, marginTop: 4, lineHeight: 1.5 }}>Overall = ∛( Σ w·r³ ÷ Σ w ), where w = confidence². The vertical line marks it on each bar. Subjects with no rating yet are left out.</div></>}</div>
+      <div style={{ overflowX: 'auto' }}><Tex s={'$$R=\\sqrt[3]{\\dfrac{\\sum_s w_s\\,r_s^{3}}{\\sum_s w_s}}\\qquad w_s=c_s^{2}$$'} /></div>
+      <div className="mu" style={{ fontSize: 12.5, lineHeight: 1.5 }}><Tex s={'$r_s$ is the subject rating and $c_s$ its confidence.'} /> The vertical line marks the overall rating on each bar. Subjects with no rating yet are left out.</div></>}</div>
   </div>
 }
 

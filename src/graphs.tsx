@@ -108,12 +108,12 @@ function ScoreChart({ ser, NM, S, log }: { ser: ReturnType<typeof useSeries>; NM
             return <g key={e.qn}>
               {win && <rect x={x} y={row(0)} width={cw} height={RH} rx="1.5" fill={win.team === 'A' ? 'var(--ta)' : 'var(--tb)'}><title>{`Q${e.qn}: ${NM[win.team]} got the toss-up`}</title></rect>}
               {bn && <rect x={x} y={row(1)} width={cw} height={RH} rx="1.5" fill="var(--ok)"><title>{`Q${e.qn}: ${NM[e.won]} got the bonus (+10)`}</title></rect>}
-              {negs.map((v: any, j: number) => <rect key={j} x={x + (negs.length > 1 ? j * cw / negs.length : 0)} y={row(2)} width={negs.length > 1 ? cw / negs.length : cw} height={RH} rx="1.5" fill="var(--bad)"><title>{`Q${e.qn}: ${NM[v.team]} neg (−4)`}</title></rect>)}
+              {negs.map((v: any, j: number) => <rect key={j} x={x + (negs.length > 1 ? j * cw / negs.length : 0)} y={row(2)} width={negs.length > 1 ? cw / negs.length : cw} height={RH} rx="1.5" fill="#c026d3"><title>{`Q${e.qn}: ${NM[v.team]} neg (−4)`}</title></rect>)}
             </g> })}
         </g> })()}
       {hov !== null && <line x1={X(xs[k])} x2={X(xs[k])} y1={T} y2={SY + 42} stroke="var(--tx)" strokeWidth="1" opacity=".5" />}
     </svg>
-    <div className="glegend"><span><i className="sw" style={{ background: 'var(--ta)' }} />{NM.A} won the toss-up</span><span><i className="sw" style={{ background: 'var(--tb)' }} />{NM.B} won the toss-up</span><span><i className="sw" style={{ background: 'var(--ok)' }} />Bonus correct</span><span><i className="sw" style={{ background: 'var(--bad)' }} />Neg</span></div>
+    <div className="glegend"><span><i className="sw" style={{ background: 'var(--ta)' }} />{NM.A} won the toss-up</span><span><i className="sw" style={{ background: 'var(--tb)' }} />{NM.B} won the toss-up</span><span><i className="sw" style={{ background: 'var(--ok)' }} />Bonus correct</span><span><i className="sw" style={{ background: '#c026d3' }} />Neg</span></div>
     <div className="mu greadout">{P.qn ? `Q${P.qn}${P.sub ? ' · ' + subName(P.sub) : ''}${P.part === 'tu' ? ' · toss-up' : P.part === 'bn' ? ' · bonus' : ''} · ` : 'Start · '}{NM.A} {P.a} – {P.b} {NM.B} · x axis: question number</div>
   </div>
 }
