@@ -35,7 +35,7 @@ const ACTIVE = 'bl-active-room'
 export const activeRoom = (): string | null => { try { const j = JSON.parse(localStorage.getItem(ACTIVE) || 'null'); return j?.code && Date.now() - j.at < 12 * 3600e3 ? String(j.code) : null } catch { return null } }
 const rememberRoom = (code: string | null) => { try { if (code) localStorage.setItem(ACTIVE, JSON.stringify({ code, at: Date.now() })); else localStorage.removeItem(ACTIVE) } catch { /* private mode */ } }
 export const forgetRoom = () => rememberRoom(null)
-export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidden = false, minimize, onRoom, saveGame }: { P: Profile; user: string; auto?: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; onRoom?: (code: string | null) => void; saveGame?: (g: GameRec) => void }) {
+export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidden = false, minimize, onRoom, saveGame, restore }: { restore?: () => void; P: Profile; user: string; auto?: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; onRoom?: (code: string | null) => void; saveGame?: (g: GameRec) => void }) {
   const [rc, setRc] = useState(''), [go, setGo] = useState<{ code: string; name: string } | null>(null)
   const join = async (c: string) => {
     if (!getCode()) { const a = await askText('Access password', 'Enter the site password.', 'password'); if (!a) return; setCode(a) }
@@ -44,7 +44,7 @@ export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidd
   }
   useEffect(() => { void loadMods(); if (auto) join(auto) }, [])
   useEffect(() => { onRoom?.(go ? go.code : null); if (go) rememberRoom(go.code) }, [go])
-  if (go) return <Room {...go} duel={go.code === auto?.toUpperCase() ? duel : undefined} getP={getP} mutate={mutate} exit={() => { rememberRoom(null); setGo(null) }} hidden={hidden} minimize={minimize} saveGame={saveGame} />
+  if (go) return <Room {...go} duel={go.code === auto?.toUpperCase() ? duel : undefined} getP={getP} mutate={mutate} exit={() => { rememberRoom(null); setGo(null) }} hidden={hidden} minimize={minimize} restore={restore} saveGame={saveGame} />
   return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Team game</h1>
     {!BASE ? <div className="card">Online team games need the Cloudflare server. Set the <code>AI_PROXY_URL</code> repository variable and redeploy.</div> :
       <div className="card"><div className="mu">Create a room and share the code, or enter one. Everyone can be on a different device. Up to 5 per team; the host sets team sizes and half length.</div>
@@ -67,8 +67,8 @@ const tierOf = (rel: number, intr: boolean) => !intr ? 'After the full read' : r
 const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 
 /** Hotkeys players can change (saved in this browser). A key can be one key or two quick presses (like "cc"). */
-const HK: [string, string, string][] = [['buzz', 'Buzz', ' '], ['pause', 'Pause / resume (captain)', 'p'], ['resume', 'Resume (captain)', 'r'], ['challenge', 'Open challenge (captain)', 'cc'], ['endbreak', 'End break (captain)', 'e'], ['next', 'Next question / go to bonus (captain)', 'n'], ['ready', 'Ready to start (captain)', 'g'], ['W', 'Choose W', 'w'], ['X', 'Choose X', 'x'], ['Y', 'Choose Y', 'y'], ['Z', 'Choose Z', 'z'], ['bsub', 'Submit short-answer bonus (captain)', ' '], ['chat', 'Jump to the chat box', '/'], ['tabprev', 'Previous tab', '['], ['tabnext', 'Next tab', ']']]
-const loadKeys = (): Record<string, string> => { let o: any = {}; try { o = JSON.parse(localStorage.getItem('bl-hotkeys') || '{}') } catch { /* defaults */ } return Object.fromEntries(HK.map(([k, , d]) => [k, typeof o[k] === 'string' && o[k].length >= 1 && o[k].length <= 2 ? o[k] : d])) }
+const HK: [string, string, string][] = [['buzz', 'Buzz', ' '], ['pause', 'Pause / unpause (captain)', 'p'], ['resume', 'Unpause (captain)', 'u'], ['challenge', 'Open challenge (captain)', 'cc'], ['endbreak', 'End break (captain)', 'e'], ['next', 'Next question / go to bonus (captain)', 'n'], ['ready', 'Ready to start (captain)', 'g'], ['W', 'Choose W', 'w'], ['X', 'Choose X', 'x'], ['Y', 'Choose Y', 'y'], ['Z', 'Choose Z', 'z'], ['bsub', 'Submit short-answer bonus (captain)', ' '], ['chat', 'Jump to the chat box', '/'], ['tabprev', 'Previous tab', '['], ['tabnext', 'Next tab', ']'], ['return', 'Return: step out of the room screen, or back into it', 'rr'], ['leave', 'Leave room', 'll']]
+const loadKeys = (): Record<string, string> => { let o: any = {}; try { o = JSON.parse(localStorage.getItem('bl-hotkeys') || '{}') } catch { /* defaults */ } if (o.resume === 'r' && !o.return) delete o.resume /* the old default would swallow the first press of RR */; return Object.fromEntries(HK.map(([k, , d]) => [k, typeof o[k] === 'string' && o[k].length >= 1 && o[k].length <= 2 ? o[k] : d])) }
 const keyName = (k: string) => k === ' ' ? 'space' : k
 function HotkeyCard({ keys, setKeys }: { keys: Record<string, string>; setKeys: (k: Record<string, string>) => void }) {
   const [cap, setCap] = useState<string | null>(null), buf = useRef('')
@@ -105,7 +105,7 @@ function QInfo({ e, qd, wpm, NM }: { e: any; qd?: any; wpm: number; NM: Record<s
       : <div className="mu" style={{ marginTop: 6 }}>No rating change for you on this question{e.ai ? '' : rated ? '' : ' (unrated question)'}.</div>}</div>
 }
 
-function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, saveGame }: { code: string; name: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; saveGame?: (g: GameRec) => void }) {
+function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, minimize, saveGame }: { restore?: () => void; code: string; name: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; saveGame?: (g: GameRec) => void }) {
   const ws = useRef<WebSocket>(), [me, setMe] = useState(''), [S, setS] = useState<any>(null), [pv, setPv] = useState<any>(null), [rv, setRv] = useState<any>(null), [tuv, setTuv] = useState<any>(null), [tuAns, setTuAns] = useState('')
   const [qOpen, setQOpen] = useState(false), [ex, setEx] = useState(''), [ping, setPing] = useState(0), [err, setErr] = useState(''), [chat, setChat] = useState<any[]>([]), [text, setText] = useState(''), [, tk] = useState(0), [panel, setPanel] = useState<string | null>(null), [emoOpen, setEmoOpen] = useState(false), [res, setRes] = useState<any>(null)
   const [tab, setTab] = useState<'main' | 'team'>('main'), user = useUser(), [un, setUn] = useState({ main: 0, team: 0, mm: 0, tm: 0 })
@@ -246,11 +246,12 @@ function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, 
     connect()
     const a = setInterval(() => send({ t: 'ping', c: performance.now() }), 3000), b = setInterval(() => tk(x => x + 1), 100)
     const kd = (e: KeyboardEvent) => {
-      if (R.current.hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return
       const k = e.key === ' ' ? ' ' : e.key.length === 1 ? e.key.toLowerCase() : ''; if (!k) return
       const now = performance.now(), b = kb.current; b.s = now - b.t > 700 ? k : (b.s + k).slice(-2); b.t = now
       const hit = Object.entries(R.current.keys as Record<string, string>).filter(([, v]) => b.s.endsWith(v)).sort((x, y) => y[1].length - x[1].length)[0]
+      if (R.current.hidden && hit?.[0] !== 'return' && hit?.[0] !== 'leave') return // away from the room, only Return and Leave work
       if (hit) { e.preventDefault(); b.s = ''; act.current(hit[0]) }
       else if (/^[1-6]$/.test(k)) { e.preventDefault(); b.s = ''; act.current('tab' + k) } // number keys jump straight to a tab
     }
@@ -318,6 +319,8 @@ function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, 
   const logE = qlog.find(x => x.qn === S.qn), letters = (c: any) => Object.keys(c || {})
   act.current = (a: string) => {
     if (a === 'chat') { setPage('game'); setTimeout(() => chatIn.current?.focus(), 30); return }
+    if (a === 'return') return void (hidden ? restore?.() : minimize?.())
+    if (a === 'leave') { if (!seat) return exit(); void confirmBox('Leave the room?', 'You will give up your seat and leave the room.', 'Leave').then(ok => { if (ok) { send({ t: 'up' }); exit() } }); return }
     if (a.startsWith('tab')) { const i = pages.findIndex(p => p[0] === page), n = a === 'tabprev' ? (i - 1 + pages.length) % pages.length : a === 'tabnext' ? (i + 1) % pages.length : +a.slice(3) - 1; if (pages[n]) goPage(pages[n][0]); return }
     if (a === 'buzz') { if (isCap && capBonus && S.bsa && readDone && !S.bt) return void send({ t: 'bsub' }); return void (canBuzz && send({ t: 'buzz' })) } // space also submits the bonus answer
     if (['W', 'X', 'Y', 'Z'].includes(a)) { if (amAns && !S.typed && pv?.q.choices?.[a]) send({ t: 'ans', k: a }); else if (capBonus && !S.bsa && readDone && pv?.q.choices?.[a]) send({ t: 'bans', k: a }); return }
@@ -375,11 +378,11 @@ function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, 
     {pl.filter(p => !p.seat).length > 0 && <div className="mu" style={{ margin: '6px 0' }}>Watching: {pl.filter(p => !p.seat).map(p => p.name).join(', ')}</div>}
     {isCap && S.phase !== 'lobby' && S.phase !== 'over' && <div className="card"><b>Captain controls</b><div className="row" style={{ marginTop: 8 }}>
       {S.st === 'bgap' && mt === S.won && <button className="p" disabled={!!S.pm} onClick={() => send({ t: 'proceed' })}>Go to bonus now ({kn('next')})</button>}
-      {S.st === 'gap' && <button className="p" disabled={!!S.pm} title={S.pm ? 'The game was paused in the middle of a question: resume first' : ''} onClick={() => send({ t: 'proceed' })}>Next question now ({S.req.proceed.length}/2 captains ready · {kn('next')})</button>}
+      {S.st === 'gap' && <button className="p" disabled={!!S.pm} title={S.pm ? 'The game was paused in the middle of a question: unpause first' : ''} onClick={() => send({ t: 'proceed' })}>Next question now ({S.req.proceed.length}/2 captains ready · {kn('next')})</button>}
       {S.phase === 'break' && <button className="p" onClick={() => send({ t: 'brk' })}>{S.req.brk.includes(mt) ? 'Cancel' : 'End break'} ({S.req.brk.length}/2 captains agree · {kn('endbreak')})</button>}
       {S.phase === 'play' && !S.paused && <button onClick={() => send({ t: 'pause' })} title={S.req.pause.includes(mt) ? 'Press again to take your pause request back' : ''}>{S.req.pause.includes(mt) ? 'Cancel pause request' : 'Pause'} ({S.req.pause.length}/2 agree · {kn('pause')})</button>}
       {S.phase === 'play' && <><button onClick={() => send({ t: 'endearly', kind: 'sec' })}>{S.endReq === 'sec' ? `Ending the ${periodName(np)} after this question (click to cancel)` : `${S.req.endsec.includes(mt) ? 'Cancel: end' : 'End'} the ${periodName(np)} early (${S.req.endsec.length}/2 agree)`}</button><button onClick={() => send({ t: 'endearly', kind: 'game' })}>{S.endReq === 'game' ? 'Ending the game after this question (click to cancel)' : `${S.req.endgame.includes(mt) ? 'Cancel: end' : 'End'} the game early (${S.req.endgame.length}/2 agree)`}</button></>}
-      {S.paused && <button className="p" onClick={() => send({ t: 'resume' })}>Resume ({S.req.resume.length}/2 agree · {kn('pause')} or {kn('resume')})</button>}
+      {S.paused && <button className="p" onClick={() => send({ t: 'resume' })}>Unpause ({S.req.resume.length}/2 agree · {kn('pause')} or {kn('resume')})</button>}
       {live && <><button onClick={openCh}>Challenge the toss-up ruling ({S.chFail[mt]}/2 failed · {kn('challenge')})</button><button onClick={openRp}>Replace</button></>}
       {S.st === 'gap' && <><button onClick={openCh}>Challenge ({S.chFail[mt]}/2 failed · {kn('challenge')})</button><button onClick={openRp}>Replace</button></>}</div>
       {S.decide && <div className="card" style={{ borderColor: 'var(--warn, #c80)' }}><b>Replacement request rejected by the AI</b><div className="mu">{S.decide.reason}</div>{(() => { const mySeat = S.players.find((p: any) => p.id === me)?.seat, myT = mySeat ? String(mySeat)[0] : ''; return myT === S.decide.t && String(mySeat).endsWith('-C') ? <div className="row" style={{ marginTop: 6 }}><button className="p" onClick={() => send({ t: 'decide', ok: true })}>Replace it anyway</button><button onClick={() => send({ t: 'decide', ok: false })}>Keep the question</button><span className="mu">{Math.ceil(S.decide.left / 1000)}s</span></div> : <div className="mu">The game is paused until the {NM[S.decide.t]} captain decides.</div> })()}</div>}
@@ -404,7 +407,7 @@ function Room({ code, name, duel, getP, mutate, exit, hidden = false, minimize, 
   const recapPage = <Recap S={S} NM={NM} np={np} log={qlog} rd={rdD} overall={overall} isHost={isHost} send={send} exit={exit} me={me} />
 
   return <>
-    <div className="row">{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running; come back with the Ongoing match button" style={{ padding: "3px 9px", fontSize: 12.5 }}>⬅ Return</button>}{seat ? <span className="mu" style={{ fontSize: 12.5 }}>Get up from your seat to leave the room.</span> : <button onClick={exit} title="Leave the room for good" style={{ padding: "3px 9px", fontSize: 12.5 }}>Leave room</button>}<div className="mu" style={{ textAlign: 'right' }}>Room <b>{code.toUpperCase()}</b> · <span style={{ color: dot }}>●</span> {ping || '…'} ms{myElo != null && <> · you <EloTag v={myElo} /></>}</div></div>
+    <div className="row">{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running; come back with the Ongoing match button" style={{ padding: "3px 9px", fontSize: 12.5 }}>⬅ Return ({kn('return')})</button>}{seat ? <span className="mu" style={{ fontSize: 12.5 }}>Get up from your seat to leave the room.</span> : <button onClick={exit} title="Leave the room for good" style={{ padding: "3px 9px", fontSize: 12.5 }}>Leave room ({kn('leave')})</button>}<div className="mu" style={{ textAlign: 'right' }}>Room <b>{code.toUpperCase()}</b> · <span style={{ color: dot }}>●</span> {ping || '…'} ms{myElo != null && <> · you <EloTag v={myElo} /></>}</div></div>
     {err && <div className="card no">{err} {isHost && S.st === 'load' && <button onClick={() => hostNeed()}>Retry question</button>}</div>}
     <div className="rtabs">{pages.map(([k, l]) => <button key={k} className={page === k ? 'p' : ''} onClick={() => goPage(k)}>{l}{k === 'game' && page !== 'game' && bub(un.main + un.team, un.mm + un.tm)}</button>)}</div>
     {page === 'game' ? gamePage : page === 'score' ? scorePage : page === 'perf' ? perfPage : page === 'log' ? logPage : page === 'rules' ? rulesPage : recapPage}

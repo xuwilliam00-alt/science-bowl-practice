@@ -210,12 +210,12 @@ export class Room {
         if (!isCap || this.paused || this.phase !== 'play') return
         if (this.req.pause.has(t!)) { this.req.pause.delete(t!); this.sys(`${this.tn(t!)} captain takes back the pause request.`); this.dirty = true; return } // pressing pause again retracts it
         this.req.pause.add(t!); this.sys(`${this.tn(t!)} captain asks to pause.`)
-        if (this.req.pause.size === 2) { this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.sys('Game paused. Both captains must agree to resume.') }
+        if (this.req.pause.size === 2) { this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.sys('Game paused. Both captains must agree to unpause.') }
         this.dirty = true; return
       case 'resume':
         if (!isCap || !this.paused) return
-        this.req.resume.add(t!); this.sys(`${this.tn(t!)} captain is ready to resume.`)
-        if (this.req.resume.size === 2) { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game resumed.') }
+        this.req.resume.add(t!); this.sys(`${this.tn(t!)} captain is ready to unpause.`)
+        if (this.req.resume.size === 2) { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game unpaused.') }
         this.dirty = true; return
       case 'brk': { // both captains must agree to end the break early
         if (!isCap || this.phase !== 'break') return
@@ -241,7 +241,7 @@ export class Room {
         if (!this.decide || !isCap || t !== this.decide.t) return
         const d = this.decide; this.decide = null; this.dirty = true
         if (m.ok === true) { this.sys(`${this.tn(d.t)} captain accepts the replacement.`); this.requestRepl(d.kind, 'Both captains want a replacement.') }
-        else { this.chFail[d.from as T]++; this.sys(`${this.tn(d.t)} captain keeps the question. Play resumes. ${this.tn(d.from)} unsuccessful challenges this period: ${this.chFail[d.from as T]}/2.`); this.dl = Date.now() + 5000 }
+        else { this.chFail[d.from as T]++; this.sys(`${this.tn(d.t)} captain keeps the question. Play unpauses. ${this.tn(d.from)} unsuccessful challenges this period: ${this.chFail[d.from as T]}/2.`); this.dl = Date.now() + 5000 }
         return
       }
       case 'rules': { // captains agree on where questions come from: one proposes, the other accepts (or both propose the same thing)
@@ -571,7 +571,7 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
       if (!this.fmtDone.has('tu') && Math.random() < .04) { void this.challenge(c, { mode: 'format', part: 'tu', reason: 'The question looks poorly formatted.' }); return }
     }
   }
-  /** A bot captain agrees to whatever the other captain asks for (start, break, pause, resume, moving on, rule and timing proposals, replacements). */
+  /** A bot captain agrees to whatever the other captain asks for (start, break, pause, unpause, moving on, rule and timing proposals, replacements). */
   botAgree() {
     for (const T of ['A', 'B'] as T[]) {
       const c = this.cap(T); if (!c?.bot) continue; const o = other(T)
@@ -579,8 +579,8 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
       if (this.prop && this.prop.by === o) { this.rules = this.prop.rules; this.prop = null; this.sys('Both captains agreed on question rules: ' + rulesText(this.rules)); this.dirty = true }
       if (this.tprop && this.tprop.by === o) { this.timing = this.tprop.timing; this.tprop = null; this.sys('Both captains agreed on timing: ' + timingText(this.timing)); this.dirty = true }
       if (this.phase === 'break' && this.req.brk.has(o)) { this.req.brk.add(T); this.startHalf(); return }
-      if (this.phase === 'play' && !this.paused && this.req.pause.has(o) && !this.req.pause.has(T)) { this.req.pause.add(T); this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.sys('Game paused. Both captains must agree to resume.'); this.dirty = true }
-      if (this.paused && this.req.resume.has(o) && !this.req.resume.has(T)) { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game resumed.'); this.dirty = true }
+      if (this.phase === 'play' && !this.paused && this.req.pause.has(o) && !this.req.pause.has(T)) { this.req.pause.add(T); this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.sys('Game paused. Both captains must agree to unpause.'); this.dirty = true }
+      if (this.paused && this.req.resume.has(o) && !this.req.resume.has(T)) { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game unpaused.'); this.dirty = true }
       if (this.phase === 'play') for (const k of ['sec', 'game'] as const) { const set = k === 'sec' ? this.req.endsec : this.req.endgame; if (set.has(o) && !set.has(T) && this.endReq !== k) { this.endVote(T, k); this.dirty = true; return } }
       if (this.st === 'gap' && !(this.paused && this.pauseMid) && !this.reviewing && !this.repl && !this.chHold && this.req.proceed.has(o) && !this.req.proceed.has(T)) { this.req.proceed.add(T); this.afterGap(); return }
       if (this.st === 'gap' && !this.reviewing && !this.repl && this.rq[o] && !this.rq[T]) this.askReplace(T, this.rq[o] as any)
@@ -594,7 +594,7 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
   tick() {
     const now = Date.now(), dt = now - this.last; this.last = now; this.tickN++
     if (this.chHold && (now > this.chHold.until || !['gap', 'bgap', 'bonus'].includes(this.st))) { this.chHold = null; this.dirty = true }
-    if (this.decide && now > this.decide.until) { const d = this.decide; this.decide = null; this.chFail[d.from as T]++; this.sys(`No decision from the ${this.tn(d.t)} captain: the question stays. Play resumes.`); this.dl = now + 5000; this.dirty = true }
+    if (this.decide && now > this.decide.until) { const d = this.decide; this.decide = null; this.chFail[d.from as T]++; this.sys(`No decision from the ${this.tn(d.t)} captain: the question stays. Play unpauses.`); this.dl = now + 5000; this.dirty = true }
     if ((this.chHold || this.decide) && (this.st === 'gap' || this.st === 'bgap')) this.dl += dt // the gap countdown waits while a captain is writing a challenge
     if (this.repl && now > this.repl.until) { const hold = this.st === 'bgap'; this.repl = null; this.rq = { A: null, B: null }; this.sys('No replacement question was available.'); if (hold) this.endQ('No replacement bonus was available.'); else this.dl = now + 5000; this.dirty = true }
     if (!this.paused) {

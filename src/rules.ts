@@ -6,7 +6,7 @@ const sourceGroup = (src: string) => /^HS Set(?:\s|$)/i.test(src.trim()) ? NSB_H
 export const sourceMatches = (src: string, selected: string) => selected === NSB_HS_SAMPLE ? sourceGroup(src) === NSB_HS_SAMPLE : src === selected
 /** Question rules for team games. Shared by the client and the Worker so both sanitize and compare them the same way. */
 export interface Rules { mode: 'both' | 'bank' | 'ai'; subs: string[]; srcs: string[]; ys: string[]; rounds: string[]; tps: string[]; dMin: number; dMax: number; sd: Record<string, [number, number]>; mix: Record<string, number>; ino: boolean; pk: string[] } // ino: play the queued packets (pk, in that order) one after another, each in its own question order; sd: a difficulty range for one subject (replaces dMin/dMax there); mix: relative share of each subject (0-100)
-export const DEFAULT_RULES: Rules = { mode: 'both', subs: [], srcs: [], ys: [], rounds: [], tps: [], dMin: 1, dMax: 10, sd: {}, mix: {}, ino: false, pk: [] }
+export const DEFAULT_RULES: Rules = { mode: 'bank', subs: [], srcs: [], ys: [], rounds: [], tps: [], dMin: 1, dMax: 10, sd: {}, mix: {}, ino: false, pk: [] }
 export const MODES: [Rules['mode'], string][] = [['both', 'AI + uploaded packets'], ['bank', 'Uploaded packets only'], ['ai', 'AI only']]
 const KNOWN = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy']
 const strs = (v: any): string[] => Array.isArray(v) ? [...new Set(v.map((x: any) => String(x ?? '').trim().slice(0, 40)).filter(Boolean))].sort().slice(0, 30) : []

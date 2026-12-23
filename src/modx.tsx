@@ -74,7 +74,7 @@ export function ModAccess() {
     <div className="row"><input placeholder="Player username" value={u} onChange={e => { setU(e.target.value); setLoaded('') }} style={{ flex: 2 }} /><button disabled={!API} onClick={() => load()}>Load</button></div>
     {!API && <div className="mu">Per-account access needs the Cloudflare server.</div>}
     {loaded && <div style={{ marginTop: 8 }}>
-      <div className="mu">Subjects for <b>@{loaded}</b>. Site-wide, {GLOBAL_OPEN.map(s => subName(s)).join(' and ')} {GLOBAL_OPEN.length > 1 ? 'are' : 'is'} open and the rest are closed.</div>
+      <div className="mu">Subjects for <b>@{loaded}</b>. Site-wide, {GLOBAL_OPEN.length === ALL_SUBJECTS.length ? 'every subject is open.' : GLOBAL_OPEN.map(s => subName(s)).join(', ') + ' are open and the rest are closed.'}</div>
       {ALL_SUBJECTS.map(([k, n]) => <div className="row" key={k} style={{ alignItems: 'center', margin: '4px 0' }}><div style={{ width: 120 }}>{n}</div>{btn(k, 'default', `Default (${GLOBAL_OPEN.includes(k) ? 'open' : 'closed'})`)}{btn(k, 'on', 'Turn on')}{btn(k, 'off', 'Restrict')}</div>)}
       <div className="row" style={{ marginTop: 8 }}><button className="p" disabled={busy} onClick={save}>Save for @{loaded}</button></div></div>}
     {list.length > 0 && <div style={{ marginTop: 12 }}><div className="mu" style={{ fontWeight: 600 }}>Accounts with custom access</div>

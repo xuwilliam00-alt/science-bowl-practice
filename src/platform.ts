@@ -95,8 +95,8 @@ export const saveTheme = (t: Theme) => { cur = { ...t, v: 2 }; wr('bl-theme', cu
 export const saveCustom = (list: CustomTheme[]) => { customs = list; wr(CK, list); if (!hasPal(cur.pal)) cur = { ...cur, pal: 'parchment' }; wr('bl-theme', cur); applyTheme(cur); TL.forEach(f => f()) }
 /** Starts following the device's light/dark setting while mode is "auto". Call once at start-up. */
 export const startTheme = () => { applyTheme(cur); if (!osWatch && typeof matchMedia === 'function') { osWatch = true; matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (cur.mode === 'auto') { applyTheme(cur); TL.forEach(f => f()) } }) } }
-// ---- moderator mode: only moderators can see Biology, Chemistry and Earth & Space (kept for this tab session) ----
-const OPEN = ['math', 'physics']
+// ---- subjects: everyone gets all of them; a moderator can still switch some off for a particular account ----
+const OPEN = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy']
 export const GLOBAL_OPEN = OPEN
 let modOn: boolean | null = null; const modL = new Set<() => void>()
 // Per-account overrides set by moderators: `on` = subjects switched on for this account, `off` = subjects restricted for it (off wins).
@@ -188,7 +188,7 @@ export const store = {
   addBank: (qs: Question[]) => { local = dedupe([...loc(), ...qs]); cache = fullC = null; clearTimeout(wt); wt = setTimeout(flushBank, 1500) },
   /** True when the browser refused to save the scanned questions (storage full or blocked). They stay in memory until the tab closes, so download bank.json first. */
   full: () => storageFull,
-  /** Subjects this person can use: Math and Physics for everyone; moderators get the others too (they choose which in Moderator tools). */
+  /** Subjects this person can use: All of them for everyone, minus any a moderator switched off for this account (moderators choose their own in Moderator tools). */
   subjects: (): string[] => isMod() ? (rd('bl-subjects') || ALL_SUBJECTS.map(x => x[0])).filter((s: string) => ALL_SUBJECTS.some(x => x[0] === s)) : openList(),
   /** Every subject this person is allowed to see (for filters and pickers). */
   allowed: (): [string, string][] => isMod() ? ALL_SUBJECTS : ALL_SUBJECTS.filter(x => openList().includes(x[0])),

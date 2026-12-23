@@ -196,7 +196,7 @@ export class Match {
     if (this.mp || !['read', 'win', 'ans', 'bonus'].includes(this.v.phase)) return
     this.paused = !this.paused
     if (this.paused) { this.pStart = performance.now(); this.prevStatus = this.v.status } else this.pausedMs += performance.now() - this.pStart
-    this.set({ paused: this.paused, status: this.paused ? 'Paused — press Resume when you’re ready.' : this.prevStatus })
+    this.set({ paused: this.paused, status: this.paused ? 'Paused — press Unpause when you’re ready.' : this.prevStatus })
   }
   buzz() {
     if (this.v.sa) return this.submitSA()

@@ -84,7 +84,7 @@ The look follows the Game Hub's "craft tabletop" style: warm paper with a dot gr
 - AI questions are rated against the rubric twice, replaced when off-level, and bonuses are checked/rewritten to stand alone. They live only in the "AI Generated" source.
 - Moderators: Edit question after any single-player question (text, choices, answers, accepted/rejected, difficulty, earliest buzz point), then Update in database / Upload to AI Generated.
 - Moderator tools: reports are stored on the server; reset a player's subject rating. Needs the updated worker (optional MOD_CODE secret, default code word unchanged).
-- Resume match lives in the top bar. Scatterplot only in Statistics, with r, r^2 and the LaTeX regression.
+- Unpause match lives in the top bar. Scatterplot only in Statistics, with r, r^2 and the LaTeX regression.
 
 ## v26
 - Earliest realistic buzz point for multiple choice: W -> after W is read, X -> after X, Y or Z -> right after Y (before Z). "Identify all of the following ... statements" questions: after everything is read.
@@ -191,7 +191,7 @@ Redeploy **both** the site (git push) and the Worker (`cd worker && npx wrangler
 - Online rooms: captains can choose **any subject** (the host's browser now uses the whole bank, not just the subjects its account has open), difficulty ranges move in **0.5 steps**, and subject/difficulty selection no longer collapses to math or chemistry.
 - **Both captains** must press Ready to start and must both agree to end a break early.
 - **Bots** can fill any open seat (🤖 button, host or captain, in the lobby; level 1–10). A bot captain agrees to everything automatically.
-- **Hotkeys** (Rules & timing tab): buzz, pause, resume, challenge (cc), end break, next, ready, W/X/Y/Z, submit bonus, jump to chat. All rebindable.
+- **Hotkeys** (Rules & timing tab): buzz, pause, unpause, challenge (cc), end break, next, ready, W/X/Y/Z, submit bonus, jump to chat. All rebindable.
 - Shows **what each player answered** (right or wrong) for toss-ups and bonuses. Negs: an interrupt that is wrong *or empty* is a neg (other team +4, counted in the Neg column).
 - Layout: previous toss-up under the question during the bonus; captain controls above chat.
 - After each question: difficulty, earliest realistic buzz point, each buzz's tier and lag, and **your rating change** (toss-up, bonus, overall). Also in the question log. Ratings update when the question ends and are corrected if a challenge changes the ruling.
@@ -266,7 +266,7 @@ Moderator tools > Players > **Guest codes**. A moderator types the code they wan
 - Bots: rating minus question difficulty drives whether, how early and how fast a bot buzzes and answers. A bot team that is behind rushes its bonus and may challenge.
 - Moderators: automatic AI review can be switched off; the AI skips questions that are missing details instead of inventing them; every unfixed report shows the AI's reason; **AI review all**; **Recover from PDF** reads a Google Drive source PDF (shared with “Anyone with the link”, up to 14 MB) and proposes the original question for you to apply.
 - **Recover from PDF also takes a folder** (shared as “Anyone with the link”) holding PDFs in folders or file names that carry the tournament, year and round. The Worker lists the tree once (cached 15 minutes), ranks files by year, round and tournament, lets the AI choose between close matches, and reads only the best one to three files. This needs a Google API key with the Drive API enabled: `cd worker && npx wrangler secret put DRIVE_API_KEY`. A single-file link needs no key.
-- If the game is paused in the middle of a question, Next question / Go to bonus is blocked until it is resumed.
+- If the game is paused in the middle of a question, Next question / Go to bonus is blocked until it is unpaused.
 - `worker/wrangler.toml` now lists `SillyBilly` as a moderator and the GitHub Pages origin `https://xuwilliam00-alt.github.io`. Redeploy the Worker (`cd worker && npx wrangler deploy`). When copying v68 over an existing repo, keep your own `wrangler.toml` values.
 
 ## What's new in v67
