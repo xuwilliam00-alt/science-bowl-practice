@@ -1,7 +1,7 @@
 import { bonusChoices, loose, qkey, quickGrade, readText, readTimes } from '../src/read'
 import { gemini } from './gemini'
 import { botGuess, earliestIndex, planBot, type BotPlan } from '../src/botsim'
-import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
+import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, OT_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
 type T = 'A' | 'B'
 const other = (t: T): T => (t === 'A' ? 'B' : 'A')
 const RUN = ['read', 'win', 'ans', 'bgap', 'bonus']
@@ -104,7 +104,7 @@ export class Room {
   need(extra?: any) { const h = this.pl.get(this.host); if (h) this.send(h, { t: 'need', used: [...this.usedTu].slice(-4000), rules: this.rules, ...(extra?.replace ? {} : { sub: this.nextSub() }), ...extra }) }
   tn(t: T) { return this.names[t] }
   /** True while the game clock is running: during questions, and between them while more than 2 minutes remain in the period. It stops for pauses, challenge reviews and replacement searches. */
-  runs() { if (this.paused || this.reviewing || this.repl || this.chHold || this.decide || this.phase !== 'play') return false; return RUN.includes(this.st) || ((this.st === 'gap' || this.st === 'load') && (this.clock >= GAP_STOP_MS || !gapStops(this.cfg.np, this.half))) }
+  runs() { if (this.paused || this.reviewing || this.repl || this.chHold || this.decide || this.phase !== 'play') return false; return RUN.includes(this.st) || ((this.st === 'gap' || this.st === 'load') && this.half <= this.cfg.np && (this.clock >= GAP_STOP_MS || !gapStops(this.cfg.np, this.half))) } // overtime: never runs between questions
   /** What a client may see of a finished question. */
   exMap: Record<number, string> = {} // AI explanations by question number
   pub(e: any) { const q = e.q; return { ex: this.exMap[e.qn] || undefined, qn: e.qn, per: e.per, clk: e.clk, sub: q.sub, topic: q.topic, ai: !!q.ai, dr: !!q.dr, d: q.d, bd: q.bd, tu: q.tu, choices: q.choices || null, ans: q.ans, bn: q.bn || null, bc: bonusChoices(q), ba: q.ba ?? null, won: e.won, msg: e.msg, bto: !!e.bto, score: e.score, tuD: e.tuD, bnD: e.bnD, ei: e.ei, nw: e.nw, nq: e.nqw, ev: e.ev.map((x: any) => ({ id: x.id, kind: x.kind, team: x.team, name: x.name, pid: x.pid, k: x.k, ok: x.ok, neg: x.neg, ch: x.ch || null, intr: x.intr, early: x.early, wf: x.wf, wi: x.wi, rel: x.rel })) } }
@@ -228,7 +228,8 @@ export class Room {
       }
       case 'chopen': { // the challenge button was clicked: the clock and the countdown wait while the captain writes the challenge
         if (!isCap || !['gap', 'bgap', 'bonus'].includes(this.st) || this.reviewing || this.repl || this.sr) return
-        this.chHold = { t: t!, until: Date.now() + 15000 } // a captain gets at most 15 seconds to prepare a challenge; this.dirty = true; return
+        this.chHold = { t: t!, until: Date.now() + 15000 } // a captain gets at most 15 seconds to prepare a challenge
+        this.dirty = true; return
       }
       case 'chclose': if (this.chHold?.t === t) { this.chHold = null; this.dirty = true } return
       case 'challenge': this.challenge(p, m); return
@@ -372,7 +373,7 @@ export class Room {
   clearEnd() { this.endReq = null; this.req.endsec.clear(); this.req.endgame.clear() }
   /** A captain asks (or takes back the ask) to end the period or the game early; the other captain agreeing makes it happen. */
   endVote(t: T, kind: 'sec' | 'game') {
-    const set = kind === 'sec' ? this.req.endsec : this.req.endgame, what = kind === 'sec' ? `the ${periodName(this.cfg.np)}` : 'the game'
+    const set = kind === 'sec' ? this.req.endsec : this.req.endgame, what = kind === 'sec' ? (this.half > this.cfg.np ? 'the overtime period' : `the ${periodName(this.cfg.np)}`) : 'the game'
     if (this.endReq === kind) { this.clearEnd(); this.sys(`${this.tn(t)} captain cancelled ending ${what} early.`); return }
     if (set.has(t)) { set.delete(t); this.sys(`${this.tn(t)} captain no longer wants to end ${what} early.`); return }
     set.add(t); this.sys(`${this.tn(t)} captain asks to end ${what} early.`)
@@ -384,17 +385,17 @@ export class Room {
   endEarly(kind: 'sec' | 'game') {
     this.clearEnd(); this.paused = false; this.req.pause.clear(); this.req.resume.clear(); this.req.proceed.clear(); this.chHold = null; this.decide = null
     const np = this.cfg.np
-    if (kind === 'sec') { this.sys(`Both captains agreed to end the ${periodName(np)} early.`); return this.endHalf() }
+    if (kind === 'sec') { this.sys(`Both captains agreed to end the ${this.half > np ? 'overtime period' : periodName(np)} early.`); return this.endHalf() }
     this.st = 'idle'; this.psnap.push({ ...this.score }); this.phase = 'over'; this.dirty = true
     this.sys(`Both captains agreed to end the game early. Game over! ${this.tn('A')} ${this.score.A} – ${this.tn('B')} ${this.score.B}`)
   }
   afterGap() { if (this.endReq) return this.endEarly(this.endReq); if (this.clock <= 0) return this.endHalf(); this.next() }
   endHalf() {
     this.st = 'idle'; this.dirty = true; const np = this.cfg.np, sc = `${this.tn('A')} ${this.score.A} – ${this.tn('B')} ${this.score.B}`; this.psnap.push({ ...this.score })
-    if (this.half < np) { this.phase = 'break'; this.dl = Date.now() + this.timing.brk * 1000; this.sys(`${periodLabel(np, this.half)} over. ${sc}. ${this.timing.brk >= 60 && this.timing.brk % 60 === 0 ? this.timing.brk / 60 + '-minute' : this.timing.brk + '-second'} break; a captain can end it early.`) }
+    if (this.half < np || this.score.A === this.score.B) { if (this.half >= np) this.sys(`Tied ${this.score.A}–${this.score.B}: ${periodLabel(np, this.half + 1)} is next (2:00, the clock stops after every question).`); this.phase = 'break'; this.dl = Date.now() + this.timing.brk * 1000; this.sys(`${periodLabel(np, this.half)} over. ${sc}. ${this.timing.brk >= 60 && this.timing.brk % 60 === 0 ? this.timing.brk / 60 + '-minute' : this.timing.brk + '-second'} break; a captain can end it early.`) }
     else { this.phase = 'over'; this.sys(`Game over! ${sc}`) }
   }
-  startHalf() { this.req.brk.clear(); this.clearEnd(); this.half++; this.chFail = { A: 0, B: 0 }; this.phase = 'play'; this.clock = this.cfg.perMin * 60000; this.sys(`${periodLabel(this.cfg.np, this.half)}!`); this.next() }
+  startHalf() { this.req.brk.clear(); this.clearEnd(); this.half++; this.chFail = { A: 0, B: 0 }; this.phase = 'play'; this.clock = this.half > this.cfg.np ? OT_MS : this.cfg.perMin * 60000; this.sys(`${periodLabel(this.cfg.np, this.half)}!`); this.next() }
   // ---- challenges & replacements ----
   async review(prompt: string): Promise<{ overturn: boolean; reason: string; err?: boolean }> {
     for (let attempt = 0; attempt < 2; attempt++) { // the model sometimes spends its whole budget thinking and returns nothing: ask again once before giving up
@@ -453,7 +454,7 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
       prompt = `You are a strict, fair Science Bowl moderator ruling on a challenge.\n${stem}\nAnswer given: ${given}${typedMC ? ' (typed as text for a multiple-choice question)' : ''}, ruled ${e.ok ? 'CORRECT' : 'INCORRECT'}.\nThe ${this.tn(t)} captain challenges this ruling${why}.\nOverturn ONLY if the evidence shows the ruling was wrong: for an incorrect ruling, the given answer is also correct or the key is wrong; for a correct ruling, the given answer is actually not correct.\n${this.judgeRules(typedMC)}\nReturn ONLY JSON {"overturn":true|false,"reason":"one sentence"}.`
     } else if (mode === 'format') {
       this.sys(`${this.tn(t)} captain challenges the ${tu ? 'toss-up' : 'bonus'} as poorly formatted or flawed. The AI is reviewing…`)
-      prompt = `You are a strict, fair Science Bowl moderator. A captain claims this ${tu ? 'toss-up' : 'bonus'} is poorly formatted or flawed and should be replaced.\n${stem}\nThe ${this.tn(t)} captain says${m.reason ? ': ' + String(m.reason).slice(0, 300) : ' nothing more'}.\nReplace it ONLY for a real defect: the answer key is wrong, the question is ambiguous so that different answers could be correct, a needed part is missing or garbled, the choices do not fit the question, a choice listed as correct is not the best one, or the formatting makes it unreadable or unanswerable. Do not replace a question just because it is hard.\nReturn ONLY JSON {"overturn":true|false,"reason":"one sentence"} where overturn=true means REPLACE it.`
+      prompt = `You are a strict, fair Science Bowl moderator. A captain claims this ${tu ? 'toss-up' : 'bonus'} is poorly formatted or flawed and should be replaced.\n${stem}\nTopic label shown to players while it is read: ${JSON.stringify(String(q.topic || ''))}\nThe ${this.tn(t)} captain says${m.reason ? ': ' + String(m.reason).slice(0, 300) : ' nothing more'}.\nReplace it ONLY for a real defect: the answer key is wrong, the question is ambiguous so that different answers could be correct, a needed part is missing or garbled, the choices do not fit the question, a choice listed as correct is not the best one, the formatting makes it unreadable or unanswerable, or the topic label gives away the answer. A topic gives away the answer when it names the answer (or a synonym or obvious form of it), or narrows it so far that a player could answer without knowing the question; in that case ACCEPT the request. A topic that only names the general area (such as Genetics or Algebra) does not count. Do not replace a question just because it is hard.\nReturn ONLY JSON {"overturn":true|false,"reason":"one sentence"} where overturn=true means REPLACE it.`
     } else {
       this.sys(`${this.tn(t)} captain appeals the ruling on ${e.name}'s ${tu ? 'toss-up' : 'bonus'} challenge. The AI is reviewing…`)
       prompt = `You are a strict, fair Science Bowl moderator handling an APPEAL of an earlier challenge ruling.\n${stem}\nAnswer given: ${given}${typedMC ? ' (typed as text for a multiple-choice question)' : ''}. The answer was first ruled ${e.ch === 'overturned' ? (e.ok ? 'INCORRECT, then the ruling was overturned to CORRECT' : 'CORRECT, then the ruling was overturned to INCORRECT') : (e.ok ? 'CORRECT, and a challenge was upheld (stayed CORRECT)' : 'INCORRECT, and a challenge was upheld (stayed INCORRECT)')}${e.chWhy ? ' because: ' + e.chWhy : ''}.\nThe ${this.tn(t)} captain appeals${why}.\nVOID the question (so that it has no effect at all) ONLY if it is so flawed that the rulings are arbitrary: several different answers could reasonably be accepted or rejected, the key is wrong or contradicts the question, or it cannot fairly be answered. Do not void it just because someone disagrees with a fair ruling.\nReturn ONLY JSON {"overturn":true|false,"reason":"one sentence"} where overturn=true means VOID the question.`

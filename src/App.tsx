@@ -57,6 +57,10 @@ export default function App() {
     const go = () => { if (API) listHidden().then(k => store.setHidden(k)).catch(() => {}); autoFixReports().then(n => { if (n) toast(`AI repaired the formatting/answer of ${n} reported question${n === 1 ? '' : 's'} (wording untouched). Review them in Reports.`) }).catch(() => {}) }
     go(); const i = setInterval(go, 120000); return () => clearInterval(i)
   }, [user])
+  useEffect(() => { // another tab of the app saved the profile: use that copy, so this tab can't overwrite it with an older one
+    const f = (e: StorageEvent) => { if (!e.key?.endsWith('bl-profile') || !e.newValue) return; const s = store.load(); if (s) { const n = normProfile(s); ref.current = n; setP(n) } }
+    addEventListener('storage', f); return () => removeEventListener('storage', f)
+  }, [])
   useEffect(() => { setServerProfileHandler(p => adopt({ ...newProfile(), ...p })); return () => setServerProfileHandler(null) }, [])
   const home = () => setScr({ k: 'home' })
   // The online room stays connected in the background while you look at settings, stats and so on (see the Ongoing team match button).
@@ -87,7 +91,7 @@ export default function App() {
   const roomBar = roomCode && scr.k !== 'team' ? <div className="card ok"><div className="row" style={{ alignItems: 'center' }}><span>🏁 You’re still in team room <b>{roomCode}</b> (the game keeps running).</span><button className="p" onClick={() => setScr({ k: 'team' })}>Return to the match (RR)</button></div></div> : null
   const wrap = (el: JSX.Element | null) => <>{banner}{rrBanner}{roomBar}{el}{teamEl}</>
   if (scr.k === 'hist') return wrap(<History user={user || ''} exit={home} />)
-  if (scr.k === 'profile') return wrap(<Profile_ P={P} exit={home} />)
+  if (scr.k === 'profile') return wrap(<Profile_ user={user || ''} mutate={mutate} P={P} exit={home} />)
   if (scr.k === 'topics') return wrap(<Topics_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
   if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} />)
   if (scr.k === 'db') return wrap(<Database play={play} exit={home} />)
@@ -105,7 +109,7 @@ export default function App() {
     <div className="home">
       <div>
         <h2>Your ratings</h2>
-        <div className="rgrid">{(() => { const ov = weightedElo(P); return <><div className="card" style={{ textAlign: 'center' }}><div className="mu">Overall rating</div><div className="big">{ov === null ? 'n/a' : ov.toFixed(3)}</div><div className="mu">{ov === null ? 'n/a' : levelName(ov)} · confidence-weighted</div></div><div className="card"><div className="mu" style={{ textAlign: 'center' }}>Rating by subject</div><Hex size={210} series={[{ name: 'You', color: 'var(--ac)', vals: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, P.diag[k] && confOf(P.n[k] || 0) > 0 ? P.r[k] ?? 5 : null])) }]} /></div></> })()}{subs.map(s => <div className="card" key={s} style={{ textAlign: 'center' }}><div className="mu">{short(s)} rating</div><div className="big">{(P.r[s] ?? 5).toFixed(3)}</div><div className="mu">{P.diag[s] && confOf(P.n[s] || 0) > 0 ? levelName(P.r[s] ?? 5, confOf(P.n[s] || 0)) : P.diag[s] ? 'n/a' : 'Not placed yet'} · confidence {P.diag[s] ? Math.round(confOf(P.n[s] || 0) * 100) : 0}%</div>
+        <div className="rgrid">{(() => { const ov = weightedElo(P); return <><div className="card" style={{ textAlign: 'center' }}><div className="mu">Overall rating</div><div className="big">{ov === null ? 'n/a' : ov.toFixed(3)}</div><div className="mu">{ov === null ? 'n/a' : levelName(ov)} · confidence-weighted</div></div><div className="card"><div className="mu" style={{ textAlign: 'center' }}>Rating by subject</div><Hex size={210} series={[{ name: 'You', color: 'var(--ac)', vals: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, confOf(P.n[k] || 0) > 0 ? P.r[k] ?? 5 : null])) }]} /></div></> })()}{subs.map(s => <div className="card" key={s} style={{ textAlign: 'center' }}><div className="mu">{short(s)} rating</div><div className="big">{(P.r[s] ?? 5).toFixed(3)}</div><div className="mu">{confOf(P.n[s] || 0) > 0 ? levelName(P.r[s] ?? 5, confOf(P.n[s] || 0)) : P.diag[s] ? 'n/a' : 'Not placed yet'} · confidence {P.diag[s] ? Math.round(confOf(P.n[s] || 0) * 100) : 0}%</div>
           {pl === s ? <div style={{ marginTop: 8, textAlign: 'left' }}><div className="mu" style={{ marginBottom: 4 }}>Choose a length (longer = more confident rating):</div>{PLACE_TIERS.map(t => <button key={t.n} className="p" style={{ display: 'block', width: '100%', margin: '4px 0' }} onClick={() => { setPl(null); play({ kind: 'place', fix: s, len: t.n }) }}>{t.name} · {t.n} questions<span className="mu" style={{ display: 'block', fontWeight: 400, color: 'inherit', opacity: .75 }}>{t.blurb}</span></button>)}<button style={{ width: '100%' }} onClick={() => setPl(null)}>Cancel</button></div>
           : <button style={{ marginTop: 6 }} className={P.diag[s] ? '' : 'p'} onClick={() => setPl(s)}>{P.diag[s] ? 'Retake placement' : 'Take placement test'}</button>}{!P.diag[s] && pl !== s && <button style={{ marginTop: 6, marginLeft: 6 }} title="Start at 5.000 with no confidence; your rating finds its level as you play." onClick={() => skipPlace([s])}>Skip</button>}</div>)}</div>
         <input style={{ width: '100%', boxSizing: 'border-box' }} placeholder="Your name" value={P.name} onChange={e => mutate(c => { c.name = e.target.value })} />
@@ -231,13 +235,13 @@ function Topics_({ P, exit, weak, clearTopics }: { P: Profile; exit: () => void;
     {ex && <div className="card ex">{ex}</div>}</>
 }
 
-function Profile_({ P, exit }: { P: Profile; exit: () => void }) {
+function Profile_({ P, exit, user, mutate }: { P: Profile; exit: () => void; user: string; mutate: (f: (P: Profile) => void) => void }) {
   const st = P.st
   return <><div className="row"><button onClick={exit}>← Home</button></div><h1>{P.name || 'Your'} profile</h1>
     <div className="card"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 8 }}>{store.subjects().map(s => <div key={s} style={{ padding: '6px 10px', borderRadius: 10, border: '1px solid color-mix(in srgb, var(--mu) 30%, transparent)' }}><div className="mu" style={{ fontSize: 12.5 }}>{subName(s)}</div><b style={{ fontSize: 18, fontVariantNumeric: 'tabular-nums' }}>{(P.r[s] ?? 5).toFixed(3)}</b><span className="mu" style={{ fontSize: 12 }}> · {P.n[s] || 0} rated</span></div>)}</div>
       <div className="mu" style={{ marginTop: 8 }}>{st.tu} toss-ups · {st.tu ? Math.round(st.ok / st.tu * 100) : 0}% correct · {st.neg} negs · avg speed score {(st.tu ? st.tm / st.tu : 0).toFixed(2)}</div></div>
-    <div className="three"><div className="card"><b>Rating by subject</b><Hex size={230} series={[{ name: 'You', color: 'var(--ac)', vals: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, P.diag[k] && confOf(P.n[k] || 0) > 0 ? P.r[k] ?? 5 : null])) }]} /></div><div className="card"><b>How the overall rating is built</b><OverallCalc P={P} /></div><div className="card"><b>Performance by subject</b><PerfBars P={P} /></div></div>
-    <h2>How each subject’s rating is built</h2><div className="card"><SubjectBuild P={P} /></div></>
+    <div className="three"><div className="card"><b>Rating by subject</b><Hex size={230} series={[{ name: 'You', color: 'var(--ac)', vals: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, confOf(P.n[k] || 0) > 0 ? P.r[k] ?? 5 : null])) }]} /></div><div className="card"><b>How the overall rating is built</b><OverallCalc P={P} /></div><div className="card"><b>Performance by subject</b><PerfBars P={P} /></div></div>
+    <h2>How each subject’s rating is built</h2><div className="card"><SubjectBuild P={P} user={user} mutate={mutate} /></div></>
 }
 
 function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) => void) => void }) {

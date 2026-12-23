@@ -2,7 +2,7 @@ import { coach, lsGet, lsSet, store, type Room } from './platform'
 import { meme } from './memes'
 import { botGuess, earliestIndex, planBot, type BotPlan } from './botsim'
 import type { Mk } from './marked'
-import { takeHids, Ability, PLACE_SHIFT, PlacementPool, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd } from './engine'
+import { takeHids, Ability, PLACE_SHIFT, PlacementPool, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
 import { bonusChoices, bonusD, qkey, quickGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
 
@@ -146,7 +146,7 @@ export class Match {
   }
   // ---- solo / bot ----
   async startPlace() {
-    const P0 = this.o.getP(), sub0 = this.o.fix!; this.startR = P0.diag[sub0] ? (P0.r[sub0] ?? 5) : 5 // a retake starts from the rating you already have; a first placement from the default 5.000
+    const P0 = this.o.getP(), sub0 = this.o.fix!; this.startR = hasRating(P0, sub0) ? (P0.r[sub0] ?? 5) : 5 // a retake starts from the rating you already have; a first placement from the default 5.000
     this.ab = Ability.starting(this.startR); this.pool = new PlacementPool(sub0)
     this.set({ phase: 'loading', status: `Building your ${subName(this.o.fix!)} placement test…`, text: '' })
     try { await this.pool.warm() } catch { /* questions are generated on demand instead */ }
@@ -173,9 +173,9 @@ export class Match {
     let r = +ab.mean.toFixed(3), conf = Math.min(cap, placeConf(Math.min(ab.n, this.placeLen()), ab.sd)); if (!Number.isFinite(r)) r = 5; if (!Number.isFinite(conf)) conf = 0
     this.stop(); this.o.mutate(P => {
       // A retake adds to what is already known instead of replacing it: the two estimates are blended by confidence, and the confidence combines (never above 70%), so a short retake can't be used to reset or inflate a rating.
-      const c0 = P.diag[sub] ? confOf(P.n[sub] || 0) : 0, r0 = P.r[sub] ?? 5
+      const c0 = confOf(P.n[sub] || 0), r0 = P.r[sub] ?? 5
       if (c0 > 0) { r = +((r0 * c0 + r * conf) / Math.max(.001, c0 + conf)).toFixed(3); conf = +Math.max(Math.min(c0, .99), Math.min(.7, 1 - (1 - c0) * (1 - conf))).toFixed(3) }
-      if (P.hist) delete P.hist[sub]; P.r[sub] = r; P.n[sub] = nForConf(conf); P.diag[sub] = true; P.confidence ||= {}; P.confidence[sub] = conf
+      if (P.hist?.[sub]) rebase(P.hist[sub], r, nForConf(conf)); P.r[sub] = r; P.n[sub] = nForConf(conf); P.diag[sub] = true; P.confidence ||= {}; P.confidence[sub] = conf
     })
     this.game.end = { r, sd: +ab.sd.toFixed(3), conf, est: +ab.mean.toFixed(3), start: +this.startR.toFixed(3) } as any; this.persist()
     this.set({ phase: 'placed', placed: { r, sd: ab.sd, n: ab.n, ok, conf }, text: '', choices: null, typing: null, sa: false, canBuzz: false, status: '', msg: '', note: '' })

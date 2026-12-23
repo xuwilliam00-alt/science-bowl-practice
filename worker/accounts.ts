@@ -21,9 +21,22 @@ const validName = (u: string) => /^[a-z0-9_]{3,20}$/.test(u)
 const weekId = (t: number) => Math.floor((t - 4 * 864e5) / (7 * 864e5))
 const confO = (n: number) => Math.min(1, 1.02 * (1 - Math.exp(-Math.max(0, n) / 11)))
 /** Overall rating: the same confidence-weighted cube mean the app shows. */
-const overall = (p: any): number | null => { let a = 0, w = 0; for (const k of Object.keys(p?.diag || {})) { const c = confO(p.n?.[k] || 0); if (!p.diag[k] || c <= 0) continue; const c2 = c * c, r = Math.max(0, p.r?.[k] ?? 5); a += r ** 3 * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
+const overall = (p: any): number | null => { let a = 0, w = 0; for (const k of Object.keys(p?.n || {})) { const c = confO(p.n?.[k] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, p.r?.[k] ?? 5); a += r ** 3 * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
+/** Stored answers are never lost to an out-of-date copy (another tab or device): the ones it doesn't know about are put back. Answers a challenge or report removed, and subjects that were reset, stay gone. */
+function keepHistory(old: any, p: any): boolean {
+  let merged = false
+  for (const [k, o] of Object.entries<any>(old?.hist || {})) {
+    if ((old.rs?.[k] || 0) !== (p.rs?.[k] || 0) || (old.mr?.[k] || 0) !== (p.mr?.[k] || 0) || !Array.isArray(o?.e)) continue
+    const h = p.hist?.[k], e: any[] = Array.isArray(h?.e) ? h.e : []
+    if (e.length >= 250) continue
+    const skip = new Set([...e.map((x: any) => x.i), ...(o.x || []), ...(h?.x || [])]), lost = o.e.filter((x: any) => !skip.has(x.i))
+    if (!lost.length) continue
+    ;(p.hist ||= {})[k] = { ...(h || o), e: [...lost, ...e].slice(-250) }; merged = true
+  }
+  return merged
+}
 /** Just what the friends screen needs from a profile. */
-const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: p?.diag || {}, st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
+const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, true])), st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
 export class Accounts {
   sql: any
   constructor(public state: any, public env: any) {
@@ -261,7 +274,7 @@ export class Accounts {
       case 'mod/accounts': { // every account on the server (moderators only): who is active, who is deactivated
         await this.needMod(auth); const now = Date.now(), o = this.owners()
         return { accounts: this.rows('SELECT name, created, seen, mod, off, profile FROM users ORDER BY seen DESC LIMIT 5000').map((r: any) => {
-          let rated = 0, avg: number | null = null; try { const p = r.profile ? JSON.parse(r.profile) : null; if (p?.r) { const ks = Object.keys(p.diag || {}).filter(k => p.diag[k]); rated = ks.length; if (ks.length) avg = +(ks.reduce((a: number, k: number | string) => a + (+p.r[k as any] || 5), 0) / ks.length).toFixed(2) } } catch { /* unreadable profile */ }
+          let rated = 0, avg: number | null = null; try { const p = r.profile ? JSON.parse(r.profile) : null; if (p?.r) { const ks = Object.keys(p.n || {}).filter(k => p.n[k] > 0); rated = ks.length; if (ks.length) avg = +(ks.reduce((a: number, k: number | string) => a + (+p.r[k as any] || 5), 0) / ks.length).toFixed(2) } } catch { /* unreadable profile */ }
           return { name: r.name, created: r.created, seen: r.seen, online: now - r.seen < 120000, mod: this.modName(r.name), owner: o.includes(r.name), off: !!r.off, rated, avg, sessions: this.one('SELECT COUNT(*) c FROM sessions WHERE name = ? AND exp > ?', r.name, now).c }
         }), now }
       }
@@ -296,7 +309,8 @@ export class Accounts {
         const old = this.one('SELECT profile FROM users WHERE name = ?', me).profile, op = old ? JSON.parse(old) : null; let prof = b.profile, changed = false
         if (op?.mr) for (const [sub, ts] of Object.entries(op.mr as Record<string, number>)) if (!((prof.mr || {})[sub] >= ts)) { this.resetSub(prof, sub); prof.mr = { ...(prof.mr || {}), [sub]: ts }; changed = true }
         try { const wk = weekId(Date.now()); if (!this.one('SELECT 1 AS x FROM snap WHERE name = ? AND wk = ?', me, wk)) { this.run('DELETE FROM snap WHERE name = ? AND wk < ?', me, wk - 2); this.run('INSERT OR IGNORE INTO snap(name, wk, data) VALUES(?,?,?)', me, wk, JSON.stringify(brief(op || prof))) } } catch { /* the weekly baseline is a nicety */ }
-        this.run('UPDATE users SET profile = ? WHERE name = ?', changed ? JSON.stringify(prof) : s, me); return changed ? { ok: true, profile: prof } : { ok: true }
+        const merged = keepHistory(op, prof)
+        this.run('UPDATE users SET profile = ? WHERE name = ?', changed || merged ? JSON.stringify(prof) : s, me); return changed ? { ok: true, profile: prof } : { ok: true }
       }
       case 'friends': return this.social(await this.who(auth))
       case 'friends/request': {

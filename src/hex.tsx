@@ -8,6 +8,23 @@ import type { Profile } from './types'
 export const HEX_ORDER: [string, string][] = [['math', 'MTH'], ['biology', 'BIO'], ['chemistry', 'CHM'], ['physics', 'PHY'], ['energy', 'NRG'], ['earth-space', 'ESS']]
 export interface HexSeries { name: string; color: string; vals: Record<string, number | null | undefined> }
 
+/** A radar chart needs at least two subjects; with one, each series is a bar on the same 0-10 scale. */
+function OneSubject({ sub, series, width, unit }: { sub: string; series: HexSeries[]; width: number; unit: string }) {
+  return <div style={{ maxWidth: width, margin: '0 auto', padding: '10px 4px 4px' }} role="img" aria-label={`${subName(sub as any)} rating`}>
+    <div style={{ fontWeight: 700, textAlign: 'center', marginBottom: 14 }}>{subName(sub as any)}</div>
+    {series.map(s => { const v = s.vals[sub]; return <div key={s.name} style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
+        <span style={{ color: s.color, fontWeight: 600 }}>{s.name}</span>
+        <b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{v == null ? '—' : v.toFixed(2) + unit}</b>
+      </div>
+      <div style={{ height: 12, borderRadius: 6, background: 'color-mix(in srgb, var(--mu) 18%, transparent)', overflow: 'hidden' }}>
+        <div style={{ width: `${Math.max(0, Math.min(10, v ?? 0)) * 10}%`, height: '100%', borderRadius: 6, background: s.color, transition: 'width .3s' }} />
+      </div>
+    </div> })}
+    <div className="mu" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginTop: -6 }}>{[0, 2.5, 5, 7.5, 10].map(t => <span key={t}>{t}</span>)}</div>
+  </div>
+}
+
 /** Radar chart with one vertex per subject on a 0-10 scale: a hexagon for all six subjects, and a triangle, square, pentagon… when fewer are in play (`subjects`). Hover a vertex to see the subject and its value. Subjects without a value sit at the centre. */
 export function Hex({ series, size = 240, unit = '', subjects }: { series: HexSeries[]; size?: number; unit?: string; subjects?: string[] }) {
   const [hov, setHov] = useState<string | null>(null)
@@ -17,6 +34,7 @@ export function Hex({ series, size = 240, unit = '', subjects }: { series: HexSe
   // each subject owns a fixed wedge (wedges tile the shape, so the hover target never changes under the pointer)
   const sector = (i: number) => { const a0 = ang(i) - step / 2, a1 = ang(i) + step / 2, rr = C - 2; return [[C, C], [C + rr * Math.cos(a0), C + rr * Math.sin(a0)], [C + rr * Math.cos(ang(i)), C + rr * Math.sin(ang(i))], [C + rr * Math.cos(a1), C + rr * Math.sin(a1)]].map(q => q.map(x => x.toFixed(1)).join(',')).join(' ') }
   const shown = hov ? order.find(x => x[0] === hov) : null
+  if (subjects?.length && n === 1) return <OneSubject sub={order[0][0]} series={series} width={size + 60} unit={unit} />
   return <div style={{ textAlign: 'center' }}>
     <svg viewBox={`0 0 ${size} ${size}`} style={{ width: '100%', maxWidth: size + 60, height: 'auto', overflow: 'visible' }} role="img" aria-label="Rating per subject" onMouseLeave={() => setHov(null)}>
       {[2.5, 5, 7.5, 10].map(v => n > 2 ? <polygon key={v} points={ring(v)} fill="none" stroke="var(--mu)" strokeOpacity={v === 10 ? .55 : .25} strokeWidth="1" /> : <g key={v}>{order.map((_, i) => { const [x, y] = pt(i, v); return <line key={i} x1={x - 7} x2={x + 7} y1={y} y2={y} stroke="var(--mu)" strokeOpacity={v === 10 ? .55 : .3} /> })}</g>)}
@@ -38,7 +56,7 @@ export function Hex({ series, size = 240, unit = '', subjects }: { series: HexSe
 
 /** The overall rating is the cube root of the confidence²-weighted average of the cubed subject ratings. This shows every rated subject as a bar (its rating) whose thickness is its weight, and a line where the overall rating lands. */
 export function OverallCalc({ P }: { P: Profile }) {
-  const rows = ALL_SUBJECTS.map(([k]) => ({ k, r: P.r[k] ?? 5, c: confOf(P.n[k] || 0), has: !!P.diag?.[k] && confOf(P.n[k] || 0) > 0 })), used = rows.filter(x => x.has), tw = used.reduce((a, x) => a + x.c * x.c, 0)
+  const rows = ALL_SUBJECTS.map(([k]) => ({ k, r: P.r[k] ?? 5, c: confOf(P.n[k] || 0), has: confOf(P.n[k] || 0) > 0 })), used = rows.filter(x => x.has), tw = used.reduce((a, x) => a + x.c * x.c, 0)
   const ov = tw > 0 ? Math.cbrt(used.reduce((a, x) => a + x.c * x.c * x.r ** 3, 0) / tw) : null
   const abb = Object.fromEntries(HEX_ORDER), maxW = Math.max(1e-9, ...used.map(x => x.c * x.c / tw))
   return <div>

@@ -100,18 +100,21 @@ export const sameTiming = (a: any, b: any) => JSON.stringify(cleanTiming(a)) ===
 export const timingText = (t0: any) => { const t = cleanTiming(t0); return `between questions ${t.gap}s · toss-up → bonus ${t.bgap}s · bonus ${t.bonus}s · buzz window ${t.win}s · break ${t.brk >= 60 && t.brk % 60 === 0 ? t.brk / 60 + ' min' : t.brk + 's'}` }
 /** Names for the periods of a game: 2 = halves, 3 = thirds, 4 = quarters, … */
 export const periodName = (np: number, plural = false) => np === 2 ? (plural ? 'halves' : 'half') : np === 3 ? (plural ? 'thirds' : 'third') : np === 4 ? (plural ? 'quarters' : 'quarter') : (plural ? 'periods' : 'period')
-export const periodLabel = (np: number, i: number) => np === 2 ? (i === 1 ? 'First half' : 'Second half') : np === 3 ? ['First', 'Second', 'Third'][i - 1] + ' third' : np === 4 ? ['First', 'Second', 'Third', 'Fourth'][i - 1] + ' quarter' : `Period ${i}`
+export const periodLabel = (np: number, i: number) => i > np ? `OT${i - np}` : np === 2 ? (i === 1 ? 'First half' : 'Second half') : np === 3 ? ['First', 'Second', 'Third'][i - 1] + ' third' : np === 4 ? ['First', 'Second', 'Third', 'Fourth'][i - 1] + ' quarter' : `Period ${i}`
 export const PERIOD_OPTS: [number, string][] = [[2, 'Halves (2)'], [3, 'Thirds (3)'], [4, 'Quarters (4)'], [5, 'Fifths (5)'], [6, 'Sixths (6)']]
 /** Below this much time left in a period the clock no longer runs between questions. */
 export const GAP_STOP_MS = 120000
+/** Length of each overtime period, played while the score is tied. */
+export const OT_MS = 120000
 
 /** Periods in which the clock stops after each question once less than 2:00 remains: every period in halves or thirds, the last period of each half otherwise (quarters 2 and 4, fifths 3 and 5, sixths 3 and 6). Everywhere else the clock never stops between questions. */
 export const stopPeriods = (np: number): number[] => np <= 3 ? Array.from({ length: np }, (_, i) => i + 1) : np === 4 ? [2, 4] : np === 5 ? [3, 5] : np === 6 ? [3, 6] : [np]
 export const gapStops = (np: number, period: number) => stopPeriods(np).includes(period)
 export const clockRuleText = (np: number) => {
   const n = periodName(np), pl = periodName(np, true), sp = stopPeriods(np)
-  return np <= 3 ? `The clock keeps running between questions. Once less than 2:00 remains in a ${n}, it stops after each question.`
-    : `The clock keeps running between questions all game, except in ${pl} ${sp.join(' and ')} (the end of each half), where it stops after each question once less than 2:00 remains.`
+  const ot = ' A tie after the last ' + n + ' goes to 2:00 overtime periods (OT1, OT2, …) until someone leads; the clock stops after every overtime question.'
+  return (np <= 3 ? `The clock keeps running between questions. Once less than 2:00 remains in a ${n}, it stops after each question.`
+    : `The clock keeps running between questions all game, except in ${pl} ${sp.join(' and ')} (the end of each half), where it stops after each question once less than 2:00 remains.`) + ot
 }
 
 /** A bot's rating in one subject: its own if it has subject ratings, else its overall level. */

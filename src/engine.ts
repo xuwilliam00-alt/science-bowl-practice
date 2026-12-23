@@ -19,14 +19,15 @@ export const H_CAP = 250, H_SIGMA = 2, KEEP = .25 // KEEP: how strongly the rati
 const hpc = (r: number, d: number, mc: boolean) => { const p = mc ? .25 + .75 * expected(r, d) : expected(r, d); return Math.min(.999, Math.max(.001, p)) }
 export function fitHist(h: NonNullable<Profile['hist']>[string]): number {
   // The weight of an answer depends on how close its difficulty is to the rating. Letting the optimiser move the weights directly would let it run off to a rating where nothing is near, so it is solved by iteration: weigh the answers around the current rating, find the rating that best explains them, repeat until it settles.
+  const es = h.e.filter(x => !x.o) // answers from before a placement test or an outside change stay listed but are not fitted again
   const fit = (ws: number[]) => {
-    const score = (r: number) => { let t = -.5 * .11 * h.ne * (r - h.r0) ** 2 - .5 * KEEP * h.e.length * (r - h.last) ** 2; for (let i = 0; i < h.e.length; i++) { const e = h.e[i], p = hpc(r, e.d, !!e.m); t += ws[i] * (e.s * Math.log(p) + (1 - e.s) * Math.log(1 - p)) } return t }
+    const score = (r: number) => { let t = -.5 * .11 * h.ne * (r - h.r0) ** 2 - .5 * KEEP * es.length * (r - h.last) ** 2; for (let i = 0; i < es.length; i++) { const e = es[i], p = hpc(r, e.d, !!e.m); t += ws[i] * (e.s * Math.log(p) + (1 - e.s) * Math.log(1 - p)) } return t }
     let best = 5, bs = -Infinity; for (let r = 0; r <= 10.0001; r += .05) { const v = score(r); if (v > bs) { bs = v; best = r } }
     let b2 = best; bs = -Infinity; for (let r = Math.max(0, best - .06); r <= Math.min(10, best + .06) + 1e-9; r += .002) { const v = score(r); if (v > bs) { bs = v; b2 = r } }
     return clamp(b2, 0, 10)
   }
   let r = h.last
-  for (let it = 0; it < 8; it++) { const nr = fit(h.e.map(e => e.w * Math.exp(-(((e.d - r) / H_SIGMA) ** 2)))); const done = Math.abs(nr - r) < .003; r = nr; if (done) break }
+  for (let it = 0; it < 8; it++) { const nr = fit(es.map(e => e.w * Math.exp(-(((e.d - r) / H_SIGMA) ** 2)))); const done = Math.abs(nr - r) < .003; r = nr; if (done) break }
   return +r.toFixed(3)
 }
 let HIDS: string[] = []
@@ -34,8 +35,14 @@ let HIDS: string[] = []
 export const takeHids = (): string[] => { const x = HIDS; HIDS = []; return x }
 const histOf = (P: Profile, sub: string) => {
   P.hist ||= {}; let h = P.hist[sub]; const r = P.r[sub] ?? 5
-  if (!h || Math.abs(h.last - r) > .0015) h = P.hist[sub] = { r0: r, ne: clamp((P.n[sub] || 0) * .6, 1.5, 120), last: r, e: [] } // a rating that was set from outside (placement, a reset, an older version) becomes the prior
+  if (!h) h = P.hist[sub] = { r0: r, ne: clamp((P.n[sub] || 0) * .6, 1.5, 120), last: r, e: [] }
+  else if (Math.abs(h.last - r) > .0015) rebase(h, r, P.n[sub] || 0) // a rating that was set from outside (placement, an older version) becomes the prior
   return h
+}
+/** Restarts the fit from rating r. The stored answers are kept (marked old), never thrown away. */
+export function rebase(h: NonNullable<Profile['hist']>[string], r: number, n: number) {
+  for (const x of h.e) x.o = 1
+  h.r0 = h.last = r; h.ne = clamp(n * .6, 1.5, 120)
 }
 /** Records one answer and refits the subject's rating. s is 1 for a right answer and 0 for a wrong one (anything >= .5 counts as right); w is how much evidence it is (bonuses and no-buzz count less). */
 export function upd(P: Profile, sub: Sub, d: number, s: number, _k?: number, o: { w?: number; mc?: boolean } = {}) {
@@ -48,9 +55,13 @@ export function upd(P: Profile, sub: Sub, d: number, s: number, _k?: number, o: 
 /** Takes answers back out (a challenge or report changed the question's result) and refits. */
 export function unrate(P: Profile, sub: string, ids: string[] | undefined) {
   const h = P.hist?.[sub]; if (!h || !ids?.length) return false
-  const before = h.e.length; h.e = h.e.filter(e => !ids.includes(e.i)); const gone = before - h.e.length; if (!gone) return false
+  const before = h.e.length, old = h.e.filter(e => e.o && ids.includes(e.i)).length; h.e = h.e.filter(e => !ids.includes(e.i)); const gone = before - h.e.length; if (!gone) return false
+  h.x = [...(h.x || []), ...ids].slice(-100) // remembered, so syncing with another device can't bring these back
+  if (old === gone) return false // only old answers: the caller reverses the recorded change itself
   P.r[sub] = h.last = fitHist(h); P.n[sub] = Math.max(0, (P.n[sub] || 0) - gone); return true
 }
+/** True once there is any evidence behind a subject's rating (a placement test or a rated answer, online games included). */
+export const hasRating = (P: Profile, sub: string) => confOf(P.n[sub] || 0) > 0
 /** Expected score for a player rated r on a question of difficulty d. */
 export const expected = (r: number, d: number) => 1 / (1 + Math.exp(-(r - d) / 1.5))
 export function topic(P: Profile, sub: Sub, t: string, ok: boolean) { const o = (P.t[sub + ':' + t] ||= { a: 0, c: 0 }); o.a++; if (ok) o.c++ }

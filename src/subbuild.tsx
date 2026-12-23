@@ -1,5 +1,6 @@
+import { loadHist } from './hist'
 import { useMemo, useState } from 'react'
-import { H_SIGMA, KEEP, confOf, expected, fitHist } from './engine'
+import { H_CAP, H_SIGMA, KEEP, confOf, expected, fitHist } from './engine'
 import { ALL_SUBJECTS, subName } from './types'
 import type { Profile } from './types'
 
@@ -8,18 +9,34 @@ const W = 520
 const pct = (x: number) => Math.round(x * 100) + '%'
 const Stat = ({ k, v, t }: { k: string; v: string; t?: string }) => <div title={t} style={{ padding: '6px 10px', border: '1px solid var(--line, #8883)', borderRadius: 10, minWidth: 92 }}><div className="mu" style={{ fontSize: 12 }}>{k}</div><b style={{ fontSize: 17 }}>{v}</b></div>
 
+/** Rated answers in this browser's match history that are no longer in the stored history (only records that carry history ids can be matched). */
+function missing(P: Profile, user: string, sub: string) {
+  const h = P.hist?.[sub], have = new Set([...(h?.e.map(x => x.i) || []), ...(h?.x || [])]), since = Math.max(P.rs?.[sub] || 0, P.mr?.[sub] || 0), room = H_CAP - (h?.e.length || 0)
+  const out: { from: number; a: { i: string; d: number; s: number; w: number; m?: number } }[] = []
+  const add = (i: string | undefined, from: number, d: number, ok: boolean, w: number, mc?: boolean) => { if (i && !have.has(i)) { have.add(i); out.push({ from, a: { i, d, s: ok ? 1 : 0, w, ...(mc ? { m: 1 } : {}) } }) } }
+  for (const g of loadHist(user)) { if (g.ts <= since || g.mode === 'place') continue
+    for (const q of g.qs) { if (q.sub !== sub || q.reported || typeof q.d !== 'number') continue
+      if (q.rated) add(q.hid?.[0], q.e0, q.d, q.ok, q.noBuzz || q.botWon ? .4 : 1, q.mc)
+      if (q.bonus?.rated) add(q.bonus.hid?.[0], q.bonus.e0 ?? q.e1, q.d, q.bonus.ok, .6, !!q.bonus.choices) } }
+  return room > 0 ? out.slice(-room) : []
+}
 /** Profile graphs: how one subject's rating is built from the stored answers, with statistics. */
-export function SubjectBuild({ P }: { P: Profile }) {
+export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mutate: (f: (P: Profile) => void) => void }) {
   const subs = ALL_SUBJECTS.map(([k]) => k as string).filter(k => (P.hist?.[k]?.e.length || 0) > 0 || (P.n[k] || 0) > 0)
   const [sel, setSel] = useState<string>(subs[0] || 'math')
   const k = subs.includes(sel) ? sel : subs[0]
   const h: H | undefined = k ? P.hist?.[k] : undefined
+  const lost = useMemo(() => k ? missing(P, user, k) : [], [P, user, k])
+  const restore = () => mutate(c => {
+    c.hist ||= {}; const x = c.hist[k] ||= { r0: lost[0].from, ne: 1.5, last: c.r[k] ?? 5, e: [] }
+    x.e = [...lost.map(l => ({ ...l.a, o: 1 })), ...x.e].slice(-H_CAP) // listed again, without moving the rating
+  })
   const r = k ? P.r[k] ?? 5 : 5
   const ev = useMemo(() => {
     if (!h || !h.e.length) return null
     const e = h.e, n = e.length
-    const eff = e.map(x => x.w * Math.exp(-(((x.d - r) / H_SIGMA) ** 2)))
-    const evid = eff.reduce((a, b) => a + b, 0), prior = .11 * h.ne, stay = KEEP * n
+    const eff = e.map(x => x.o ? 0 : x.w * Math.exp(-(((x.d - r) / H_SIGMA) ** 2)))
+    const evid = eff.reduce((a, b) => a + b, 0), prior = .11 * h.ne, stay = KEEP * e.filter(x => !x.o).length
     // replay: how the rating moved as answers were added (sampled, so it stays quick)
     const step = Math.max(1, Math.ceil(n / 36)), pts: { i: number; r: number }[] = [{ i: 0, r: h.r0 }]
     let last = h.r0
@@ -38,6 +55,7 @@ export function SubjectBuild({ P }: { P: Profile }) {
   const X = (d: number) => 30 + d / 10 * (W - 44)
   return <div>
     <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>{subs.map(chip)}</div>
+    {lost.length > 0 && <div className="row" style={{ marginBottom: 8 }}><button onClick={restore} title="Rebuilt from the match history saved in this browser. Your rating does not change.">Bring back {lost.length} missing answer{lost.length === 1 ? '' : 's'}</button></div>}
     {!ev || !h ? <div className="mu">No stored answers for {subName(k as any)} yet. The rating was set by a placement test or a reset, so it acts as the starting point.</div> : <>
       <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
         <Stat k="Rating" v={r.toFixed(3)} /><Stat k="Starting point" v={h.r0.toFixed(2)} t="The rating before these answers: from the placement test or the last reset." />

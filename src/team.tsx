@@ -62,7 +62,7 @@ function EloTag({ v }: { v: number | null | undefined }) { return v == null ? nu
 
 
 /** A player's overall rating: the cube root of the confidence²-weighted average of the cubed subject ratings. Subjects with no rating (0% confidence) are left out. Shown next to their name. */
-export const weightedElo = (P: Profile): number | null => { let a = 0, w = 0; for (const [s] of ALL_SUBJECTS) { const c = confOf(P.n[s] || 0); if (!P.diag?.[s] || c <= 0) continue; const c2 = c * c, r = Math.max(0, P.r[s] ?? 5); a += r * r * r * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
+export const weightedElo = (P: Profile): number | null => { let a = 0, w = 0; for (const [s] of ALL_SUBJECTS) { const c = confOf(P.n[s] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, P.r[s] ?? 5); a += r * r * r * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
 const tierOf = (rel: number, intr: boolean) => !intr ? 'After the full read' : rel <= .25 ? '⚡ Lightning' : rel < .5 ? 'Fast' : rel < .75 ? 'Steady' : 'Late'
 const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 
@@ -168,15 +168,15 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
           const intr = !!e.intr, rel = typeof e.rel === 'number' ? e.rel : 1, sp = intr ? .55 + .45 * (1 - clamp(rel, 0, 1)) : .4 * (1 - (e.wf || 0)), k = .6 / (1 + n / 18)
           P.st.tu++; P.st.tm += sp; if (e.ok) P.st.ok++; if (e.neg) P.st.neg++; a.tu++; a.tm += sp; if (e.ok) a.ok++; if (e.neg) a.neg++; topic(P, q.sub, q.topic, !!e.ok)
           if (rated) { if (e.ok) upd(P, q.sub, q.d, .55 + .45 * sp, k, { mc: !!q.choices }); else upd(P, q.sub, q.d, 0, k, { mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0); a.dn++ }
-          step.tu = { e0: r0, e1: P.r[q.sub] ?? 5, ok: !!e.ok, neg: !!e.neg, intr, rel, wi: e.wi, sb: e.ok && rated ? .6 * .45 * (sp - .6) : 0, k: e.k ?? null }
+          step.tu = { e0: r0, e1: P.r[q.sub] ?? 5, ok: !!e.ok, neg: !!e.neg, intr, rel, wi: e.wi, sb: e.ok && rated ? .6 * .45 * (sp - .6) : 0, k: e.k ?? null, hid: takeHids() }
         } else {
           const ok = !!e.ok; if (q.bt) topic(P, q.sub, q.bt, ok); if (rated) upd(P, q.sub, bonusD(q), ok ? 1 : 0, 0, { w: .6, mc: !!bonusChoices(q) })
-          step.bn = { e0: r0, e1: P.r[q.sub] ?? 5, ok, k: e.k ?? null }
+          step.bn = { e0: r0, e1: P.r[q.sub] ?? 5, ok, k: e.k ?? null, hid: takeHids() }
         }
         last = P.r[q.sub] ?? 5
       }
       a1 = weightedElo(P)
-    }); a.hids = takeHids()
+    }); a.hids = [...(step.tu?.hid || []), ...(step.bn?.hid || [])]
     void e0; a.dr = +(last - (first ?? last)).toFixed(3)
     if (rated) { applied.current[m.qn] = a; setQd(o => { const n = { ...o, [m.qn]: { sub: q.sub, e0: first, e1: last, a0, a1, ...step } }; qdRef.current = n; return n }) }
     remember()
@@ -185,8 +185,8 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     const times = le ? readTimes(readText(le.tu, le.choices || null).text, wpm) : [], lag = tu?.intr && tu.wi && ei && times[tu.wi - 1] != null && times[ei - 1] != null ? +((times[tu.wi - 1] - times[ei - 1]) / 1000).toFixed(2) : undefined
     const bcs = le ? le.bc : null
     recQ.current[m.qn] = { ex: exRef.current[m.qn], sub: q.sub, topic: q.topic, d: rated ? q.d : null, ai: q.ai, src: q.ai ? 'AI Generated' : undefined, tu: q.tu, choices: le?.choices || null, ans: String(le?.ans ?? ''), given: tu?.k ?? null, ok: !!tu?.ok, neg: !!tu?.neg, noBuzz: !tu || undefined,
-      at: 0, frac: tu?.wi && nw ? +Math.min(1, tu.wi / nw).toFixed(3) : 1, tier: tu ? tierOf(tu.rel, tu.intr) : 'No buzz', rel: tu?.rel ?? 1, e0: tu ? tu.e0 : (step.bn?.e0 ?? first ?? 5), e1: tu ? tu.e1 : (step.bn?.e1 ?? last), speed: tu ? +tu.sb.toFixed(3) : 0, pts: tu?.ok ? 4 : 0, rated, wi: tu?.wi, ei, nq: m.nq || le?.nq, nw, mc: !!le?.choices, lag,
-      ...(step.bn && le?.bn ? { bonus: { ok: step.bn.ok, given: step.bn.k, ba: String(le.ba ?? ''), bn: le.bn, choices: bcs, e0: step.bn.e0, e1: step.bn.e1, rated } } : {}) } as QRec
+      at: 0, frac: tu?.wi && nw ? +Math.min(1, tu.wi / nw).toFixed(3) : 1, tier: tu ? tierOf(tu.rel, tu.intr) : 'No buzz', rel: tu?.rel ?? 1, e0: tu ? tu.e0 : (step.bn?.e0 ?? first ?? 5), e1: tu ? tu.e1 : (step.bn?.e1 ?? last), speed: tu ? +tu.sb.toFixed(3) : 0, pts: tu?.ok ? 4 : 0, rated, hid: tu?.hid, wi: tu?.wi, ei, nq: m.nq || le?.nq, nw, mc: !!le?.choices, lag,
+      ...(step.bn && le?.bn ? { bonus: { ok: step.bn.ok, given: step.bn.k, ba: String(le.ba ?? ''), bn: le.bn, choices: bcs, e0: step.bn.e0, e1: step.bn.e1, rated, hid: step.bn.hid } } : {}) } as QRec
     saveRec()
   }
   const doReport = async (m: any) => {
@@ -352,7 +352,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     {S.phase === 'lobby' && !isHost && <div className="card mu">{S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm (set by the host).</div>}
     {S.phase === 'lobby' && startCard}
     {user && S.phase === 'lobby' && <Invite code={code} />}
-    {S.phase === 'break' && <div className="card" style={{ textAlign: 'center', padding: '34px 14px' }}><div className="big">{S.half * 2 === np ? 'Halftime!' : 'Break!'}</div></div>}
+    {S.phase === 'break' && <div className="card" style={{ textAlign: 'center', padding: '34px 14px' }}><div className="big">{S.half >= np ? 'Overtime!' : S.half * 2 === np ? 'Halftime!' : 'Break!'}</div></div>}
     {S.phase !== 'lobby' && S.phase !== 'break' && !over && <div className="card">{resBanner}{pv && <KindBanner bonus={pv.kind === 'bonus'} mc={!!(pv.kind === 'bonus' ? bonusChoices(pv.q) : pv.q.choices)} />}<div className="mu">{pv && <><span className={'fmt ' + (qtypeOf(pv.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(pv.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(pv.q)}</span></>}{pv ? `${subName(pv.q.sub)} · ${pv.q.topic}${pv.q.ai ? ' · 🤖 AI-generated' : ''} · ${pv.kind === 'bonus' ? 'bonus 10 pts' : 'toss-up 4 pts'}` : ''}</div>
       <div className="q"><Tex s={shown} /></div>{barTot > 0 && !S.judging && <div className="track" title="time left"><i style={{ width: barPct + '%' }} /></div>}<div className="mu">{S.note || (S.st === 'ans' ? `${pl.find(p => p.id === S.buzzer)?.name || ''} is answering… ${secs()}s` : S.st === 'win' ? `Buzz now! ${secs()}s` : S.st === 'bgap' ? `Bonus for ${NM[S.won]} in ${secs()}s` : S.st === 'gap' ? (S.hold ? '⏸ A captain is preparing a challenge…' : `Next question in ${secs()}s`) : S.st === 'bonus' && !(isCap && mt === S.won) ? `${NM[S.won]}’s captain is answering the bonus` : '')}</div></div>}
     {over && <div className="card"><b>Game over.</b> Final score {NM.A} {S.score.A} – {NM.B} {S.score.B}. <button className="p" onClick={() => setPage('recap')}>Open the match recap</button></div>}
@@ -381,7 +381,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
       {S.st === 'gap' && <button className="p" disabled={!!S.pm} title={S.pm ? 'The game was paused in the middle of a question: unpause first' : ''} onClick={() => send({ t: 'proceed' })}>Next question now ({S.req.proceed.length}/2 captains ready · {kn('next')})</button>}
       {S.phase === 'break' && <button className="p" onClick={() => send({ t: 'brk' })}>{S.req.brk.includes(mt) ? 'Cancel' : 'End break'} ({S.req.brk.length}/2 captains agree · {kn('endbreak')})</button>}
       {S.phase === 'play' && !S.paused && <button onClick={() => send({ t: 'pause' })} title={S.req.pause.includes(mt) ? 'Press again to take your pause request back' : ''}>{S.req.pause.includes(mt) ? 'Cancel pause request' : 'Pause'} ({S.req.pause.length}/2 agree · {kn('pause')})</button>}
-      {S.phase === 'play' && <><button onClick={() => send({ t: 'endearly', kind: 'sec' })}>{S.endReq === 'sec' ? `Ending the ${periodName(np)} after this question (click to cancel)` : `${S.req.endsec.includes(mt) ? 'Cancel: end' : 'End'} the ${periodName(np)} early (${S.req.endsec.length}/2 agree)`}</button><button onClick={() => send({ t: 'endearly', kind: 'game' })}>{S.endReq === 'game' ? 'Ending the game after this question (click to cancel)' : `${S.req.endgame.includes(mt) ? 'Cancel: end' : 'End'} the game early (${S.req.endgame.length}/2 agree)`}</button></>}
+      {S.phase === 'play' && <><button onClick={() => send({ t: 'endearly', kind: 'sec' })}>{S.endReq === 'sec' ? `Ending the ${S.half > np ? 'overtime' : periodName(np)} after this question (click to cancel)` : `${S.req.endsec.includes(mt) ? 'Cancel: end' : 'End'} the ${S.half > np ? 'overtime' : periodName(np)} early (${S.req.endsec.length}/2 agree)`}</button><button onClick={() => send({ t: 'endearly', kind: 'game' })}>{S.endReq === 'game' ? 'Ending the game after this question (click to cancel)' : `${S.req.endgame.includes(mt) ? 'Cancel: end' : 'End'} the game early (${S.req.endgame.length}/2 agree)`}</button></>}
       {S.paused && <button className="p" onClick={() => send({ t: 'resume' })}>Unpause ({S.req.resume.length}/2 agree · {kn('pause')} or {kn('resume')})</button>}
       {live && <><button onClick={openCh}>Challenge the toss-up ruling ({S.chFail[mt]}/2 failed · {kn('challenge')})</button><button onClick={openRp}>Replace</button></>}
       {S.st === 'gap' && <><button onClick={openCh}>Challenge ({S.chFail[mt]}/2 failed · {kn('challenge')})</button><button onClick={openRp}>Replace</button></>}</div>
@@ -423,11 +423,30 @@ const speedD = (d: number, ok: boolean, intr?: boolean, early?: number, wf?: num
 }
 /** Weight of a subject's performance rating in the overall one: grows with the number of answers behind it. */
 const confW = (n: number) => n / (n + 3)
-const perfRating = (rs: { d: number; s: number }[]): number | null => {
+const perfRating = (rs: { d: number; s: number; w?: number }[]): number | null => {
   if (!rs.length) return null
-  const all = [...rs, { d: 5, s: .5 }, { d: 5, s: .5 }], tot = all.reduce((a, x) => a + x.s, 0); let lo = 0, hi = 10
-  for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (all.reduce((a, x) => a + expected(mid, x.d), 0) < tot) lo = mid; else hi = mid }
+  const all: { d: number; s: number; w?: number }[] = [...rs, { d: 5, s: .5 }, { d: 5, s: .5 }], tot = all.reduce((a, x) => a + x.s * (x.w ?? 1), 0); let lo = 0, hi = 10
+  for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (all.reduce((a, x) => a + expected(mid, x.d) * (x.w ?? 1), 0) < tot) lo = mid; else hi = mid }
   return +((lo + hi) / 2).toFixed(2)
+}
+/** What a team's silence says, used only for a subject it has not answered in: a dead toss-up counts as a partial miss (heard in full, nobody got it);
+ *  one the other team took counts as a smaller miss, and less the earlier they buzzed, since this team got less of a chance. */
+const silent = (log: any[], team: string, sub: string) => {
+  const out: { d: number; s: number; w: number }[] = []
+  for (const e of log) {
+    if (e.sub !== sub || !(e.dr || e.ai) || typeof e.d !== 'number') continue
+    const tu = e.ev.filter((x: any) => x.kind === 'tu' && x.ch !== 'voided'), win = tu.find((x: any) => x.ok)
+    if (tu.some((x: any) => x.team === team)) continue
+    if (!win) out.push({ d: e.d, s: 0, w: .5 })
+    else if (win.team !== team) out.push({ d: e.d, s: 0, w: .1 + .3 * (win.intr ? Math.min(1, Math.max(0, win.early ?? 1)) : 1) })
+  }
+  return out
+}
+/** A team's rating in a subject: from its answers, or (marked estimated) from the questions it let go. */
+const teamRating = (answers: { d: number; s: number }[], log: any[], team: string, sub: string) => {
+  if (answers.length) return { v: perfRating(answers), n: answers.length, est: false }
+  const q = silent(log, team, sub)
+  return { v: perfRating(q), n: q.reduce((a, x) => a + x.w, 0), est: true }
 }
 /** Each player's performance rating in this match so far, overall and by subject, from the answers they gave (toss-ups and bonuses) against the difficulty of each question. */
 function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, string>; me: string }) {
@@ -442,17 +461,23 @@ function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, 
   /** Overall = the subjects' performance ratings averaged with each weighted by how confident it is (more answers = more weight). */
   const overall = (rs: R[]): number | null => { let sw = 0, sv = 0; for (const x of subs) { const l = rs.filter(r => r.sub === x), v = perfRating(l); if (v != null) { const w = confW(l.length); sw += w; sv += w * v } } return sw ? +(sv / sw).toFixed(2) : null }
   const cell = (rs: R[], sub?: string) => { const l = sub ? rs.filter(r => r.sub === sub) : rs, v = sub ? perfRating(l) : overall(rs); return <td title={l.length ? `${l.length} answered${sub ? '' : ' · weighted by how confident each subject’s rating is'}` : 'no answers yet'}>{v == null ? '—' : sub ? v.toFixed(1) : <b>{v.toFixed(2)}</b>}</td> }
+  const teamSubs = (rs: R[], T: string) => subs.map(x => ({ x, ...teamRating(rs.filter(r => r.sub === x), log, T, x) }))
+  const teamCells = (rs: R[], T: string) => {
+    const l = teamSubs(rs, T); let sw = 0, sv = 0
+    for (const t of l) if (t.v != null) { const w = confW(t.n); sw += w; sv += w * t.v }
+    return <><td title="weighted by how much evidence each subject has">{sw ? <b>{(sv / sw).toFixed(2)}</b> : '—'}</td>{l.map(t => <td key={t.x} title={t.v == null ? 'no questions yet' : t.est ? 'estimated: no buzz from this team yet, based on dead questions and the other team’s buzzes' : `${t.n} answered`}>{t.v == null ? '—' : t.est ? <i className="mu">~{t.v.toFixed(1)}</i> : t.v.toFixed(1)}</td>)}</>
+  }
   if (!by.size) return <div className="card mu">Performance ratings appear after the first answers.</div>
   return <div className="card sbt2 perf"><table><thead><tr><th>Performance</th><th title="Overall">All</th>{subs.map(x => <th key={x} title={subName(x as any)}>{ab[x].slice(0, 3)}</th>)}</tr></thead>
-    {(['A', 'B'] as const).map(T => { const rows = [...by.entries()].filter(([, v]) => v.team === T), all = rows.flatMap(([, v]) => v.rs); return <tbody key={T} className={'t' + T}><tr className="th"><td><b>{NM[T]}</b></td>{cell(all)}{subs.map(x => cell(all, x))}</tr>
+    {(['A', 'B'] as const).map(T => { const rows = [...by.entries()].filter(([, v]) => v.team === T), all = rows.flatMap(([, v]) => v.rs); return <tbody key={T} className={'t' + T}><tr className="th"><td><b>{NM[T]}</b></td>{teamCells(all, T)}</tr>
       {rows.map(([id, v]) => <tr key={id} className={id === me ? 'me' : ''}><td>{v.name}{id === me ? <span className="mu"> (you)</span> : ''}</td>{cell(v.rs)}{subs.map(x => cell(v.rs, x))}</tr>)}</tbody> })}</table>
-    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale from this match only: how a player’s answers compare with the difficulty of the questions they answered. Updates after every question.</div></div>
+    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale from this match only: how a player’s answers compare with the difficulty of the questions they answered. Updates after every question. A team value marked ~ is an estimate for a subject that team hasn’t buzzed in yet, from dead questions and the other team’s buzzes.</div></div>
 }
 /** Each team's performance rating per subject in this match so far, as a hexagon. */
 function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) {
   const rs: Record<string, Record<string, { d: number; s: number }[]>> = { A: {}, B: {} }
   for (const e of log) { if (!(e.dr || e.ai) || typeof e.d !== 'number') continue; for (const x of e.ev) { if (!x.pid || x.ch === 'voided' || (x.team !== 'A' && x.team !== 'B')) continue; (rs[x.team][e.sub] ||= []).push({ d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }) } }
-  const vals = (T: string) => Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, perfRating(rs[T][k] || [])]))
+  const vals = (T: string) => Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, teamRating(rs[T][k] || [], log, T, k).v]))
   // a subject joins the graph once its first question pair is over: 1 = a line, 2 = a line through the centre, 3 = a triangle, 4 = a square…
   const seen = [...new Set(log.map(e => e.sub as string))]
   if (!seen.length) return <div className="mu" style={{ padding: 24, textAlign: 'center' }}>Subjects appear here after their first question.</div>
@@ -460,7 +485,7 @@ function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string
 }
 /** Team scores period by period (end-of-period snapshots from the server). */
 function PeriodTable({ S, NM, np }: { S: any; NM: Record<string, string>; np: number }) {
-  const snap: { A: number; B: number }[] = S.psnap || [], rows = Array.from({ length: np }, (_, i) => { const end = snap[i] || (S.phase !== 'lobby' && S.half === i + 1 ? S.score : null), st = i ? snap[i - 1] : { A: 0, B: 0 }; return { i: i + 1, a: end ? end.A - (st?.A || 0) : null, b: end ? end.B - (st?.B || 0) : null, live: !snap[i] && !!end } })
+  const snap: { A: number; B: number }[] = S.psnap || [], rows = Array.from({ length: Math.max(np, snap.length, S.phase === 'lobby' ? 0 : S.half) }, (_, i) => { const end = snap[i] || (S.phase !== 'lobby' && S.half === i + 1 ? S.score : null), st = i ? snap[i - 1] : { A: 0, B: 0 }; return { i: i + 1, a: end ? end.A - (st?.A || 0) : null, b: end ? end.B - (st?.B || 0) : null, live: !snap[i] && !!end } })
   return <div className="card sbt2"><table><thead><tr><th>Period</th><th style={{ color: 'var(--ta)' }}>{NM.A}</th><th style={{ color: 'var(--tb)' }}>{NM.B}</th></tr></thead><tbody>{rows.map(r => <tr key={r.i}><td>{periodLabel(np, r.i)}{r.live ? ' (so far)' : ''}</td><td>{r.a ?? '—'}</td><td>{r.b ?? '—'}</td></tr>)}<tr><td><b>Total</b></td><td><b>{S.score.A}</b></td><td><b>{S.score.B}</b></td></tr></tbody></table></div>
 }
 /** Toss-ups won and bonus points by subject, from the question log. */
@@ -494,7 +519,7 @@ function Recap({ S, NM, np, log, rd, overall, isHost, send, exit, me }: { me: st
   return <div className="recap">
     <div className="card" style={{ textAlign: 'center' }}><div className="lbl">Final score</div>
       <div className="row" style={{ alignItems: 'center', margin: '8px 0' }}><div style={sw('A')}><div className="big">{A}</div><b>{NM.A}</b>{win === 'A' && <div>🏆 Winner</div>}</div><div className="mu">vs</div><div style={sw('B')}><div className="big">{B}</div><b>{NM.B}</b>{win === 'B' && <div>🏆 Winner</div>}</div></div>
-      <div className="mu">{win ? `${NM[win]} won by ${Math.abs(A - B)}.` : 'The game ended in a tie.'} {log.length} questions over {np} {periodName(np, true)}.</div></div>
+      <div className="mu">{win ? `${NM[win]} won by ${Math.abs(A - B)}.` : 'The game ended in a tie.'} {log.length} questions over {np} {periodName(np, true)}{(S.psnap?.length || 0) > np ? ` and ${S.psnap.length - np} overtime period${S.psnap.length - np > 1 ? 's' : ''}` : ''}.</div></div>
     <GraphPanel S={S} log={log} NM={NM} hex={<PerfHex S={S} log={log} NM={NM} />} />
     <PerfTable S={S} log={log} NM={NM} me={me} />
     <div className="two"><div>
