@@ -1,3 +1,5 @@
+import { ExView } from './exview'
+import { FitBox } from './fitbox'
 import { Eye, useRoomPresence } from './live'
 import { sourceGroup, hasRating } from './engine'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
@@ -432,7 +434,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     <div className="g3side">
       {S.ps && playerTable(false)}
       <details className="card seatsd"><summary>Seats{seat ? ' · get up or rename' : ' · sit down'}</summary>{seatCards}</details>
-      <details ref={exBox} className="card seatsd" open={exOpen} onToggle={e => setExOpen((e.target as HTMLDetailsElement).open)}><summary>AI explanation{ex ? '' : <span className="mu"> · none yet</span>}</summary>{ex ? <div className="ex"><Tex s={ex} auto /></div> : <div className="mu">It appears here once the question’s answer has been explained.</div>}</details>
+      <details ref={exBox} className="card seatsd" open={exOpen} onToggle={e => setExOpen((e.target as HTMLDetailsElement).open)}><summary>AI explanation{ex ? '' : <span className="mu"> · none yet</span>}</summary>{ex ? <ExView text={ex} /> : <div className="mu">It appears here once the question’s answer has been explained.</div>}</details>
       {watching}
     </div>
     <div className="g3main" ref={mainRef}>{questionArea}</div>
@@ -452,7 +454,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
   </div></div>
 
   const scorePage = <div className="sbtab"><div className="sbtop"><div>{scoreHead}{playerTable(true)}</div><div><PeriodTable S={S} NM={NM} np={np} /><SubjectTable log={qlog} NM={NM} /></div></div><ScoreByQ S={S} log={qlog} NM={NM} /></div>
-  const perfPage = <><GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore /><PerfTable S={S} log={qlog} NM={NM} me={me} /></>
+  const perfPage = <FitBox><div className="pgrid"><GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore /><PerfTable S={S} log={qlog} NM={NM} me={me} /></div></FitBox>
   const rdD = (() => { const P = getP(), o: Record<string, { from: number; to: number; n: number }> = {}; for (const a of Object.values(applied.current) as any[]) { const r = (o[a.sub] ||= { from: 0, to: P.r[a.sub] ?? 5, n: 0 }); r.from -= a.dr; r.n++ } for (const k of Object.keys(o)) o[k].from += o[k].to; return o })()
   const qk = Object.keys(qd).map(Number).sort((a, b) => a - b), overall = qk.length && qd[qk[0]].a0 != null && myElo != null ? { from: qd[qk[0]].a0 as number, to: myElo } : null
   const logPage = <LogPage log={qlog} NM={NM} np={np} S={S} reportQ={reportQ} rptBusy={rptBusy} qd={qd} wpm={S.cfg.wpm} />
@@ -562,7 +564,7 @@ function LogPage({ log, NM, np, S, reportQ, rptBusy, qd, wpm }: { log: any[]; NM
       <div className="mu">Toss-up: {e.ev.filter((x: any) => x.kind === 'tu').map((x: any, i: number) => <span key={i} style={{ marginRight: 10 }}>{x.ok ? '✅' : '❌'} {x.name} ({NM[x.team]}){x.neg ? ' neg' : ''} answered “{x.k === null ? 'no answer' : x.k}”{x.ch ? ` · challenge ${x.ch}` : ''}</span>)}{!e.ev.some((x: any) => x.kind === 'tu') && 'no buzz'}{tuPts ? ` · +${e.tuD.A} / +${e.tuD.B}` : ''}</div>
       {e.bn && w && <div style={{ marginTop: 8 }}><div className="lbl">Bonus</div><div style={{ whiteSpace: 'pre-wrap' }}><Tex s={qText(e.bn, e.bc)} /></div><div style={{ margin: '4px 0' }}>Answer: <b><Tex s={e.bc ? `${e.ba}) ${e.bc[e.ba] ?? ''}` : String(e.ba)} /></b></div>
         <div className="mu">{bn ? <>{bn.ok ? '✅' : '❌'} {bn.name} answered {bn.k ? <Tex s={e.bc && e.bc[bn.k] ? `${bn.k}) ${e.bc[bn.k]}` : String(bn.k)} /> : null}{bn.ch ? ` · challenge ${bn.ch}` : ''}</> : e.bto ? '⏰ Time ran out' : ''} {e.bnD?.A || e.bnD?.B ? ` · +${e.bnD.A} / +${e.bnD.B}` : ''}</div></div>}
-      {e.ex && <div className="card ex" style={{ marginTop: 8 }}><b>AI explanation</b><div style={{ marginTop: 4 }}><Tex s={e.ex} auto /></div></div>}
+      {e.ex && <div className="card ex" style={{ marginTop: 8 }}><b>AI explanation</b><div style={{ marginTop: 4 }}><ExView text={e.ex} /></div></div>}
       <QInfo e={e} qd={qd[e.qn]} wpm={wpm} NM={NM} />
       <div className="row" style={{ marginTop: 8 }}><button disabled={rptBusy(e.qn, 'tu')} onClick={() => reportQ(e.qn, 'tu', e.tu)}>{rptBusy(e.qn, 'tu') ? '🚩 Reported' : '🚩 Report toss-up'}</button>{e.bn && w && <button disabled={rptBusy(e.qn, 'bn')} onClick={() => reportQ(e.qn, 'bn', e.tu)}>{rptBusy(e.qn, 'bn') ? '🚩 Reported' : '🚩 Report bonus'}</button>}</div></details> })}</div>
 }

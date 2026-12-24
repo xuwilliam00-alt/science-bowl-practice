@@ -1,3 +1,4 @@
+import { ExView } from './exview'
 import { useState } from 'react'
 import { clearHist, loadHist } from './hist'
 import { Tex } from './tex'
@@ -87,8 +88,7 @@ function QDetail({ g, i, back }: { g: GameRec; i: number; back: () => void }) {
         <div style={{ marginTop: 8 }}>{q.idk ? <b>You chose “I don’t know”.</b> : q.botWon ? <b>The bot buzzed first.</b> : q.noBuzz ? <b>You didn’t buzz.</b> : <>Your answer: <b>{q.given ? (q.choices && q.choices[q.given] ? <Tex s={`${q.given}) ${q.choices[q.given]}`} /> : <Tex s={q.given} />) : '(none given)'}</b> — <b style={{ color: q.ok ? 'var(--ok)' : 'var(--bad)' }}>{q.ok ? 'correct' : q.neg ? 'wrong (neg)' : 'wrong'}</b></>}</div></div>
       {b && <div className="card"><b>Bonus</b> — <span style={{ color: b.ok ? 'var(--ok)' : 'var(--bad)' }}>{b.ok ? 'correct (+10)' : 'missed'}</span><div className="q" style={{ minHeight: 0 }}><Tex s={b.bn} /></div>
         <div>Correct answer: <b><Tex s={b.choices ? `${b.ba}) ${b.choices[b.ba]}` : b.ba} /></b></div><div>Your answer: <b>{b.given ? <Tex s={b.choices && b.choices[b.given] ? `${b.given}) ${b.choices[b.given]}` : b.given} /> : '(none)'}</b></div>{b.rated && b.e0!==undefined && b.e1!==undefined && <div className="mu">Bonus rating (outcome only): {b.e0.toFixed(3)} → {b.e1.toFixed(3)} ({sgn(b.e1-b.e0)})</div>}</div>}
-      {q.ex && <div className="card ex"><b>AI explanation</b><div style={{ marginTop: 4 }}><Tex s={q.ex} auto /></div></div>}
-      {b?.ex && <div className="card ex"><b>AI explanation (bonus)</b><div style={{ marginTop: 4 }}><Tex s={b.ex} auto /></div></div>}
+      {(q.ex || b?.ex) && <div className="card"><b>AI explanation</b><div style={{ marginTop: 6 }}><ExView text={q.ex && b?.ex ? `Toss-up:\n${q.ex}\n\nBonus:\n${b.ex}` : (q.ex || b!.ex)!} /></div></div>}
     </div><div>
       <div className="card"><b>When you buzzed</b>{q.noBuzz || q.botWon || q.idk ? <div className="mu">{q.botWon ? 'The bot buzzed before you.' : q.idk ? 'You skipped before answering.' : 'You did not buzz before time ran out.'}</div> :
         <><div style={{ fontSize: 22, fontWeight: 700 }}>{q.at.toFixed(1)} s in</div><div className="mu">{q.tier.includes('After the full read') ? 'After the whole question had been read' : q.frac >= 1 ? 'Before all the choices had been read (still an interrupt)' : `${pc(q.frac)} of the way through the question`} · <b>{q.tier}</b></div>

@@ -53,9 +53,9 @@ function panels(D: Data, o: Opt, qi: number, ms: number, F: any, sec_: number, f
   const players = D.S.players.filter((p: any) => p.seat).sort((a: any, b: any) => a.seat.localeCompare(b.seat))
   const prev = before.at(-1), start = e.clk0 ?? (prev?.per === e.per ? prev.clk : e.per > np ? e.clk : D.S.cfg.perMin * 60000)
   const now = start - (start - e.clk) * Math.min(1, ms / (F.out.find((x: any) => x.end)?.t || 1))
-  const S = { np, cfg: D.S.cfg, half: e.per, clock: e.clk, phase: final ? 'over' : 'play', score, players, psnap: D.S.psnap?.slice(0, e.per - 1), ps: {} }
+  const S = { np, cfg: D.S.cfg, half: e.per, clock: now, rules: D.S.rules, timing: D.S.timing, phase: final ? 'over' : 'play', score, players, psnap: D.S.psnap?.slice(0, e.per - 1), ps: {} }
   const seen = (final ? log.flatMap(x => x.ev) : [...before.flatMap(x => x.ev), ...f.done]).filter((x: any) => x.kind === 'tu')
-  const g = `${past.length}|${final}`, P = o.portrait, W = P ? 1080 : 1920
+  const g = `${past.length}|${final}|${score.A}|${score.B}|${Math.floor(now / 2000)}`, P = o.portrait, W = P ? 1080 : 1920
   const team = (T: 'A' | 'B') => <div style={{ color: T === 'A' ? 'var(--ta)' : 'var(--tb)', textAlign: 'center' }}><div style={{ fontSize: 36, fontWeight: 700 }}>{NM[T]}</div><div style={{ fontSize: P ? 140 : 92, fontWeight: 800, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{score[T]}</div></div>
   const head = (h: number): Box => ({ id: 'head', x: 24, y: 24, w: W - 48, h, key: `${score.A}|${score.B}|${final ? 'f' : clock(now) + e.qn}`, node: () => <div className="card fill" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', alignItems: 'center', minHeight: 0, paddingTop: 4, paddingBottom: 4 }}>{team('A')}<div style={{ textAlign: 'center' }}><div style={{ fontSize: P ? 62 : 76, fontWeight: 800 }}>{final ? 'Final' : clock(now)}</div><div style={{ fontSize: 26 }}>{final ? '' : `${sec(e, np)}, question ${e.qn}`}</div></div>{team('B')}</div> })
   const size = Math.min(26, 190 / Math.max(5, players.length) * (P ? .75 : 1))
@@ -139,16 +139,18 @@ export function SaveRecording({ S, NM, np, log, chat }: { S: any; NM: Record<str
   const pickB = (on: boolean, label: string, f: () => void) => <button className={on ? 'p' : ''} onClick={f}>{label}</button>
   if (!open) return <div className="card"><div className="row"><button className="p" onClick={() => setOpen(true)}>Save video</button></div></div>
   if (pct !== null) return <div className="card">Making your video: {Math.round(pct * 100)}%. Keep this tab open and visible.<progress value={pct} style={{ width: '100%' }} /><button onClick={() => { stop.current = true }}>Cancel</button></div>
-  return <div className="card">
-    <div className="row">{pickB(!o.portrait, 'Landscape', () => setO({ ...o, portrait: false }))}{pickB(o.portrait, 'Portrait', () => setO({ ...o, portrait: true }))}</div>
-    <div className="row">{pickB(!some, 'Whole game', () => setSome(false))}{pickB(some, 'Select sections', () => setSome(true))}</div>
-    {some && [...new Set(log.map(e => e.per))].map(per => { const qs = log.filter(e => e.per === per), ids = qs.map(e => e.qn), n = ids.filter(i => !off.includes(i)).length
+  const seg = (label: string, x: any, y: any) => <div className="opt"><b>{label}</b><div className="seg">{x}{y}</div></div>
+  return <div className="card sv">
+    {seg('Shape', pickB(!o.portrait, 'Landscape', () => setO({ ...o, portrait: false })), pickB(o.portrait, 'Portrait', () => setO({ ...o, portrait: true })))}
+    {seg('Include', pickB(!some, 'Whole game', () => setSome(false)), pickB(some, 'Select sections', () => setSome(true)))}
+    {some && <div>{[...new Set(log.map(e => e.per))].map(per => { const qs = log.filter(e => e.per === per), ids = qs.map(e => e.qn), n = ids.filter(i => !off.includes(i)).length
       return <details key={per}><summary><input type="checkbox" checked={n === ids.length} ref={el => { if (el) el.indeterminate = n > 0 && n < ids.length }} onChange={x => toggle(ids, x.target.checked)} /> {sec(qs[0], np)} ({n} of {ids.length})</summary>
-        {qs.map(e => <label key={e.qn} style={{ display: 'block', marginLeft: 24 }}><input type="checkbox" checked={!off.includes(e.qn)} onChange={x => toggle([e.qn], x.target.checked)} /> Question {e.qn}: {subName(e.sub)}</label>)}</details> })}
-    <div className="row">{pickB(o.speed === 1, '1× speed', () => setO({ ...o, speed: 1 }))}{pickB(o.speed === 2, '2× speed', () => setO({ ...o, speed: 2 }))}{pickB(!o.small, '1080p', () => setO({ ...o, small: false }))}{pickB(o.small, '720p', () => setO({ ...o, small: true }))}</div>
-    <label style={{ display: 'block' }}><input type="checkbox" checked={o.chat} onChange={e => setO({ ...o, chat: e.target.checked })} /> Include main chat</label>
-    <label style={{ display: 'block' }}><input type="checkbox" checked={o.ratings} onChange={e => setO({ ...o, ratings: e.target.checked })} /> Show ratings</label>
-    <div className="row"><button className="p" disabled={!sel.length} onClick={save}>Make video</button><button onClick={() => setOpen(false)}>Close</button></div>{msg && <div className="mu">{msg}</div>}</div>
+        {qs.map(e => <label key={e.qn} style={{ display: 'block', marginLeft: 24 }}><input type="checkbox" checked={!off.includes(e.qn)} onChange={x => toggle([e.qn], x.target.checked)} /> Question {e.qn}: {subName(e.sub)}</label>)}</details> })}</div>}
+    {seg('Speed', pickB(o.speed === 1, '1×', () => setO({ ...o, speed: 1 })), pickB(o.speed === 2, '2×', () => setO({ ...o, speed: 2 })))}
+    {seg('Quality', pickB(!o.small, '1080p', () => setO({ ...o, small: false })), pickB(o.small, '720p', () => setO({ ...o, small: true })))}
+    <label className="opt"><input type="checkbox" checked={o.chat} onChange={e => setO({ ...o, chat: e.target.checked })} /> Include main chat</label>
+    <label className="opt"><input type="checkbox" checked={o.ratings} onChange={e => setO({ ...o, ratings: e.target.checked })} /> Show ratings</label>
+    <div className="acts"><button onClick={() => setOpen(false)}>Close</button><button className="p" disabled={!sel.length} onClick={save}>Make video</button></div>{msg && <div className="mu">{msg}</div>}</div>
 }
 
 /** Turns one logged question into timed frames. Reading comes from the reading speed and buzz words; typing is as recorded. */
