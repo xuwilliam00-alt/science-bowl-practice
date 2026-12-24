@@ -296,3 +296,58 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 .two.gsym .card>.row button.p{min-width:150px}
 /* Next / Submit stay reachable while a question's result is long */
 .two.gsym .card:has(> .row > button.p){position:sticky;bottom:8px;z-index:3;box-shadow:0 6px 18px var(--shadow)}
+
+/* online game: one header bar, and a three-column screen that fits the window */
+.rbar{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:-8px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
+.rbar .rtabs{margin:0;padding:0;border:0;flex:1 1 auto}
+.rinfo{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.rinfo button{margin:0}
+.g3{display:grid;gap:12px 16px;grid-template-columns:minmax(0,1fr);align-items:start}
+.g3>*{min-width:0}
+.g3{grid-template-areas:"score" "main" "ctl" "side"}.g3score{grid-area:score}.g3side{grid-area:side}.g3main{grid-area:main}.g3ctl{grid-area:ctl}
+.g3 .card{margin:0 0 10px}
+.g3score .big{font-size:30px}
+.g3score .card>.row{flex-wrap:nowrap;align-items:flex-start;gap:6px}
+.g3score .mu,.g3side .mu{font-size:12.5px}
+.g3side .card.sbt2{padding:0}
+.g3side .elo{font-size:10px}
+.g3side .sbt2 table{font-size:13px}
+.g3side .sbt2 th,.g3side .sbt2 td{padding:5px 8px}
+.g3side .sbt2 th:not(:first-child),.g3side .sbt2 td:not(:first-child){width:34px;padding-left:2px;padding-right:2px}
+.g3side .sbt2 tr.th .mu{display:none}
+.g3side .sbt2 .seat{margin-right:6px;min-width:18px}
+.seatsd summary{cursor:pointer;font-weight:700;font-size:14px}
+.seatsd[open] summary{margin-bottom:8px}
+.seatsd .row{flex-direction:column;align-items:stretch}
+.seatsd .tcol{box-shadow:none}
+.cap{position:relative;z-index:4}
+.caph{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.caph .mu{font-size:12px}
+.capgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.capgrid button{height:48px;min-height:48px;min-width:0;margin:0;padding:3px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.15;overflow:hidden}
+.capgrid button b{font-size:13.5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.capgrid button small{font-size:11px;font-weight:400;opacity:.75;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.capgrid button:disabled{opacity:.4;cursor:default}
+.capgrid .c1{grid-column:span 6}
+.capgrid .c2{grid-column:span 2}
+.capgrid .ce{grid-column:span 3}
+/* challenge and replacement forms float over the chat, so the buttons above never move */
+.cappop{position:absolute;left:-1px;right:-1px;top:calc(100% + 4px);max-height:55vh;overflow:auto;background:var(--sf);border:1px solid var(--strong);border-radius:14px;padding:4px 14px 12px;box-shadow:0 12px 30px rgba(0,0,0,.22)}
+.cappop>div{margin-top:8px}
+@media(min-width:900px){.g3{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);grid-template-areas:"score ctl" "main ctl" "side ctl";grid-template-rows:auto auto 1fr}.g3score{grid-area:score}.g3side{grid-area:side}.g3main{grid-area:main}.g3ctl{grid-area:ctl}}
+@media(min-width:1180px) and (min-height:560px){
+.g3{grid-template-columns:minmax(0,310px) minmax(0,1fr) minmax(0,340px);grid-template-areas:"score main ctl" "side main ctl";grid-template-rows:auto minmax(0,1fr);row-gap:0;height:calc(100vh - var(--top,110px) - 20px);min-height:460px;align-items:stretch}
+.g3>*{min-height:0;overflow-y:auto;padding-bottom:3px}
+.g3>.g3ctl{display:flex;flex-direction:column;overflow:visible}
+.g3ctl .cap{flex:0 0 auto}
+.g3ctl .chatcard{flex:1 1 0;min-height:0;display:flex;flex-direction:column;margin-bottom:0}
+.g3ctl .chatcard>*{flex:0 0 auto}
+.g3ctl .chatcard>.chat{flex:1 1 0;height:auto;min-height:60px}
+.g3main .q{font-size:19px;line-height:1.55;min-height:0}
+}
+.chatcard form.row{flex-wrap:nowrap}
+.chatcard form.row>button{flex:0 0 auto;min-width:0}
+.chatcard form.row>input{flex:1 1 0;min-width:0;width:auto}
+/* side player table: long name + rating wraps onto a second line instead of being cut off */
+.g3side .sbt2 td:first-child{white-space:normal;line-height:1.5}
+.chat .cm{display:block}

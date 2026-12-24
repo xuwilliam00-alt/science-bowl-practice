@@ -98,27 +98,39 @@ export class Accounts {
   modName(n: string): boolean { return this.owners().includes(n) || !!this.one('SELECT 1 x FROM users WHERE name = ? AND mod = 1', n) }
   modList(): string[] { return [...new Set([...this.owners().filter(n => this.one('SELECT 1 x FROM users WHERE name = ?', n)), ...this.rows('SELECT name FROM users WHERE mod = 1').map((r: any) => r.name)])].sort() }
   /** Moderator actions: the signed-in account must be a moderator (checked here on the server, never trusted from the browser). */
-  /** Every PDF / Google Doc in a shared folder tree (up to 5 levels deep), with its path, e.g. "Nationals/2019/Round 3.pdf". Kept for 15 minutes. */
-  async driveTree(root: string, key: string, rk = ''): Promise<{ id: string; path: string; mime: string }[]> {
-    const C: Map<string, { at: number; files: any[] }> = ((globalThis as any).__driveTree ||= new Map()), hit = C.get(root); if (hit && Date.now() - hit.at < 15 * 60000) return hit.files
-    const out: { id: string; path: string; mime: string }[] = []; let level = [{ id: root, path: '' }], folders = 0
-    for (let depth = 0; depth < 5 && level.length && folders < 400; depth++) {
-      const next: { id: string; path: string }[] = []
-      await Promise.all(level.map(async d => {
-        let tok = ''
-        for (let pg = 0; pg < 10; pg++) {
-          const rs = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(`'${d.id}' in parents and trashed=false`)}&fields=nextPageToken,files(id,name,mimeType)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${tok ? '&pageToken=' + tok : ''}`, { headers: { 'x-goog-api-key': key, ...(rk && depth === 0 ? { 'X-Goog-Drive-Resource-Keys': `${root}/${rk}` } : {}) } })
-          if (!rs.ok) { if (depth === 0 && pg === 0) { let why = ''; try { const e: any = await rs.json(); why = String(e?.error?.message || '').slice(0, 200) + (e?.error?.errors?.[0]?.reason ? ' [' + e.error.errors[0].reason + ']' : '') } catch { /* no body */ } throw new Fail(400, `Google Drive would not list that folder (${rs.status}${why ? ': ' + why : ''}). ` + (rs.status === 401 || rs.status === 403 ? 'This is about the API key: it must be a plain API key with no “Application restrictions” (or set to None), and the Drive API must be enabled in the same Google Cloud project. Re-set it with: npx wrangler secret put DRIVE_API_KEY (no quotes or spaces) and redeploy.' : 'Share the folder as “Anyone with the link”, and use the folder’s own link.')) }; return }
-          const j: any = await rs.json()
-          for (const f of j.files || []) { const path = (d.path ? d.path + '/' : '') + f.name
-            if (f.mimeType === 'application/vnd.google-apps.folder') { if (folders++ < 400) next.push({ id: f.id, path }) }
-            else if (f.mimeType === 'application/pdf' || f.mimeType === 'application/vnd.google-apps.document') out.push({ id: f.id, path, mime: f.mimeType }) }
-          tok = j.nextPageToken || ''; if (!tok) break
-        }
-      }))
-      level = next
+  /** Every PDF / Google Doc in a shared folder tree (up to 5 levels deep), with its path, e.g. "Nationals/2019/Round 3.pdf". Kept for 15 minutes.
+   *  Cloudflare limits how many outside requests one call may make (50 on the free plan), so folders are listed 25 at a time, and a big tree is finished over several calls: `done` says whether it is complete. */
+  async driveTree(root: string, key: string, rk = '', budget = 30): Promise<{ files: { id: string; path: string; mime: string }[]; done: boolean; used: number }> {
+    type Tree = { at: number; out: { id: string; path: string; mime: string }[]; queue: { id: string; path: string; depth: number }[]; folders: number; single: boolean; busy: number }
+    const C: Map<string, Tree> = ((globalThis as any).__driveTree2 ||= new Map()), hit = C.get(root)
+    const T: Tree = hit && Date.now() - hit.at < 15 * 60000 ? hit : { at: Date.now(), out: [], queue: [{ id: root, path: '', depth: 0 }], folders: 0, single: false, busy: 0 }
+    C.set(root, T)
+    let used = 0
+    while (T.queue.length && used < budget) {
+      const batch = T.queue.splice(0, T.single ? 1 : 25), first = batch[0].depth === 0, items: any[] = []; let tok = '', failed: Response | null = null
+      const q = `(${batch.map(d => `'${d.id}' in parents`).join(' or ')}) and trashed=false`
+      T.busy++
+      try { for (let pg = 0; pg < 10; pg++) {
+        used++
+        const rs = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,mimeType,parents)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${tok ? '&pageToken=' + encodeURIComponent(tok) : ''}`, { headers: { 'x-goog-api-key': key, ...(rk && first ? { 'X-Goog-Drive-Resource-Keys': `${root}/${rk}` } : {}) } })
+        if (!rs.ok) { failed = rs; break }
+        const j: any = await rs.json(); items.push(...(j.files || [])); tok = j.nextPageToken || ''; if (!tok) break
+      } } catch (e) { T.queue.unshift(...batch); throw e } finally { T.busy-- }
+      if (failed) {
+        if (first) { C.delete(root); let why = ''; try { const e: any = await failed.json(); why = String(e?.error?.message || '').slice(0, 200) + (e?.error?.errors?.[0]?.reason ? ' [' + e.error.errors[0].reason + ']' : '') } catch { /* no body */ } throw new Fail(400, `Google Drive would not list that folder (${failed.status}${why ? ': ' + why : ''}). ` + (failed.status === 401 || failed.status === 403 ? 'This is about the API key: it must be a plain API key with no “Application restrictions” (or set to None), and the Drive API must be enabled in the same Google Cloud project. Re-set it with: npx wrangler secret put DRIVE_API_KEY (no quotes or spaces) and redeploy.' : 'Share the folder as “Anyone with the link”, and use the folder’s own link.')) }
+        if (batch.length > 1) { T.single = true; T.queue.unshift(...batch); continue } // Google refused the combined question: ask folder by folder
+        continue
+      }
+      // a combined listing is only usable if every item says which of these folders it is in
+      if (batch.length > 1 && (!items.length || items.some(f => !batch.some(d => f.parents?.includes(d.id))))) { T.single = true; T.queue.unshift(...batch); continue }
+      for (const f of items) {
+        const d = batch.length === 1 ? batch[0] : batch.find(x => f.parents.includes(x.id))!, path = (d.path ? d.path + '/' : '') + f.name
+        if (f.mimeType === 'application/vnd.google-apps.folder') { if (d.depth < 4 && T.folders++ < 2000) T.queue.push({ id: f.id, path, depth: d.depth + 1 }) }
+        else if ((f.mimeType === 'application/pdf' || f.mimeType === 'application/vnd.google-apps.document') && T.out.length < 5000) T.out.push({ id: f.id, path, mime: f.mimeType })
+      }
     }
-    C.set(root, { at: Date.now(), files: out.slice(0, 5000) }); return out.slice(0, 5000)
+    T.at = Date.now()
+    return { files: T.out, done: !T.queue.length && !T.busy, used }
   }
   /** Ranks the files by how well their path matches the question's tournament, year and round, then lets the AI choose between close matches. */
   async pickDriveFiles(files: { id: string; path: string; mime: string }[], meta: any, cur: string): Promise<{ id: string; path: string; mime: string }[]> {
@@ -209,8 +221,10 @@ export class Accounts {
         const targets: { name: string; get: () => Promise<ArrayBuffer> }[] = []
         if (folder) {
           if (!KEY) throw new Fail(400, 'Reading a folder needs a Google API key. Create one (Google Cloud → APIs → enable Google Drive API → Credentials → API key) and run: npx wrangler secret put DRIVE_API_KEY. The folder must be shared as “Anyone with the link”.')
-          let files: Awaited<ReturnType<typeof this.driveTree>>; try { files = await this.driveTree(folder, KEY, u.searchParams.get('resourcekey') || '') } catch (e: any) { if (e instanceof Fail) throw e; throw new Fail(502, 'Could not list the folder: ' + String(e?.message || e).slice(0, 160)) }
-          const pick = await this.pickDriveFiles(files, meta, cur)
+          let tree: Awaited<ReturnType<typeof this.driveTree>>; try { tree = await this.driveTree(folder, KEY, u.searchParams.get('resourcekey') || '') } catch (e: any) { if (e instanceof Fail) throw e; throw new Fail(502, 'Could not list the folder: ' + String(e?.message || e).slice(0, 160)) }
+          // still listing, or the listing used up much of this call's allowance: the browser asks again, then the file is picked and read
+          if (!tree.done || tree.used > 12) return { result: null, more: true }
+          const pick = await this.pickDriveFiles(tree.files, meta, cur)
           if (!pick.length) throw new Fail(404, 'No PDF in that folder looks like this question’s tournament, year and round.')
           for (const f of pick) targets.push({ name: f.path, get: async () => { const rs = await fetch(f.mime === 'application/pdf' ? `https://www.googleapis.com/drive/v3/files/${f.id}?alt=media&supportsAllDrives=true` : `https://www.googleapis.com/drive/v3/files/${f.id}/export?mimeType=application%2Fpdf`, { headers: { 'x-goog-api-key': KEY } }); if (!rs.ok) throw new Fail(400, 'Drive refused the download of ' + f.path + ' (' + rs.status + ').'); return rs.arrayBuffer() } })
         } else {

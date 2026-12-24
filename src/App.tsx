@@ -1,6 +1,4 @@
 import { follow, unfollow, Eye, Spectate, useWatchers } from './live'
-import { WinOdds, groupRating } from './winodds'
-import { botElo, hasRating } from './engine'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Match, type BoardRow, type LogRow, type Opts } from './match'
 import { Marked } from './marked'
@@ -138,11 +136,6 @@ export default function App() {
 /** Live seconds-remaining counter. */
 function Countdown({ until }: { until: number }) { const [, t] = useState(0); useEffect(() => { const i = setInterval(() => t(x => x + 1), 500); return () => clearInterval(i) }, []); return <>{Math.max(0, Math.ceil((until - Date.now()) / 1000))}s</> }
 
-/** Your chance against the bot, from your ratings and the ratings the bot is playing at. */
-function BotOdds({ P }: { P: Profile }) {
-  const mine = Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, hasRating(P, k) ? P.r[k] : null])), bot = Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, botElo(P, k)]))
-  return <details className="card"><summary><b>Win probability</b></summary><div style={{ maxWidth: 520, margin: '10px auto 0' }}><WinOdds a={{ name: 'You', color: 'var(--ac)', ov: weightedElo(P), r: mine }} b={{ name: 'Bot', color: '#c026d3', ov: groupRating(Object.keys(mine).filter(k => mine[k] != null).map(k => bot[k])), r: bot }} /></div></details>
-}
 /** Scoreboard in the style of bowl.science: one row per player, one column per question (what they scored on it), then totals. */
 function Scoreboard({ board, log }: { board: BoardRow[]; log: LogRow[] }) {
   if (!board.length) return null
@@ -174,7 +167,6 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
       <div className="mu gc">{mp ? v.scores.map(s => <span key={s.name}>{s.name} <b>{s.s}</b> · </span>) : o.kind === 'bot' ? <>You <b>{v.sc[0]}</b> – Bot <b>{v.sc[1]}</b> · </> : o.kind === 'place' ? <>Placement · {v.ss.ok}/{v.ss.tu} correct · </> : <>Score <b>{v.sc[0]}</b> · {v.ss.ok}/{v.ss.tu} correct · {v.ss.neg} neg · </>}Q{v.n}</div>
       <div className="gr"><Eye names={watching} />{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
     {o.kind !== 'place' && o.kind !== 'mp' && <Scoreboard board={v.board} log={v.log} />}
-    {o.kind === 'bot' && <BotOdds P={o.getP()} />}
     <div className="two gsym"><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
     {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>BUZZ (space)</button>}
     {o.kind === 'place' && ['read', 'win', 'ans'].includes(v.phase) && <button className="idk" onClick={() => M.dontKnow()}>I don’t know</button>}
@@ -477,7 +469,6 @@ function Compare({ me, them }: { me: Friend; them: Friend }) {
   return <div style={{ marginTop: 8 }}>
     {subs.length > 0 && <Hex size={220} subjects={subs} series={[{ name: 'You', color: 'var(--ac)', vals: me.r }, { name: '@' + them.name, color: '#c026d3', vals: them.r }]} />}
     <div className="mu" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 62px 62px 62px', gap: 6, fontSize: 11.5, textTransform: 'uppercase' }}><span /><span style={{ textAlign: 'right', color: 'var(--ac)' }}>You</span><span style={{ textAlign: 'right', color: '#c026d3' }}>Them</span><span style={{ textAlign: 'right' }}>Diff</span></div>
-    <div style={{ margin: '4px 0 10px' }}><WinOdds a={{ name: 'You', color: 'var(--ac)', ov: me.ov, r: me.r }} b={{ name: '@' + them.name, color: '#c026d3', ov: them.ov, r: them.r }} /></div>
     {line('Overall', me.ov != null ? me.ov.toFixed(2) : '–', them.ov != null ? them.ov.toFixed(2) : '–', diff(me.ov, them.ov))}
     {subs.map(k => line(subName(k as any), me.r[k] != null ? (+me.r[k]).toFixed(2) : '–', them.r[k] != null ? (+them.r[k]).toFixed(2) : '–', diff(me.r[k], them.r[k])))}
     {line('Toss-ups correct', acc(me), acc(them))}

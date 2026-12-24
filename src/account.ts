@@ -146,7 +146,10 @@ export const deleteGuestCode = (id: number) => call('guest/delete', { id })
 export const listHidden = async (): Promise<string[]> => (await call('hidden/list', {})).keys || []
 export const approveQuestion = (key: string) => call('hidden/approve', { key })
 /** Moderators: the AI reads a Google Drive PDF (shared as "anyone with the link") and returns what the question originally said. */
-export const recoverFromDrive = async (link: string, question: unknown, note: string, meta?: unknown): Promise<any> => (await call('mod/recover', { link, question, note, meta })).result // an empty link means the saved source folder
+export const recoverFromDrive = async (link: string, question: unknown, note: string, meta?: unknown): Promise<any> => { // an empty link means the saved source folder
+  for (let i = 0; i < 60; i++) { const r = await call('mod/recover', { link, question, note, meta }); if (!r.more) return r.result } // a big folder is listed over several requests
+  throw new Error('That folder is too large to search. Link a smaller folder, such as one tournament or year.')
+}
 export const testDrive = async (): Promise<{ ok: boolean; msg: string }> => call('mod/drive/test', {})
 export const getDriveLink = async (): Promise<string> => (await call('mod/drive/get', {})).link || ''
 export const setDriveLink = async (link: string): Promise<void> => { await call('mod/drive/set', { link }) }
