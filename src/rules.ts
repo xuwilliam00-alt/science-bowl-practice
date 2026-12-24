@@ -5,8 +5,8 @@ const NSB_HS_SAMPLE = 'NSB High School Sample'
 const sourceGroup = (src: string) => /^HS Set(?:\s|$)/i.test(src.trim()) ? NSB_HS_SAMPLE : src
 export const sourceMatches = (src: string, selected: string) => selected === NSB_HS_SAMPLE ? sourceGroup(src) === NSB_HS_SAMPLE : src === selected
 /** Question rules for team games. Shared by the client and the Worker so both sanitize and compare them the same way. */
-export interface Rules { mode: 'both' | 'bank' | 'ai'; subs: string[]; srcs: string[]; ys: string[]; rounds: string[]; tps: string[]; dMin: number; dMax: number; sd: Record<string, [number, number]>; mix: Record<string, number>; ino: boolean; pk: string[] } // ino: play the queued packets (pk, in that order) one after another, each in its own question order; sd: a difficulty range for one subject (replaces dMin/dMax there); mix: relative share of each subject (0-100)
-export const DEFAULT_RULES: Rules = { mode: 'bank', subs: [], srcs: [], ys: [], rounds: [], tps: [], dMin: 1, dMax: 10, sd: {}, mix: {}, ino: false, pk: [] }
+export interface Rules { mode: 'both' | 'bank' | 'ai'; subs: string[]; srcs: string[]; ys: string[]; rounds: string[]; tps: string[]; dMin: number; dMax: number; sd: Record<string, [number, number]>; mix: Record<string, number>; ino: boolean; pk: string[]; po: boolean } // po: only toss-ups that come with a bonus; ino: play the queued packets (pk, in that order) one after another, each in its own question order; sd: a difficulty range for one subject (replaces dMin/dMax there); mix: relative share of each subject (0-100)
+export const DEFAULT_RULES: Rules = { mode: 'bank', subs: [], srcs: [], ys: [], rounds: [], tps: [], dMin: 1, dMax: 10, sd: {}, mix: {}, ino: false, pk: [], po: false }
 export const MODES: [Rules['mode'], string][] = [['both', 'AI + uploaded packets'], ['bank', 'Uploaded packets only'], ['ai', 'AI only']]
 const KNOWN = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy']
 const strs = (v: any): string[] => Array.isArray(v) ? [...new Set(v.map((x: any) => String(x ?? '').trim().slice(0, 40)).filter(Boolean))].sort().slice(0, 30) : []
@@ -41,7 +41,7 @@ export function weightedSub(R: Rules, subs: string[]): string { const w = subWei
 /** Always returns a valid, canonical (sorted) Rules object, whatever it is given. */
 export function cleanRules(r: any): Rules {
   const o = r || {}, a = num(o.dMin, 1), b = num(o.dMax, 10)
-  return { mode: o.mode === 'bank' || o.mode === 'ai' ? o.mode : 'both', subs: strs(o.subs).filter(s => KNOWN.includes(s)), srcs: strs(o.srcs), ys: strs(o.ys), rounds: strs(o.rounds), tps: tpKeys(o.tps).filter(k => !strs(o.subs).filter(x => KNOWN.includes(x)).length || strs(o.subs).includes(k.split(':')[0])), dMin: Math.min(a, b), dMax: Math.max(a, b), sd: cleanSd(o.sd), mix: cleanMix(o.mix), ino: o.ino === true, pk: Array.isArray(o.pk) ? [...new Set(o.pk.map((x: any) => String(x ?? '').slice(0, 120)).filter(Boolean))].slice(0, 80) as string[] : [] }
+  return { mode: o.mode === 'bank' || o.mode === 'ai' ? o.mode : 'both', subs: strs(o.subs).filter(s => KNOWN.includes(s)), srcs: strs(o.srcs), ys: strs(o.ys), rounds: strs(o.rounds), tps: tpKeys(o.tps).filter(k => !strs(o.subs).filter(x => KNOWN.includes(x)).length || strs(o.subs).includes(k.split(':')[0])), dMin: Math.min(a, b), dMax: Math.max(a, b), po: o.po === true, sd: cleanSd(o.sd), mix: cleanMix(o.mix), ino: o.ino === true, pk: Array.isArray(o.pk) ? [...new Set(o.pk.map((x: any) => String(x ?? '').slice(0, 120)).filter(Boolean))].slice(0, 80) as string[] : [] }
 }
 export const sameRules = (a: any, b: any) => JSON.stringify(cleanRules(a)) === JSON.stringify(cleanRules(b))
 /** True when the captains asked for specific packets, so the AI should only be a last resort. */
@@ -49,17 +49,18 @@ export const picksPackets = (r: Rules) => !!((r.ino && r.pk.length) || r.srcs.le
 export const ysOf = (m: { year?: string; set?: string }) => [m.year, m.set].filter(Boolean).join(' ') || 'Unknown'
 export function rulesText(r0: any): string {
   const r = cleanRules(r0), any = (a: string[], all: string) => a.length ? a.join(', ') : all
-  if (r.ino && r.pk.length) return 'Packets in order: ' + r.pk.length + (r.pk.length === 1 ? ' packet' : ' packets') + ' (names hidden)'
-  return [MODES.find(m => m[0] === r.mode)![1], any(r.subs.map(subName), 'all subjects'), 'source: ' + any(r.srcs, 'any'), 'year/set: ' + any(r.ys, 'any'), 'round: ' + any(r.rounds, 'any'), ...(Object.keys(r.sd).length ? ['own difficulty ranges: ' + Object.entries(r.sd).map(([k, v]) => subName(k) + ' ' + v[0] + '–' + v[1]).join(', ')] : []), ...(Object.keys(r.mix).length ? ['mix: ' + Object.entries(r.mix).map(([k, v]) => subName(k) + ' ' + v + '%').join(', ')] : []), ...(r.tps.length ? ['subtopics: ' + (r.tps.length <= 4 ? r.tps.map(k => k.slice(k.indexOf(':') + 1)).join(', ') : r.tps.length + ' selected')] : []), `difficulty ${r.dMin}–${r.dMax}`].join(' · ')
+  if (r.ino && r.pk.length) return 'Packets in order: ' + r.pk.length + (r.pk.length === 1 ? ' packet' : ' packets') + ' (names hidden)' + (r.po ? ' · toss-up + bonus pairs only' : '')
+  return [MODES.find(m => m[0] === r.mode)![1], ...(r.po ? ['toss-up + bonus pairs only'] : []), any(r.subs.map(subName), 'all subjects'), 'source: ' + any(r.srcs, 'any'), 'year/set: ' + any(r.ys, 'any'), 'round: ' + any(r.rounds, 'any'), ...(Object.keys(r.sd).length ? ['own difficulty ranges: ' + Object.entries(r.sd).map(([k, v]) => subName(k) + ' ' + v[0] + '–' + v[1]).join(', ')] : []), ...(Object.keys(r.mix).length ? ['mix: ' + Object.entries(r.mix).map(([k, v]) => subName(k) + ' ' + v + '%').join(', ')] : []), ...(r.tps.length ? ['subtopics: ' + (r.tps.length <= 4 ? r.tps.map(k => k.slice(k.indexOf(':') + 1)).join(', ') : r.tps.length + ' selected')] : []), `difficulty ${r.dMin}–${r.dMax}`].join(' · ')
 }
 
 /** First question in the bank that fits the rules, trying subjects in `order`. With specific packets chosen it plays them in packet order; otherwise it picks at random.
  *  `rep` (a replacement request) ignores the difficulty range and instead wants the same difficulty ±1.5, a different question, and a bonus if a bonus is being replaced. */
 /** How many unused bank questions still fit the filters (all the chosen subjects together). */
 export function remainingInBank(R: Rules, bank: Question[], subs: string[], used: Set<string>, meta: (q: Question) => { src: string; year?: string; set?: string; rnd?: string }): number {
-  if (R.ino && R.pk.length) return bank.filter(q => R.pk.includes(q.pk || '') && !used.has(q.tu)).length
+  if (R.ino && R.pk.length) return bank.filter(q => R.pk.includes(q.pk || '') && !used.has(q.tu) && (!R.po || !!q.bn)).length
   let n = 0; for (const sub of subs) { for (const q of bank) { if (q.sub !== sub || used.has(q.tu)) continue
     if (R.tps.length && !R.tps.includes(tpKey(q))) continue
+    if (R.po && !q.bn) continue
     if (!((rg => q.dr ? q.d >= rg[0] && q.d <= rg[1] : rg[0] <= 1 && rg[1] >= 10)(dRange(R, sub)))) continue
     if ((R.srcs.length || R.ys.length || R.rounds.length) && !((m => (!R.srcs.length || R.srcs.some(x => sourceMatches(m.src, x))) && (!R.ys.length || R.ys.includes(ysOf(m))) && (!R.rounds.length || R.rounds.includes(m.rnd || '')))(meta(q)))) continue
     n++ } }
@@ -68,11 +69,11 @@ export function remainingInBank(R: Rules, bank: Question[], subs: string[], used
 export function selectFromBank(R: Rules, bank: Question[], order: string[], used: Set<string>, meta: (q: Question) => { src: string; year?: string; set?: string; rnd?: string }, rep?: { kind: string; d: number; tu: string }): Question | undefined {
   // a replacement keeps the subject and stays as close to the original difficulty as it can: first within 1, then 2, then 3
   if (rep && (rep as any).tol === undefined) { for (const tol of [1, 2, 3]) { const h = selectFromBank(R, bank, order, used, meta, { ...rep, tol } as any); if (h) return h } return undefined }
-  if (R.ino && R.pk.length && !rep) { for (const k of R.pk) { const c = bank.filter(q => q.pk === k && !used.has(q.tu)).sort((a, b) => (a.ord || 0) - (b.ord || 0)); if (c.length) return c[0] } return undefined } // the queued packets, one after another, each in its own order
+  if (R.ino && R.pk.length && !rep) { for (const k of R.pk) { const c = bank.filter(q => q.pk === k && !used.has(q.tu) && (!R.po || !!q.bn)).sort((a, b) => (a.ord || 0) - (b.ord || 0)); if (c.length) return c[0] } return undefined } // the queued packets, one after another, each in its own order
   for (const sub of order) {
-    const c = bank.filter(q => q.sub === sub && !used.has(q.tu)
+    const c = bank.filter(q => q.sub === sub && !used.has(q.tu) && (!R.po || !!q.bn)
       && (!R.tps.length || R.tps.includes(tpKey(q)))
-      && (rep ? q.tu !== rep.tu && !topicGivesAway(q.topic, q.ans, q.choices, q.ax) && !!q.dr && Math.abs(q.d - rep.d) <= (rep as any).tol && (rep.kind === 'tu' || !!q.bn) : (rg => q.dr ? q.d >= rg[0] && q.d <= rg[1] : rg[0] <= 1 && rg[1] >= 10)(dRange(R, sub)))
+      && (rep ? q.tu !== rep.tu && !!q.dr && Math.abs(q.d - rep.d) <= (rep as any).tol && (rep.kind === 'tu' || !!q.bn) : (rg => q.dr ? q.d >= rg[0] && q.d <= rg[1] : rg[0] <= 1 && rg[1] >= 10)(dRange(R, sub)))
       && (!(R.srcs.length || R.ys.length || R.rounds.length) || (m => (!R.srcs.length || R.srcs.some(s => sourceMatches(m.src, s))) && (!R.ys.length || R.ys.includes(ysOf(m))) && (!R.rounds.length || R.rounds.includes(m.rnd || '')))(meta(q))))
     if (!c.length) continue
     if (rep) return c.sort((a, b) => Math.abs(a.d - rep.d) - Math.abs(b.d - rep.d))[0]
@@ -137,10 +138,3 @@ export function botRatings(overall: number, mains: string[]): Record<string, num
   return Object.fromEntries(SIX.map(k => [k, overall]))
 }
 
-/** True when the topic label shown with a question contains its answer (for multiple choice, the text of the right choice). Such a question is replaced on request without asking the AI. */
-export function topicGivesAway(topic: unknown, ans: unknown, choices?: Record<string, string> | null, also?: string[]): boolean {
-  const norm = (x: unknown) => ' ' + String(x ?? '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ').trim().split(' ').map(w => w.length > 3 ? w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1') : w).join(' ') + ' '
-  const t = norm(topic); if (t.trim().length < 3) return false
-  const answers = choices && typeof ans === 'string' && choices[ans] !== undefined ? [choices[ans]] : [ans, ...(also || [])]
-  return answers.some(a => { const n = norm(String(a ?? '').replace(/\b(accept|also)\b.*$/i, '')), w = n.trim().replace(/^(the|a|an) /, ''); return w.length >= 3 && !/^[\d ]+$/.test(w) && t.includes(' ' + w + ' ') })
-}

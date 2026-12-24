@@ -110,7 +110,15 @@ export const listAccess = async (): Promise<{ name: string; on: string[]; off: s
 export const resetPlayer = (user: string, sub: string) => call('mod/reset', { user, sub })
 // ---- saving the profile in the background ----
 let timer: any, latest: Profile | null = null
-const flush = () => { clearTimeout(timer); if (latest && user) { const p = latest; latest = null; Promise.resolve(putProfile(p)).then((j: any) => { if (j?.profile && onServerProfile) onServerProfile(j.profile as Profile) }).catch(() => { latest ||= p }) } }
+let sending = false
+const flush = () => {
+  clearTimeout(timer); if (sending || !latest || !user) return // one save at a time, so an older copy can't arrive after a newer one
+  const p = latest; latest = null; sending = true
+  Promise.resolve(putProfile(p)).then((j: any) => { sending = false; if (j?.profile && onServerProfile) onServerProfile(j.profile as Profile); flush() })
+    .catch(() => { sending = false; latest ||= p; clearTimeout(timer); timer = setTimeout(flush, 8000) }) // failed: try again, don't wait for the next rating change
+}
+/** Sends any unsaved rating change straight away (online games call this after each question, so friends see it). */
+export const saveNow = () => flush()
 /** Called after every profile change; waits a few seconds so one game doesn't send dozens of saves. */
 export const scheduleSave = (p: Profile) => {
   if (!user) return
@@ -139,7 +147,7 @@ export const deleteAccount = (user: string) => call('mod/account/delete', { user
 // ---- guest codes (moderators): a code a person can type at the access screen for a limited number of hours ----
 export interface GuestCode { id: number; code: string; hours: number; label: string; by: string; created: number; first: number; exp: number; status: 'unused' | 'active' | 'expired' | 'revoked' }
 export const listGuestCodes = async (): Promise<{ codes: GuestCode[]; now: number }> => { const j = await call('guest/list'); return { codes: j.codes || [], now: j.now || Date.now() } }
-export const createGuestCode = (code: string, hours: number, label: string) => call('guest/create', { code, hours, label })
+export const createGuestCode = (code: string, hours: number, label: string, startNow = false): Promise<{ ok: boolean; started?: boolean }> => call('guest/create', { code, hours, label, startNow })
 export const revokeGuestCode = (id: number) => call('guest/revoke', { id })
 export const deleteGuestCode = (id: number) => call('guest/delete', { id })
 

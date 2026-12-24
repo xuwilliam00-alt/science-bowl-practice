@@ -304,3 +304,20 @@ Moderator tools > Players > **Guest codes**. A moderator types the code they wan
 
 - **With the Worker:** set up to three Gemini keys (`GEMINI_API_KEY`, `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3`) and two Groq keys (`GROQ_API_KEY`, `GROQ_API_KEY_2`) with `npx wrangler secret put <NAME>`. Each Gemini key can use its own model with `GEMINI_MODEL_2` / `GEMINI_MODEL_3` in `wrangler.toml` (`gemini-3.5-flash-lite` or `gemini-3.1-flash-lite`). Requests rotate between keys, and a rate-limited key rests for a minute. Settings shows which provider and model answered last.
 - **Without the Worker:** Settings > AI connection has three Gemini slots (each with a model choice) and two Groq slots, saved only in that browser.
+
+## v94 update: bonus explanations, challenges during a bonus, previous toss-up card
+Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
+- Online bonus explanations: the toss-up and bonus are now written by separate AI requests with retries, the server keeps up to 8000 characters (long explanations were cut at 2500, losing the bonus part), and a bonus that was read but never answered is explained too.
+- Preparing a challenge (or replacement request) during a bonus no longer stops the game clock or the countdown to the bonus. If the captain is still writing when the bonus ends, the usual hold applies.
+- The "Previous toss-up" card shown during a bonus, and the Seats / AI explanation drop-downs, have a new look.
+- The next-question countdown now stands still (instead of ticking down and jumping back) while a challenge is prepared, reviewed or decided, shows how long the captain has left, and resumes with at least 5 seconds.
+
+## v95 changes: friend ratings in online rooms, placement tests no longer lock a rating
+Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
+- Online rooms save your new ratings to your account right after each question (failed saves retry), and the Friends screen refreshes every 4 seconds, so friends see your subject and overall ratings move as you play.
+- Placement answers are marked. Your first 10 real answers in that subject afterwards count extra, even when they are far from the placement result; placement answers fade to a quarter weight and add no "staying power". A right answer never lowers the rating and a miss never raises it. Placement results themselves are unchanged.
+- Placement tests taken before v95 are recognised from the match history saved in the browser where you took them; the rating then adjusts with your next answers.
+- The expanded Seats panel in online games uses smaller text and buttons.
+- Guest codes can start their time **immediately** or **when first used** (the default). This one needs the Worker redeployed.
+- Win probability and momentum graphs add a section for each overtime as it starts, sized by its 2:00 length, and overtime play now moves the lines.
+- Guest codes are set in hours and minutes (1 minute to 24 hours); the guest's time-left indicator counts down to the millisecond.

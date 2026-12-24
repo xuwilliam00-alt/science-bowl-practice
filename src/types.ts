@@ -32,7 +32,7 @@ export interface Profile {
   name: string; r: Record<string, number>; n: Record<string, number>; diag: Record<string, boolean>
   t: Record<string, { a: number; c: number }>
   confidence?: Record<string, number>
-  hist?: Record<string, { r0: number; ne: number; last: number; e: { i: string; d: number; s: number; w: number; m?: number; o?: number }[]; x?: string[] }> // past answers per subject; the rating is fitted from these
+  hist?: Record<string, { r0: number; ne: number; last: number; e: { i: string; d: number; s: number; w: number; m?: number; o?: number; p?: number }[]; x?: string[] }> // past answers per subject; the rating is fitted from these
   rs?: Record<string, number>   // when the player last reset each subject themselves
   mr?: Record<string, number>   // when a moderator last reset each subject (so a stale copy can't undo it)
   st: { tu: number; ok: number; neg: number; en: number; tm: number }

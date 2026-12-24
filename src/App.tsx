@@ -18,7 +18,7 @@ import { applyFormatOverturn, applyRulingOverturn, reviewChallenge, type CMode }
 import { askText, confirmBox, tell, toast } from './dialog'
 import { Tex } from './tex'
 import { History } from './history'
-import { addGame, updateGame } from './hist'
+import { addGame, loadHist, updateGame } from './hist'
 import TeamGame, { activeRoom, weightedElo } from './team'
 import { Icon, ModeToggle, Settings, AiStatusCard } from './settings'
 import { API, coach, getGuestUntil, isMod, loadReport, lsSet, modSub, setAccess, setMod, store } from './platform'
@@ -41,6 +41,11 @@ export default function App() {
   const mutate = (f: (P: Profile) => void) => { const c = structuredClone(ref.current); f(c); adopt(c); scheduleSave(c) }
   const mod = useSyncExternalStore(modSub, isMod), [scr, setScr] = useState<Scr>({ k: 'home' }), [showSet, setShowSet] = useState(false), [pl, setPl] = useState<string | null>(null)
   const job = useSyncExternalStore(jobSub, jobGet), rr = useSyncExternalStore(rjSub, rjGet), user = useUser(), [soc, setSoc] = useState<Social | null>(null)
+  useEffect(() => { // placement answers saved before v95 aren't marked: find them in this browser's match history, so real results can outweigh them too
+    const ids = new Set(loadHist(user || '').filter(g => g.mode === 'place').flatMap(g => g.qs.flatMap(q => q.hid || [])))
+    const old = (c: Profile) => Object.values(c.hist || {}).flatMap(h => h.e.filter(e => !e.p && ids.has(e.i)))
+    if (ids.size && old(ref.current).length) mutate(c => { for (const e of old(c)) e.p = 1 })
+  }, [user, P.hist])
   /** After signing in: an account's saved ratings replace this browser's (the old ones are kept as a backup); a brand-new account starts from what's here. */
   const authed = async (name: string) => {
     void refreshAccess()
@@ -54,6 +59,10 @@ export default function App() {
     if (!user) return void setSoc(null); let dead = false
     const f = () => social().then(s => !dead && setSoc(s)).catch(() => {}); f(); const t = setInterval(f, 10000); return () => { dead = true; clearInterval(t) }
   }, [user])
+  useEffect(() => { // on the Friends screen, pick up friends' new ratings every few seconds (and straight away on opening it)
+    if (!user || scr.k !== 'friends') return; let dead = false
+    const f = () => social().then(s => !dead && setSoc(s)).catch(() => {}); f(); const t = setInterval(f, 4000); return () => { dead = true; clearInterval(t) }
+  }, [user, scr.k])
   useEffect(() => { // questions a moderator reported stay hidden from everyone until re-approved; moderators' devices also let the AI repair reported questions (formatting and answer key only, never the wording)
     const go = () => { if (API) listHidden().then(k => store.setHidden(k)).catch(() => {}); autoFixReports().then(n => { if (n) toast(`AI repaired the formatting/answer of ${n} reported question${n === 1 ? '' : 's'} (wording untouched). Review them in Reports.`) }).catch(() => {}) }
     go(); const i = setInterval(go, 120000); return () => clearInterval(i)
@@ -167,7 +176,7 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
       <div className="mu gc">{mp ? v.scores.map(s => <span key={s.name}>{s.name} <b>{s.s}</b> · </span>) : o.kind === 'bot' ? <>You <b>{v.sc[0]}</b> – Bot <b>{v.sc[1]}</b> · </> : o.kind === 'place' ? <>Placement · {v.ss.ok}/{v.ss.tu} correct · </> : <>Score <b>{v.sc[0]}</b> · {v.ss.ok}/{v.ss.tu} correct · {v.ss.neg} neg · </>}Q{v.n}</div>
       <div className="gr"><Eye names={watching} />{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
     {o.kind !== 'place' && o.kind !== 'mp' && <Scoreboard board={v.board} log={v.log} />}
-    <div className="two gsym"><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
+    <div className="two gsym"><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{v.phase === 'done' && M.q?.topic ? ` · ${M.q.topic}` : ''}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
     {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>BUZZ (space)</button>}
     {o.kind === 'place' && ['read', 'win', 'ans'].includes(v.phase) && <button className="idk" onClick={() => M.dontKnow()}>I don’t know</button>}
     {v.ex && <div className="card ex" style={{ marginTop: 10 }}><Tex s={v.ex} auto /></div>}
@@ -405,10 +414,11 @@ function Friends({ watch, soc, reload, exit, join, room, accept }: { watch: (f: 
 
 /** For someone on a guest code: how long the code still works, shown next to the site name. */
 function GuestClock() {
-  const [, tk] = useState(0); useEffect(() => { const t = setInterval(() => tk(x => x + 1), 1000); return () => clearInterval(t) }, [])
-  const u = getGuestUntil(); if (!u) return null
-  const ms = Math.max(0, u - Date.now()), h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), sec = Math.floor(ms % 60000 / 1000)
-  return <span className="mu" title="Time left on your guest code" style={{ marginLeft: 12, padding: '2px 8px', border: '1px solid var(--mu)', borderRadius: 999, fontSize: 12.5, whiteSpace: 'nowrap', color: ms < 600000 ? 'var(--bad, #c0392b)' : undefined }}>⏱ {h ? `${h}h ` : ''}{String(m).padStart(h ? 2 : 1, '0')}m {String(sec).padStart(2, '0')}s left</span>
+  const [, tk] = useState(0), u = getGuestUntil()
+  useEffect(() => { if (!u) return; const t = setInterval(() => tk(x => x + 1), 33); return () => clearInterval(t) }, [u])
+  if (!u) return null
+  const ms = Math.max(0, u - Date.now()), h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), sec = Math.floor(ms % 60000 / 1000), p = (n: number, w = 2) => String(n).padStart(w, '0')
+  return <span className="mu" title="Time left on your guest code" style={{ marginLeft: 12, padding: '2px 8px', border: '1px solid var(--mu)', borderRadius: 999, fontSize: 12.5, whiteSpace: 'nowrap', fontFamily: 'var(--mono)', fontVariantNumeric: 'tabular-nums', color: ms < 600000 ? 'var(--bad, #c0392b)' : undefined }}>⏱ {h ? `${h}h ` : ''}{h ? p(m) : m}m {p(sec)}.{p(ms % 1000, 3)}s left</span>
 }
 
 const ago = (t?: number) => { if (!t) return 'a while ago'; const m = Math.max(0, Math.round((Date.now() - t) / 60000)); if (m < 2) return 'just now'; if (m < 60) return m + ' min ago'; const h = Math.round(m / 60); if (h < 24) return h + ' h ago'; const d = Math.round(h / 24); return d === 1 ? 'yesterday' : d < 14 ? d + ' days ago' : new Date(t).toLocaleDateString() }
@@ -429,6 +439,7 @@ function FriendBoard({ watch, soc, sure, setSure, act, play, challenge, room }: 
     <div className="row" style={{ gap: 6, marginBottom: 8 }}>{tabBtn('list', `Friends${soc ? ` (${soc.friends.length})` : ''}`)}{tabBtn('board', 'Leaderboard')}</div>
     {!soc ? <div className="mu">Loading…</div> : view === 'list' ? (!soc.friends.length ? <div className="mu">No friends yet. Send a request with their username.</div> : <>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><input placeholder="Search friends" value={find} onChange={e => setFind(e.target.value)} style={{ flex: 1, minWidth: 140 }} />{chip(order === 'online', 'Online first', () => setOrder('online'), 'on')}{chip(order === 'rating', 'Rating', () => setOrder('rating'), 'ra')}{chip(order === 'name', 'A–Z', () => setOrder('name'), 'az')}</div>
+      {soc.friends.some(f => f.doing === undefined) && <div className="card no">Spectating can’t work yet: your Cloudflare Worker is an older version. Redeploy it (<b>npx wrangler deploy</b> in the worker folder), then reload this page.</div>}
       <div className="mu" style={{ fontSize: 12.5, margin: '6px 0' }}>{soc.friends.filter(f => f.online).length} of {soc.friends.length} online{highlights(soc)}</div>
       {soc.friends.filter(f => f.name.includes(find.trim().toLowerCase())).sort((a, b) => order === 'name' ? a.name.localeCompare(b.name) : order === 'rating' ? (b.ov ?? -1) - (a.ov ?? -1) : +b.online - +a.online || (b.seen || 0) - (a.seen || 0)).map(f => <div key={f.name} style={{ padding: '10px 0', borderTop: '1px solid color-mix(in srgb, var(--mu) 20%, transparent)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -437,7 +448,7 @@ function FriendBoard({ watch, soc, sure, setSure, act, play, challenge, room }: 
         <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11.5 }}>Overall</div><b style={{ fontSize: 19 }}>{f.ov != null ? f.ov.toFixed(3) : '–'}</b>{f.wk && f.wk.dov != null && <div style={{ fontSize: 12, color: dcol(f.wk.dov) }} title="Change in overall rating this week">{signed(f.wk.dov)} this week</div>}</div>
         <button onClick={() => sure === f.name ? act('remove', f.name) : setSure(f.name)}>{sure === f.name ? 'Sure?' : 'Remove'}</button></div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,minmax(0,1fr))', gap: 6, marginTop: 8 }}>{subs.map(k => <div key={k} title={`${subName(k as any)}${f.wk?.dr[k] != null ? ', this week ' + signed(f.wk.dr[k]) : ''}`} style={{ textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11 }}>{abb[k]}</div><b style={{ fontSize: 13.5 }}>{f.r[k] != null ? (+f.r[k]).toFixed(2) : '–'}</b>{f.r[k] != null && f.c?.[k] != null && <div className="mu" style={{ fontSize: 10 }} title="Confidence in this rating">{Math.round(f.c[k] * 100)}% sure</div>}</div>)}</div>
-      <div className="row" style={{ gap: 6, marginTop: 8 }}><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => setCmp(cmp === f.name ? '' : f.name)} aria-expanded={cmp === f.name}>{cmp === f.name ? 'Hide comparison' : 'Compare with me'}</button>{f.doing && <button style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room} title={room ? 'Leave your current room first' : f.doing.label} onClick={() => watch(f)}>👁 Watch {f.doing.kind === 'room' ? 'room' : f.doing.kind === 'place' ? 'placement' : f.doing.kind === 'bot' ? 'vs bot' : 'practice'}</button>}<button className="p" style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room || !!soc.duels?.some(d => d.too === f.name)} title={room ? 'Leave your current room first' : ''} onClick={() => challenge(f.name)}>{soc.duels?.some(d => d.too === f.name) ? '1v1 requested' : '⚔️ 1v1'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => play(f.name)}>{room ? `Invite to room ${room.toUpperCase()}` : 'Play together'}</button></div>
+      <div className="row" style={{ gap: 6, marginTop: 8 }}><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => setCmp(cmp === f.name ? '' : f.name)} aria-expanded={cmp === f.name}>{cmp === f.name ? 'Hide comparison' : 'Compare with me'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} disabled={!f.doing || !!room} title={!f.doing ? 'You can spectate while they are in a placement test, practice, vs bot or an online room' : room ? 'Leave your current room first' : f.doing.label} onClick={() => watch(f)}>👁 {!f.doing ? 'Spectate (not playing)' : 'Spectate ' + (f.doing.kind === 'room' ? 'room' : f.doing.kind === 'place' ? 'placement' : f.doing.kind === 'bot' ? 'vs bot' : 'practice')}</button><button className="p" style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room || !!soc.duels?.some(d => d.too === f.name)} title={room ? 'Leave your current room first' : ''} onClick={() => challenge(f.name)}>{soc.duels?.some(d => d.too === f.name) ? '1v1 requested' : '⚔️ 1v1'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => play(f.name)}>{room ? `Invite to room ${room.toUpperCase()}` : 'Play together'}</button></div>
       {cmp === f.name && soc.self && <Compare me={soc.self} them={f} />}
     </div>)}</>) : <>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>{chip(per === 'all', 'All-time', () => setPer('all'), 'a')}{chip(per === 'week', 'This week', () => setPer('week'), 'w')}</div>

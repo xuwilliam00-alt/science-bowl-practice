@@ -199,7 +199,7 @@ details.mcard>summary::after{content:'▾';margin-left:auto;color:var(--mu);tran
 .rtabs button{flex:0 0 auto;min-width:0}
 .elo{display:inline-block;margin-left:4px;padding:0 6px;border-radius:999px;background:var(--sub2);border:1px solid var(--bd);font:700 .78em var(--mono);color:var(--mu);vertical-align:baseline;white-space:nowrap}
 .tuside .q{font-size:16px;min-height:0;line-height:1.6}
-.tuside{border-left:4px solid var(--warn)}
+.card.tuside{padding:0;overflow:hidden;border-color:color-mix(in srgb,var(--ac) 40%,var(--bd))}
 .logq summary{cursor:pointer;line-height:1.6}
 .logq .q{font-size:16px}
 .recap .big{font-size:44px}
@@ -242,7 +242,19 @@ details.mcard>summary::after{content:'▾';margin-left:auto;color:var(--mu);tran
 .gpanel{margin:0 auto 12px}.gpair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.gpair>.gcard,.gpanel>.gcard{margin:0 0 12px}
 @media (max-width:760px){.gpair{grid-template-columns:1fr}}
 
-.qtab{display:block;width:100%;text-align:left;margin:6px 0;padding:8px 12px;font-weight:600}
+.tuside .qtab{display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:11px 14px;text-align:left;border:0;border-radius:0;box-shadow:none;transform:none;background:color-mix(in srgb,var(--ac) 10%,var(--sf));color:var(--tx)}
+.tuside .qtab:hover{background:color-mix(in srgb,var(--ac) 18%,var(--sf))}
+.tuside .qtab:focus-visible{outline:2px solid var(--ac);outline-offset:-3px}
+.qic{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--sf);border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd))}
+.qlbl{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.qlbl small,.qans small{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--mu)}
+.qpill{flex:none;display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;background:var(--ac);color:var(--sf);font-size:13px;font-weight:700}
+.qpill i,.seatsd summary::after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+.tuside.open .qpill i,.seatsd[open] summary::after{transform:translateY(1px) rotate(225deg)}
+.qbody{padding:12px 14px 0}
+.qans{display:flex;flex-direction:column;gap:2px;margin-top:10px;padding:8px 12px;border-radius:10px;background:var(--okbg);border-left:3px solid var(--ok)}
+.qfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;font-size:12px}
+.qfoot .qrep{flex:none;margin:0 0 0 auto;padding:4px 10px;font-size:12px}
 
 .gtop{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:stretch}.gstack{display:grid;grid-template-rows:1fr 1fr;gap:12px}.gstack>.gcard,.gtop>.ghex{margin:0}.ghex{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}.ghexb{flex:1;display:flex;flex-direction:column;justify-content:center}.ghexb>*{width:100%}@media (max-width:760px){.gtop{grid-template-columns:1fr}}
 
@@ -316,7 +328,9 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 .g3side .sbt2 th:not(:first-child),.g3side .sbt2 td:not(:first-child){width:34px;padding-left:2px;padding-right:2px}
 .g3side .sbt2 tr.th .mu{display:none}
 .g3side .sbt2 .seat{margin-right:6px;min-width:18px}
-.seatsd summary{cursor:pointer;font-weight:700;font-size:14px}
+.seatsd summary{cursor:pointer;font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px;list-style:none}
+.seatsd summary::-webkit-details-marker{display:none}
+.seatsd summary::after{flex:none;margin-left:auto;margin-right:4px;color:var(--ac)}
 .seatsd[open] summary{margin-bottom:8px}
 .seatsd .row{flex-direction:column;align-items:stretch}
 .seatsd .tcol{box-shadow:none}
@@ -351,3 +365,12 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 /* side player table: long name + rating wraps onto a second line instead of being cut off */
 .g3side .sbt2 td:first-child{white-space:normal;line-height:1.5}
 .chat .cm{display:block}
+.card.brk{min-height:320px;display:flex;align-items:center;justify-content:center;text-align:center}
+.card.brk .big{font-size:56px}
+/* v95: the expanded Seats panel is compact */
+.seatsd[open] .tcol{padding:6px 8px;border-radius:10px;border-top-width:3px;font-size:12px}
+.seatsd[open] .row{gap:6px}
+.seatsd[open] .tcol .row{flex-direction:row;gap:3px}
+.seatsd[open] .seatbtn{margin:2px 0;padding:3px 8px;font-size:12px;line-height:1.35;border-radius:8px;box-shadow:none}
+.seatsd[open] .tcol .row>button:not(.seatbtn){flex:none;margin:2px 0;padding:2px 6px;font-size:12px}
+.seatsd[open] .elo{font-size:9.5px;padding:0 4px}

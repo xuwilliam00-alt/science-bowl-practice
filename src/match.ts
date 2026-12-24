@@ -3,7 +3,7 @@ import { meme } from './memes'
 import { botGuess, earliestIndex, planBot, type BotPlan } from './botsim'
 import type { Mk } from './marked'
 import { takeHids, Ability, PLACE_SHIFT, PlacementPool, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
-import { bonusChoices, bonusD, qkey, quickGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
+import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
 
 /** A question counts toward ratings only if its difficulty is known: rated on the current scale, or AI-written at a requested level. */
@@ -218,14 +218,14 @@ export class Match {
     const skipped = this.idk || !this.who, neg = !ok && !skipped && this.intr && given !== null
     const sp = skipped ? 0 : this.intr ? .55 + .45 * (1 - clamp(this.relPos(this.bi), 0, 1)) : .4 * (1 - this.el / this.winSec)
     let r0 = 0, r1 = 0; takeHids()
-    this.o.mutate(P => { topic(P, q.sub, q.topic, ok); P.st.tu++; P.st.tm += sp; if (ok) P.st.ok++; if (neg) P.st.neg++; r0 = P.r[q.sub] ?? 5; if (isRated(q)) { upd(P, q.sub, q.d, ok ? .55 + .45 * sp : 0, 0, { w: skipped ? .4 : 1, mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } r1 = P.r[q.sub] ?? 5 })
+    this.o.mutate(P => { topic(P, q.sub, q.topic, ok); P.st.tu++; P.st.tm += sp; if (ok) P.st.ok++; if (neg) P.st.neg++; r0 = P.r[q.sub] ?? 5; if (isRated(q)) { upd(P, q.sub, q.d, ok ? .55 + .45 * sp : 0, 0, { w: skipped ? .4 : 1, mc: !!q.choices, place: true }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } r1 = P.r[q.sub] ?? 5 })
     this.bump(ok, neg); this.record({ ok, neg, given, e0: r0, e1: r1, pts: 0, rated: isRated(q), noBuzz: !this.who, hid: takeHids() })
     this.set({ note: `${this.idk ? 'Skipped' : this.tierOf(this.intr ? this.relPos(this.bi) : 1, !!this.who, this.intr)} · rating ${r0.toFixed(3)} → ${r1.toFixed(3)}` })
     this.fin(this.idk ? (this.who && !given && this.ph !== 'ans' ? '' : '') + 'You skipped this one (I don’t know). Answer: ' + ansText(q) + '.' : ok ? 'Correct.' : (given ? 'Incorrect. ' : 'Time. ') + 'Answer: ' + ansText(q) + '.')
   }
   async gradeText(t: string | null) {
     const q = this.q; if (t === null) return this.grade(null)
-    const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = !q.choices && rejectsBareNumber(q.tu, t) ? false : quickGrade(t, accepts, q.choices || null, q.ans, q.nx)
+    const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = !q.choices && rejectsBareNumber(q.tu, t) ? false : (q.choices ? null : gradeList(q.tu, t, accepts, q.nx)) ?? quickGrade(t, accepts, q.choices || null, q.ans, q.nx)
     if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = await judge(q.tu, accepts, t, q.nx || []) }
     if (this.ph === 'ans') this.grade(t, ok)
   }
@@ -337,7 +337,7 @@ export class Match {
     const accepts = [q.ba!, ...(q.bx || [])]
     const finish = async (t: string | null) => {
       let ok = false
-      this.lastBonusPick = t; if (t) { let r = rejectsBareNumber(q.bn!, t) ? false : quickGrade(t, accepts, null, '', q.bnx); if (r === null) { this.set({ status: 'Checking your answer…' }); r = await judge(q.bn!, accepts, t, q.bnx || []) } ok = r }
+      this.lastBonusPick = t; if (t) { let r = rejectsBareNumber(q.bn!, t) ? false : gradeList(q.bn!, t, accepts, q.bnx) ?? quickGrade(t, accepts, null, '', q.bnx); if (r === null) { this.set({ status: 'Checking your answer…' }); r = await judge(q.bn!, accepts, t, q.bnx || []) } ok = r }
       done(ok)
     }
     this.set({ sa: true, status: 'Press “Submit answer” within 20 seconds. Then you get a few more seconds to type (longer for long answers).' })
@@ -347,7 +347,7 @@ export class Match {
   async fin(msg: string, b = false) {
     this.stop(); this.ph = 'done'; const q = this.q
     if (this.o.kind !== 'place' && this.o.kind !== 'mp') this.set({ log: [...this.v.log, { n: this.n, sub: q.sub, cells: this.v.board.map((_, i) => (i ? this.cur.bot : this.cur.me).join(' ') || '–') }] })
-    this.set({ mk: this.o.kind === 'mp' ? null : this.mkData(), phase: 'done', text: b ? q.bn! : q.tu, msg, pct: 0, status: '', canBuzz: false, canNext: !this.mp || !!this.o.host, choices: b ? bonusChoices(q) : q.choices || null, typing: null, sa: false, correct: this.v.correct || (b ? (bonusChoices(q) ? q.ba! : null) : q.choices ? q.ans : null), ex: this.o.kind === 'place' ? '' : 'Explaining…' })
+    this.set({ mk: this.o.kind === 'mp' ? null : this.mkData(), phase: 'done', text: listed(b ? q.bn! : q.tu), msg, pct: 0, status: '', canBuzz: false, canNext: !this.mp || !!this.o.host, choices: b ? bonusChoices(q) : q.choices || null, typing: null, sa: false, correct: this.v.correct || (b ? (bonusChoices(q) ? q.ba! : null) : q.choices ? q.ans : null), ex: this.o.kind === 'place' ? '' : 'Explaining…' })
     if (this.o.kind === 'place') {
       if (this.n >= 20 || (this.n >= 10 && this.ab!.sd < .4)) { this.finishPlace(); return }
       this.set({ canNext: false, status: 'Preparing your next question…' })

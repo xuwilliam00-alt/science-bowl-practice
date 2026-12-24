@@ -1,6 +1,6 @@
 import { loadHist } from './hist'
 import { useMemo, useState } from 'react'
-import { H_CAP, H_SIGMA, KEEP, confOf, expected, fitHist } from './engine'
+import { H_CAP, H_SIGMA, KEEP, answerWeights, confOf, expected, fitHist } from './engine'
 import { ALL_SUBJECTS, subName } from './types'
 import type { Profile } from './types'
 
@@ -35,8 +35,8 @@ export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mu
   const ev = useMemo(() => {
     if (!h || !h.e.length) return null
     const e = h.e, n = e.length
-    const eff = e.map(x => x.o ? 0 : x.w * Math.exp(-(((x.d - r) / H_SIGMA) ** 2)))
-    const evid = eff.reduce((a, b) => a + b, 0), prior = .11 * h.ne, stay = KEEP * e.filter(x => !x.o).length
+    const live = e.filter(x => !x.o), aw = answerWeights(live, r), by = new Map(live.map((x, i) => [x, aw.w[i]])), eff = e.map(x => by.get(x) || 0)
+    const evid = eff.reduce((a, b) => a + b, 0), prior = aw.found ? 1.5 : .11 * h.ne, stay = KEEP * aw.stay
     // replay: how the rating moved as answers were added (sampled, so it stays quick)
     const step = Math.max(1, Math.ceil(n / 36)), pts: { i: number; r: number }[] = [{ i: 0, r: h.r0 }]
     let last = h.r0
@@ -77,7 +77,7 @@ export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mu
       <svg viewBox={`0 0 ${W} 170`} style={{ width: '100%', maxWidth: W, display: 'block' }} role="img" aria-label="Answers by difficulty with the weight each one carries">
         {Array.from({ length: 41 }, (_, i) => i / 4).map((d, i, a) => i ? <line key={i} x1={X(a[i - 1])} x2={X(d)} y1={100 - Math.exp(-(((a[i - 1] - r) / H_SIGMA) ** 2)) * 70} y2={100 - Math.exp(-(((d - r) / H_SIGMA) ** 2)) * 70} stroke="var(--ac)" opacity=".55" strokeWidth="2" /> : null)}
         <line x1={X(r)} x2={X(r)} y1={14} y2={152} stroke="var(--tx)" strokeWidth="1.5" /><text x={X(r) + 4} y={22} fontSize="10.5" fill="var(--tx)">rating {r.toFixed(2)}</text>
-        {ev.e.map((x, i) => { const w = ev.eff[i] / Math.max(1e-9, x.w); return <circle key={i} cx={X(x.d)} cy={x.s >= .5 ? 112 - (i % 5) * 4 : 134 + (i % 5) * 3} r={2 + 3.5 * w} fill={x.s >= .5 ? 'var(--ok)' : 'var(--bad)'} opacity={.25 + .6 * w}><title>{`Difficulty ${x.d.toFixed(1)} · ${x.s >= .5 ? 'right' : 'wrong'}${x.m ? ' · multiple choice' : ''} · counts ${pct(w)} of full weight`}</title></circle> })}
+        {ev.e.map((x, i) => { const w = Math.min(1, ev.eff[i] / Math.max(1e-9, x.w)); return <circle key={i} cx={X(x.d)} cy={x.s >= .5 ? 112 - (i % 5) * 4 : 134 + (i % 5) * 3} r={2 + 3.5 * w} fill={x.s >= .5 ? 'var(--ok)' : 'var(--bad)'} opacity={.25 + .6 * w}><title>{`Difficulty ${x.d.toFixed(1)} · ${x.s >= .5 ? 'right' : 'wrong'}${x.m ? ' · multiple choice' : ''} · counts ${pct(w)} of full weight`}</title></circle> })}
         {[0, 2, 4, 6, 8, 10].map(t => <text key={t} x={X(t)} y={166} fontSize="10" textAnchor="middle" fill="var(--mu)">{t}</text>)}
         <text x={30} y={12} fontSize="10" fill="var(--mu)">curve = how much an answer counts at each difficulty · green right (top) · red wrong (bottom)</text>
       </svg>

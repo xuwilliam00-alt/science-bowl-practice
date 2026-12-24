@@ -14,6 +14,7 @@ export function readTimes(text: string, wpm: number): number[] {
 export type Choices = Record<string, string>
 /** What is read aloud: the stem, then each choice as "W) ...", all at the same pace. `nq` = words in the stem; `starts` = where each choice begins. */
 export function readText(stem: string, choices?: Choices | null) {
+  choices = choices || splitList(stem) // numbered statements are read and shown one per line, like options
   // Older packet imports embed W/X/Y/Z choices in the stem as well as in the choices object.
   // Strip that embedded tail so the choices are read exactly once from the structured choices.
   const k0 = choices ? Object.keys(choices)[0] : '', cleanStem = choices ? String(stem).replace(/\u200b/g, ' ').replace(new RegExp('\\s+' + (k0 || 'W') + '\\)\\s[\\s\\S]*$', 'i'), '').trim() : stem
@@ -85,9 +86,77 @@ export function splitList(text: string): Choices | null {
   const seq: typeof pos = []; for (const p of pos.slice(first)) if (+p.k === seq.length + 1) seq.push(p)
   if (seq.length < 2) return null
   const out: Choices = {}
-  for (let j = 0; j < seq.length; j++) { const end = j + 1 < seq.length ? seq[j + 1].at : t.length; const v = t.slice(seq[j].end, end).trim().replace(/[;,]\s*$/, '').replace(/\.\s*$/, ''); if (!/[A-Za-z]{3}/.test(v) && !/\$/.test(v)) return null; out[seq[j].k] = v }
+  for (let j = 0; j < seq.length; j++) { const end = j + 1 < seq.length ? seq[j + 1].at : t.length; const v = t.slice(seq[j].end, end).trim().replace(/[;,]\s*$/, '').replace(/\.\s*$/, ''); if (!v || (!/[A-Za-z]{3}/.test(v) && !/\$/.test(v) && !/\b(following|these)\b/i.test(before))) return null; out[seq[j].k] = v }
   return out
 }
+// ---- questions with numbered statements: "Identify all of the following ... 1) ...; 2) ...; 3) ..." ----
+const listCount = (stem: string) => { let n = 0; while (n < 9 && new RegExp('(?:^|[\\s:;,.])\\(?' + (n + 1) + '\\)').test(String(stem ?? ''))) n++; return n >= 2 ? n : 0 }
+/** Stem with each listed statement on its own line, like multiple-choice options. */
+export function listed(stem: string): string {
+  if (!splitList(stem)) return stem
+  const r = readText(stem); return showWords(r.words, r.words.length, r.starts)
+}
+const NUM: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', first: '1', second: '2', third: '3', fourth: '4', fifth: '5', sixth: '6', '1st': '1', '2nd': '2', '3rd': '3', '4th': '4', '5th': '5', '6th': '6' }
+const ROMAN: Record<string, string> = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6' }
+/** The statement numbers an answer picks ("all" = every one), or null if it can't be read that way. `isKey` also removes PDF scanning leftovers from official answers. */
+function picks(raw: string, n: number, items: Choices | null, isKey: boolean): number[] | 'all' | null {
+  let s = String(raw ?? '').toLowerCase().replace(/\$/g, ' ').trim()
+  if (isKey && /(^|[\s,;])\d\)\s*\S/.test(s)) return null // a matching key such as "1) green, 2) purple"
+  if (isKey) { const inner = /\(([\d\s,&]*(?:and\s*)?\d)\s*\)/.exec(s); s = inner ? inner[1] : s.replace(/\s*\[[^\]]*\].*$/, '') }
+  s = s.replace(/[.!]+$/, '').trim()
+  if (/^(all|all of (them|these|those|the above)|all (of )?(the )?(two|three|four|five|six|2|3|4|5|6)( (statements|choices|of them))?|all (statements|choices)|every one|everything)$/.test(s)) return 'all'
+  if (/^(none|none of (them|these|those|the above|the (statements|choices))|neither|zero|0)$/.test(s)) return []
+  let t = s.replace(/^all[\s:,]+(?=\d)/, '').replace(/->|\bthen\b|\band\b|[<,;&+#\-–—]/g, ' ').replace(/\b(only|just|statements?|numbers?|choices?|options?|items?|the)\b/g, ' ').replace(/(\w)[.)](?=\s|$)/g, '$1').replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean).map(w => NUM[w] || w)
+  if (t.length && t.every(w => w in ROMAN)) t = t.map(w => ROMAN[w])
+  if (t.length && t.every(w => /^\d+$/.test(w))) {
+    // a page number stuck onto the last entry of a printed key: "2, 3, 12" means 2, 3, 1
+    if (isKey && t.length > 1 && t[t.length - 1].length > 1 && t.slice(0, -1).every(w => w.length === 1)) t = [...t.slice(0, -1), t[t.length - 1][0]]
+    const out: number[] = []
+    for (const w of t) { const d = w.length > 1 && w.length <= n ? [...w].map(Number) : [Number(w)]; if (d.some(x => x < 1 || x > n)) return words(s, items); out.push(...d) }
+    return out
+  }
+  return words(s, items)
+}
+/** An answer that names the statements in words instead of numbers. */
+function words(s: string, items: Choices | null): number[] | null {
+  if (!items || />(?!=)/.test(s.replace(/->/g, ''))) return null
+  const vals = Object.entries(items).map(([k, v]) => [Number(k), norm(v)] as const), whole = vals.find(([, v]) => v === norm(s)); if (whole) return [whole[0]]
+  const out: number[] = []
+  for (const part of s.split(/,|;|\band\b|\bthen\b|->|<|&/).map(norm).filter(Boolean)) {
+    let hit = vals.filter(([, v]) => v === part)
+    if (!hit.length && part.length >= 3) hit = vals.filter(([, v]) => (' ' + v + ' ').includes(' ' + part + ' '))
+    if (hit.length !== 1) return null
+    out.push(hit[0][0])
+  }
+  return out.length ? out : null
+}
+/** Grades an answer to a numbered-statement question without the AI: numbers, number words, "all"/"none" or the statements' own words. null = leave it to the AI. */
+export function gradeList(stem: string, typed: string, accepts: string[], rejects: string[] = []): boolean | null {
+  const n = listCount(stem); if (!n || /\bhow many\b/i.test(stem)) return null
+  if (rejects.some(r => norm(r) === norm(typed))) return false
+  const items = splitList(stem), got = picks(typed, n, items, false), keys = accepts.map(a => picks(a, n, items, true)).filter(k => k !== null) as (number[] | 'all')[]
+  if (got === null || !keys.length) return null
+  const ordered = /\b(rank|ranking|arrange|order (?:the|these)|in (?:order|increasing|decreasing|ascending|descending)|match|respectively|chronolog\w*|sequence them|in what order)\b/i.test(stem)
+  const anyOrder = !ordered && /\b(identify|name|select|choose|indicate|which|list)\b/i.test(stem)
+  const every = Array.from({ length: n }, (_, i) => i + 1), set = (a: number[]) => [...new Set(a)].sort().join()
+  let unsure = false
+  for (const k of keys) {
+    if (ordered && (k === 'all' || got === 'all')) { if (k === got) return true; continue }
+    const a = got === 'all' ? every : got, b = k === 'all' ? every : k
+    if (ordered) { if (a.join() === b.join()) return true }
+    else if (set(a) === set(b)) { if (anyOrder || a.join() === b.join() || got === 'all' || k === 'all') return true; unsure = true }
+  }
+  return unsure ? null : false
+}
+/** Shows an official list answer cleanly ("2, 3, 12" from a scanned packet becomes "2, 3, 1"). Other answers are returned unchanged. */
+export function cleanListKey(stem: string, ans: string): string {
+  const n = listCount(stem); if (!n || !/^\s*\d[\d\s,;&]*(and\s+\d+)?[\d\s,;]*(only\s*)?(\[.*)?$/i.test(ans)) return ans
+  const k = picks(ans, n, null, true); if (!Array.isArray(k) || !k.length) return ans
+  const junk = /\[/.test(ans) || (ans.match(/\d+/g) || []).some(d => d.length > 1)
+  return junk ? k.join(', ') : ans
+}
+/** Told to every AI grader. */
+export const LIST_RULE = 'If the question lists numbered statements or items, a response may name them by number ("1 and 3", "13", "one, three", "first and third", "all", "none") or by their words: match each to the numbered list. Where the question asks to identify or choose, order does not matter but the set must be exactly right (none missing, none extra); where it asks to order, rank or match, the sequence must be exactly right.'
 /** Multiple-choice questions whose choices only exist inside the text (no choices list) are given their choices, so they are never treated as short answer. */
 function letterOf(ans: string, e: Choices): string | null {
   const l = pickLetter(ans, e); if (l) return l
@@ -128,12 +197,12 @@ export function sanitizeQ(q: any): any | null {
   const dn = Number(q.d), o: any = { ...q, energy: undefined, tu: fixTex(q.tu.trim()), dr: q.dr === true, d: Number.isFinite(dn) ? Math.round(Math.min(10, Math.max(0, dn)) * 1000) / 1000 : 5, bd: Number.isFinite(Number(q.bd)) && q.bd !== null && q.bd !== '' && String(q.bn || '').trim() ? Math.round(Math.min(10, Math.max(0, Number(q.bd))) * 1000) / 1000 : undefined }, rawAns = fixTex(String(q.ans ?? '').trim()); if (!rawAns) return null
   const ch: Choices | null = q.choices && typeof q.choices === 'object' && Object.keys(q.choices).length >= 2 ? q.choices : null
   if (ch) { const L = pickLetter(rawAns, ch); if (!L) return null; o.ans = L; delete o.ax; delete o.nx; o.choices = Object.fromEntries(Object.entries(ch).map(([k, v]) => [k, fixTex(String(v))])) }
-  else { delete o.choices; const s = splitAnswer(rawAns); if (!s.ans) return null; o.ans = s.ans; const ax = [...(Array.isArray(q.ax) ? q.ax : []), ...s.ax].map(x => fixTex(String(x))), nx = [...(Array.isArray(q.nx) ? q.nx : []), ...s.nx].map(x => fixTex(String(x))); if (ax.length) o.ax = ax; else delete o.ax; if (nx.length) o.nx = nx; else delete o.nx }
+  else { delete o.choices; const s = splitAnswer(rawAns); if (!s.ans) return null; o.ans = cleanListKey(o.tu, s.ans); const ax = [...(Array.isArray(q.ax) ? q.ax : []), ...s.ax].map(x => fixTex(String(x))), nx = [...(Array.isArray(q.nx) ? q.nx : []), ...s.nx].map(x => fixTex(String(x))); if (ax.length) o.ax = ax; else delete o.ax; if (nx.length) o.nx = nx; else delete o.nx }
   if (o.bn) {
     o.bn = fixTex(String(o.bn)); const ba = fixTex(String(q.ba ?? '').trim()), bch: Choices | null = q.bc && typeof q.bc === 'object' && Object.keys(q.bc).length >= 2 ? q.bc : null
     if (bch) { const L = pickLetter(ba, bch); if (L) { o.ba = L; o.bc = Object.fromEntries(Object.entries(bch).map(([k, v]) => [k, fixTex(String(v))])); delete o.bx; delete o.bnx } else { delete o.bn; delete o.bc; delete o.ba; delete o.bx; delete o.bnx } }
     else if (ch && /^[WXYZ]$/i.test(ba)) { o.ba = ba.toUpperCase(); delete o.bc; delete o.bx; delete o.bnx } // older data: a letter answer on the toss-up's own choices
-    else { const s = splitAnswer(ba); if (s.ans) { o.ba = s.ans; delete o.bc; o.bx = [...(Array.isArray(q.bx) ? q.bx : []), ...s.ax].map(x => fixTex(String(x))).slice(0, 8); o.bnx = [...(Array.isArray(q.bnx) ? q.bnx : []), ...s.nx].map(x => fixTex(String(x))).slice(0, 8) } else { delete o.bn; delete o.bc; delete o.ba; delete o.bx; delete o.bnx } }
+    else { const s = splitAnswer(ba); if (s.ans) { o.ba = cleanListKey(o.bn, s.ans); delete o.bc; o.bx = [...(Array.isArray(q.bx) ? q.bx : []), ...s.ax].map(x => fixTex(String(x))).slice(0, 8); o.bnx = [...(Array.isArray(q.bnx) ? q.bnx : []), ...s.nx].map(x => fixTex(String(x))).slice(0, 8) } else { delete o.bn; delete o.bc; delete o.ba; delete o.bx; delete o.bnx } }
   } else { delete o.bc; delete o.ba; delete o.bx; delete o.bnx }
   // A packet category that is itself one of the six subjects (e.g. "EARTH AND SPACE") is not miscellaneous, whatever flagged it; real misc categories (X-Risk, Longtermism, General Science...) keep their own name in origSub.
   const osub = CAT_SUBJECT[catKey(q.origSub)]

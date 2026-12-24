@@ -1,5 +1,5 @@
 import { aiJson, lsGet, lsSet, store } from './platform'
-import { CAT_SUBJECT, catIsMisc, catKey, fixTex, longTopic, loose, metaFromName, shortTopic, type Meta } from './read'
+import { LIST_RULE, CAT_SUBJECT, catIsMisc, catKey, fixTex, longTopic, loose, metaFromName, shortTopic, type Meta } from './read'
 import { ALL_SUBJECTS, subName } from './types'
 import type { Profile, Question, Sub } from './types'
 
@@ -17,17 +17,33 @@ export const missKeep = (conf: number, gap: number) => 1 - Math.pow(clamp(conf, 
 // trend near the rating decides. Because the weights depend on the rating, they shift automatically as the rating moves.
 export const H_CAP = 250, H_SIGMA = 2, KEEP = .25 // KEEP: how strongly the rating resists moving away from where it already was, so one answer only nudges it
 const hpc = (r: number, d: number, mc: boolean) => { const p = mc ? .25 + .75 * expected(r, d) : expected(r, d); return Math.min(.999, Math.max(.001, p)) }
+/** The first FOUND real answers after a placement test help set the subject's starting rating. */
+export const FOUND = 10
+/** How much each answer counts in the fit at rating r, and how many answers give the rating its "staying power".
+ *  A placement test can be gamed, so it must not fix a rating in place: as the first real answers arrive, placement answers fade to a quarter of their weight,
+ *  those first real answers count extra (even when far from the current rating, which is exactly when the placement was wrong), and they barely add staying power.
+ *  Until the first real answer the placement result is unchanged. */
+export function answerWeights(es: NonNullable<Profile['hist']>[string]['e'], r: number) {
+  let placed = false, found = 0
+  const first = es.map(e => { if (e.p) { placed = true; found = 0; return false } if (placed && found < FOUND) { found++; return true } return false }) // a retake starts the count again
+  const fade = 1 - .75 * Math.min(1, found / 6)
+  const w = es.map((e, i) => e.w * (e.p ? fade : first[i] ? 1.75 : 1) * Math.exp(-(((e.d - r) / (first[i] ? 3 * H_SIGMA : H_SIGMA)) ** 2)))
+  const stay = !found ? es.length : es.reduce((n, e, i) => n + (e.p ? 0 : first[i] ? .6 : 1), 0)
+  return { w, stay, found }
+}
 export function fitHist(h: NonNullable<Profile['hist']>[string]): number {
   // The weight of an answer depends on how close its difficulty is to the rating. Letting the optimiser move the weights directly would let it run off to a rating where nothing is near, so it is solved by iteration: weigh the answers around the current rating, find the rating that best explains them, repeat until it settles.
   const es = h.e.filter(x => !x.o) // answers from before a placement test or an outside change stay listed but are not fitted again
-  const fit = (ws: number[]) => {
-    const score = (r: number) => { let t = -.5 * .11 * h.ne * (r - h.r0) ** 2 - .5 * KEEP * es.length * (r - h.last) ** 2; for (let i = 0; i < es.length; i++) { const e = es[i], p = hpc(r, e.d, !!e.m); t += ws[i] * (e.s * Math.log(p) + (1 - e.s) * Math.log(1 - p)) } return t }
+  // once real answers follow a placement test, lean on the rating held BEFORE the test (r0), so a handful of answers can't throw the rating to 0 or 10
+  const prior = answerWeights(es, h.last).found ? 1.5 : .11 * h.ne
+  const fit = (ws: number[], stay: number) => {
+    const score = (r: number) => { let t = -.5 * prior * (r - h.r0) ** 2 - .5 * KEEP * stay * (r - h.last) ** 2; for (let i = 0; i < es.length; i++) { const e = es[i], p = hpc(r, e.d, !!e.m); t += ws[i] * (e.s * Math.log(p) + (1 - e.s) * Math.log(1 - p)) } return t }
     let best = 5, bs = -Infinity; for (let r = 0; r <= 10.0001; r += .05) { const v = score(r); if (v > bs) { bs = v; best = r } }
     let b2 = best; bs = -Infinity; for (let r = Math.max(0, best - .06); r <= Math.min(10, best + .06) + 1e-9; r += .002) { const v = score(r); if (v > bs) { bs = v; b2 = r } }
     return clamp(b2, 0, 10)
   }
   let r = h.last
-  for (let it = 0; it < 8; it++) { const nr = fit(es.map(e => e.w * Math.exp(-(((e.d - r) / H_SIGMA) ** 2)))); const done = Math.abs(nr - r) < .003; r = nr; if (done) break }
+  for (let it = 0; it < 8; it++) { const a = answerWeights(es, r), nr = fit(a.w, a.stay); const done = Math.abs(nr - r) < .003; r = nr; if (done) break }
   return +r.toFixed(3)
 }
 let HIDS: string[] = []
@@ -45,12 +61,15 @@ export function rebase(h: NonNullable<Profile['hist']>[string], r: number, n: nu
   h.r0 = h.last = r; h.ne = clamp(n * .6, 1.5, 120)
 }
 /** Records one answer and refits the subject's rating. s is 1 for a right answer and 0 for a wrong one (anything >= .5 counts as right); w is how much evidence it is (bonuses and no-buzz count less). */
-export function upd(P: Profile, sub: Sub, d: number, s: number, _k?: number, o: { w?: number; mc?: boolean } = {}) {
+export function upd(P: Profile, sub: Sub, d: number, s: number, _k?: number, o: { w?: number; mc?: boolean; place?: boolean } = {}) {
   const h = histOf(P, sub), id = Math.random().toString(36).slice(2, 9), right = s >= .5
   const dEff = right ? clamp(d + (s - .55) * .8, 0, 10) : d // a fast right answer counts as beating a slightly harder question
-  h.e.push({ i: id, d: +dEff.toFixed(2), s: right ? 1 : 0, w: o.w ?? 1, ...(o.mc ? { m: 1 } : {}) }); HIDS.push(id)
+  h.e.push({ i: id, d: +dEff.toFixed(2), s: right ? 1 : 0, w: o.w ?? 1, ...(o.mc ? { m: 1 } : {}), ...(o.place ? { p: 1 } : {}) }); HIDS.push(id)
   if (h.e.length > H_CAP) { h.r0 = h.last; h.ne = clamp(h.ne + 4, 1.5, 120); h.e.splice(0, h.e.length - H_CAP) } // the oldest answers become part of the prior
-  P.r[sub] = h.last = fitHist(h); P.n[sub] = (P.n[sub] || 0) + 1
+  const was = h.last, now = fitHist(h)
+  // after a placement test the weights shift as real answers arrive; even so, a right answer never lowers the rating and a miss never raises it
+  P.r[sub] = h.last = o.place || !h.e.some(e => e.p) ? now : right ? Math.max(was, now) : Math.min(was, now)
+  P.n[sub] = (P.n[sub] || 0) + 1
 }
 /** Takes answers back out (a challenge or report changed the question's result) and refits. */
 export function unrate(P: Profile, sub: string, ids: string[] | undefined) {
@@ -244,7 +263,7 @@ export function cleanBonus(x: any) {
 /** AI judge for typed answers that don't obviously match. Falls back to a forgiving text comparison if the AI is unavailable. */
 export async function judge(stem: string, accepts: string[], typed: string, rejects: string[] = []): Promise<boolean> {
   try {
-    const o = await aiJson<{ correct: boolean }>(`You are grading a Science Bowl response.\nQuestion: ${stem}\nOfficial answer(s): ${JSON.stringify(accepts)}. These are examples/explicit answers, NOT an exhaustive list: accept any scientifically or mathematically correct response that directly answers the question, including equivalent terminology, equivalent expressions, alternate correct methods, reasonable precision and accepted keyboard notation. Do not accept answers contradicted by question constraints or explicit reject list. ${rejects.length ? '\nDo NOT accept: ' + JSON.stringify(rejects) : ''}\nStudent response: ${JSON.stringify(typed)}\nMark it correct only if it clearly means the same thing as an official answer (an equivalent form, synonym, equal number or expression, or a harmless spelling error). Reject answers that are only partly right, vague, or merely related. Return ONLY JSON {"correct":true|false}.`)
+    const o = await aiJson<{ correct: boolean }>(`You are grading a Science Bowl response.\nQuestion: ${stem}\nOfficial answer(s): ${JSON.stringify(accepts)}. These are examples/explicit answers, NOT an exhaustive list: accept any scientifically or mathematically correct response that directly answers the question, including equivalent terminology, equivalent expressions, alternate correct methods, reasonable precision and accepted keyboard notation. Do not accept answers contradicted by question constraints or explicit reject list. ${rejects.length ? '\nDo NOT accept: ' + JSON.stringify(rejects) : ''}\nStudent response: ${JSON.stringify(typed)}\nMark it correct only if it clearly means the same thing as an official answer (an equivalent form, synonym, equal number or expression, or a harmless spelling error). Reject answers that are only partly right, vague, or merely related. ${LIST_RULE} Return ONLY JSON {"correct":true|false}.`)
     return o.correct === true
   } catch { return loose(typed, accepts) }
 }

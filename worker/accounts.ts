@@ -255,11 +255,12 @@ export class Accounts {
       case 'guest/create': {
         const me = await this.needMod(auth), code = String(b.code ?? '').trim(), k = code.toLowerCase(), hours = Number(b.hours), label = String(b.label ?? '').trim().slice(0, 60)
         if (!/^[\x21-\x7e]{8,40}$/.test(code)) throw new Fail(400, 'The guest code must be 8–40 characters: letters, numbers or symbols, no spaces.')
-        if (!Number.isFinite(hours) || hours < 0.25 || hours > MAX_GUEST_HOURS) throw new Fail(400, `Hours must be between 0.25 and ${MAX_GUEST_HOURS}.`)
+        if (!Number.isFinite(hours) || Math.round(hours * 60) < 1 || hours > MAX_GUEST_HOURS) throw new Fail(400, `The time must be between 1 minute and ${MAX_GUEST_HOURS} hours.`)
         const master = String(this.env.ACCESS_CODE || '').trim().toLowerCase(); if (master && k === master) throw new Fail(400, 'That is the main access code. Pick a different guest code.')
         if (this.one('SELECT 1 x FROM guestcodes WHERE k = ?', k)) throw new Fail(409, 'That guest code already exists. Remove the old one from the list first, or pick another.')
         if (this.one('SELECT COUNT(*) c FROM guestcodes').c >= MAX_GUEST_CODES) throw new Fail(429, 'Too many guest codes. Remove old ones first.')
-        this.run('INSERT INTO guestcodes(k, code, hours, label, by, created) VALUES(?,?,?,?,?,?)', k, code, Math.round(hours * 100) / 100, label, me, Date.now()); return { ok: true }
+        const at = Date.now(), h = Math.round(hours * 60) / 60, started = b.startNow === true // started now: first = created, so the clock is already running
+        this.run('INSERT INTO guestcodes(k, code, hours, label, by, created, first, exp) VALUES(?,?,?,?,?,?,?,?)', k, code, h, label, me, at, started ? at : 0, started ? at + Math.round(h * HOUR) : 0); return { ok: true, started }
       }
       case 'guest/list': { await this.needMod(auth); const now = Date.now(); return { now, codes: this.rows('SELECT id, code, hours, label, by, created, first, exp, off FROM guestcodes ORDER BY id DESC').map((g: any) => ({ id: g.id, code: g.code, hours: g.hours, label: g.label, by: g.by, created: g.created, first: g.first, exp: g.exp, status: this.guestStatus(g, now) })) } }
       case 'guest/revoke': { await this.needMod(auth); this.run('UPDATE guestcodes SET off = 1 WHERE id = ?', +b.id || 0); return { ok: true } } // takes effect on the very next request

@@ -133,20 +133,23 @@ export function ModUsers() {
 }
 
 const left = (ms: number) => { const m = Math.max(1, Math.ceil(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min` }
-const hoursText = (h: number) => `${h} hour${h === 1 ? '' : 's'}`
+const hoursText = (h: number) => { const t = Math.round(h * 60), a = Math.floor(t / 60), m = t % 60; return [a ? `${a} hour${a === 1 ? '' : 's'}` : '', m ? `${m} minute${m === 1 ? '' : 's'}` : ''].filter(Boolean).join(' ') }
 const randomCode = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789', v = crypto.getRandomValues(new Uint8Array(10)); return Array.from(v, x => A[x % A.length]).join('') }
-/** Moderators make guest codes: a person types one at the access screen and gets the app for the hours the moderator chose (up to 24). The clock starts when the code is first used. */
+/** Moderators make guest codes: a person types one at the access screen and gets the app for the hours and minutes the moderator chose (up to 24 hours). The clock starts when the code is made or when it is first used, whichever the moderator picks. */
 export function ModGuestCodes() {
-  const [rows, setRows] = useState<GuestCode[] | null>(null), [now, setNow] = useState(Date.now()), [code, setCode] = useState(''), [hours, setHours] = useState('24'), [label, setLabel] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const [rows, setRows] = useState<GuestCode[] | null>(null), [now, setNow] = useState(Date.now()), [code, setCode] = useState(''), [hours, setHours] = useState('24'), [mins, setMins] = useState('0'), [label, setLabel] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [startNow, setStartNow] = useState(false)
   const load = () => { if (!API) return; listGuestCodes().then(r => { setRows(r.codes); setNow(r.now); setErr('') }).catch((e: any) => setErr(e?.message || 'Could not load guest codes.')) }
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t) }, [])
   const copy = (c: string) => { try { navigator.clipboard.writeText(c).then(() => toast('Code copied.'), () => toast('Could not copy. Select the code and copy it.', false)) } catch { toast('Could not copy. Select the code and copy it.', false) } }
   const create = async () => {
-    const h = Number(hours)
+    const hr = Number(hours || 0), mn = Number(mins || 0), total = hr * 60 + mn, h = total / 60
     if (code.trim().length < 8) return void toast('The guest code needs at least 8 characters.', false)
-    if (!(h >= 0.25 && h <= 24)) return void toast('Hours must be between 0.25 and 24.', false)
+    if (!(Number.isInteger(hr) && Number.isInteger(mn) && hr >= 0 && mn >= 0 && mn <= 59 && total >= 1 && total <= 1440)) return void toast('Set whole hours and minutes (0–59), from 1 minute up to 24 hours.', false)
     setBusy(true)
-    try { await createGuestCode(code.trim(), h, label.trim()); toast(`Guest code created. It opens the app for ${hoursText(h)} once someone first uses it.`); setCode(''); setLabel(''); load() } catch (e: any) { toast(e?.message || 'Could not create the code.', false) }
+    try { const r = await createGuestCode(code.trim(), h, label.trim(), startNow)
+      if (startNow && !r.started) toast('Code created, but it starts on first use: redeploy the Worker to start codes immediately.', false)
+      else toast(startNow ? `Guest code created. Its ${hoursText(h)} started just now.` : `Guest code created. It opens the app for ${hoursText(h)} once someone first uses it.`)
+      setCode(''); setLabel(''); load() } catch (e: any) { toast(e?.message || 'Could not create the code.', false) }
     setBusy(false)
   }
   const revoke = async (g: GuestCode) => {
@@ -157,20 +160,24 @@ export function ModGuestCodes() {
   if (!API) return <div className="mu">Guest codes need the Cloudflare server.</div>
   const status = (g: GuestCode) => g.status === 'unused' ? <span className="pill">not used yet</span> : g.status === 'active' ? <span className="pill" style={{ color: 'var(--ok)' }}>active · {left(g.exp - now)} left</span> : g.status === 'revoked' ? <span className="pill">revoked</span> : <span className="pill">{g.first ? 'ended' : 'expired unused'}</span>
   return <div>
-    <div className="mu">Make a code you can give to someone. They type it at the access screen (where the main access code goes) and get the app for the hours you choose, up to 24. The time starts the first time the code is used, and the person is locked out when it ends. Anyone who knows the code shares the same time, so make one code per person.</div>
+    <div className="mu">Make a code you can give to someone. They type it at the access screen (where the main access code goes) and get the app for the hours and minutes you choose, up to 24 hours. The time starts either right away or the first time the code is used (your choice below), and the person is locked out when it ends. Anyone who knows the code shares the same time, so make one code per person.</div>
     <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
       <input placeholder="Guest code (8+ characters, no spaces)" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={40} value={code} onChange={e => setCode(e.target.value.replace(/\s/g, ''))} style={{ flex: 3, minWidth: 180 }} />
       <button type="button" onClick={() => setCode(randomCode())}>Random</button>
     </div>
     <div className="row" style={{ marginTop: 6, alignItems: 'center' }}>
-      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hours <input type="number" min={0.25} max={24} step={0.25} value={hours} onChange={e => setHours(e.target.value)} style={{ width: 80 }} aria-label="Hours of access (up to 24)" /></label>
+      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hours <input type="number" min={0} max={24} step={1} value={hours} onChange={e => setHours(e.target.value)} style={{ width: 72 }} aria-label="Hours of access" /></label>
+      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Minutes <input type="number" min={0} max={59} step={1} value={mins} onChange={e => setMins(e.target.value)} style={{ width: 72 }} aria-label="Minutes of access" /></label>
       <input placeholder="Note, e.g. who it is for (optional)" maxLength={60} value={label} onChange={e => setLabel(e.target.value)} style={{ flex: 2, minWidth: 140 }} />
       <button className="p" disabled={busy || code.trim().length < 8} onClick={create}>Create guest code</button>
+    </div>
+    <div className="row" style={{ marginTop: 6, alignItems: 'center', gap: 6 }} role="group" aria-label="When the time starts"><span className="mu" style={{ flex: 'none' }}>Time starts</span>
+      {([[false, 'When first used'], [true, 'Immediately']] as const).map(([v, t]) => <button type="button" key={t} className={startNow === v ? 'p' : ''} aria-pressed={startNow === v} onClick={() => setStartNow(v)}>{t}</button>)}
     </div>
     {err && <div className="card no" style={{ marginTop: 8 }}>{err}</div>}
     <div className="scroll" style={{ maxHeight: 360, marginTop: 8 }}>{(rows || []).map(g => <div key={g.id} className="row" style={{ margin: '6px 0', alignItems: 'center' }}>
       <div style={{ flex: 3, minWidth: 180 }}><code style={{ fontSize: 14 }}>{g.code}</code> {status(g)}
-        <div className="mu" style={{ fontSize: 12.5 }}>{hoursText(g.hours)}{g.label ? ` · ${g.label}` : ''} · made by @{g.by} {ago(g.created, now)}{g.first ? ` · first used ${ago(g.first, now)}` : ''}</div></div>
+        <div className="mu" style={{ fontSize: 12.5 }}>{hoursText(g.hours)}{g.label ? ` · ${g.label}` : ''} · made by @{g.by} {ago(g.created, now)}{g.first ? (g.first === g.created ? ' · started when made' : ` · first used ${ago(g.first, now)}`) : ''}</div></div>
       <button onClick={() => copy(g.code)}>Copy</button>
       {g.status === 'unused' || g.status === 'active' ? <button className="no" onClick={() => revoke(g)}>Revoke</button> : <button onClick={() => remove(g)}>Remove</button>}</div>)}
       {rows && !rows.length && <div className="mu">No guest codes yet.</div>}</div>
