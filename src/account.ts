@@ -2,7 +2,11 @@ import { useSyncExternalStore } from 'react'
 import { API, accessCode, getCode, loseCode, lsGet, lsSet, setAccess, setMod } from './platform'
 import type { Profile } from './types'
 export interface FriendWeek { dov: number | null; dr: Record<string, number>; tu: number; ok: number }
-export interface Friend { name: string; online: boolean; seen?: number; r: Record<string, number>; ov?: number | null; st?: { tu: number; ok: number; neg: number }; wk?: FriendWeek | null }
+export interface LiveState { kind: 'place' | 'bot' | 'prac' | 'room'; label: string; code?: string; snap?: unknown }
+export const livePut = (s: LiveState): Promise<{ watchers: string[] }> => call('live/put', s)
+export const liveStop = () => call('live/stop')
+export const liveGet = (user: string): Promise<{ live: LiveState | null; watchers: string[] }> => call('live/get', { user })
+export interface Friend { doing?: { kind: string; label: string; code: string } | null; name: string; online: boolean; seen?: number; r: Record<string, number>; c?: Record<string, number>; ov?: number | null; st?: { tu: number; ok: number; neg: number }; wk?: FriendWeek | null }
 export interface Social { me: string; self?: Friend; friends: Friend[]; incoming: string[]; outgoing: string[]; invites: { id: number; frm: string; room: string; kind?: string }[]; duels?: { id: number; too: string; room: string; ok: number }[] }
 /** Sign-in state. The session token lives in this browser (or just this tab if the browser blocks storage). */
 let tok = lsGet('bl-token') || '', user = lsGet('bl-user') || ''

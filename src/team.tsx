@@ -1,4 +1,6 @@
-import { sourceGroup } from './engine'
+import { Eye, useRoomPresence } from './live'
+import { WinOdds, groupRating } from './winodds'
+import { sourceGroup, hasRating } from './engine'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { bonusChoices, bonusD, qtypeLabel, qtypeOf, readText, readTimes, showWords } from './read'
 import { TypedBox } from './typed'
@@ -106,6 +108,7 @@ function QInfo({ e, qd, wpm, NM }: { e: any; qd?: any; wpm: number; NM: Record<s
 }
 
 function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, minimize, saveGame }: { restore?: () => void; code: string; name: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; saveGame?: (g: GameRec) => void }) {
+  useRoomPresence(code)
   const ws = useRef<WebSocket>(), [me, setMe] = useState(''), [S, setS] = useState<any>(null), [pv, setPv] = useState<any>(null), [rv, setRv] = useState<any>(null), [tuv, setTuv] = useState<any>(null), [tuAns, setTuAns] = useState('')
   const [qOpen, setQOpen] = useState(false), [ex, setEx] = useState(''), [ping, setPing] = useState(0), [err, setErr] = useState(''), [chat, setChat] = useState<any[]>([]), [text, setText] = useState(''), [, tk] = useState(0), [panel, setPanel] = useState<string | null>(null), [emoOpen, setEmoOpen] = useState(false), [res, setRes] = useState<any>(null)
   const [tab, setTab] = useState<'main' | 'team'>('main'), user = useUser(), [un, setUn] = useState({ main: 0, team: 0, mm: 0, tm: 0 })
@@ -211,7 +214,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     let dead = false, tries = 0, retry: any = 0
     const onMsg = (e: MessageEvent) => {
       const m = JSON.parse(e.data)
-      if (m.t === 'hello') { setMe(m.id); R.current.me = m.id }
+      if (m.t === 'hello') { setMe(m.id); R.current.me = m.id; myEloSent.current = '' }
       else if (m.t === 'state') { recv.current = performance.now(); setS(m); if (m.phase === 'over' && R.current.S?.phase !== 'over') { setPage('recap'); saveRec(`Online · ${m.names.A} ${m.score.A} – ${m.score.B} ${m.names.B} · room ${code.toUpperCase()}`) } }
       else if (m.t === 'read') { pvRef.current = m; setPv(m); setRv(null); setEx(''); if (m.kind === 'tu' && !m.reread) { setTuv(m); setTuAns(''); setBres(null) } }
       else if (m.t === 'reveal') { setRv(m); setTuAns(m.q.choices ? `${m.q.ans}) ${m.q.choices[m.q.ans]}` : String(m.q.ans)); const { S: s, me: id } = R.current
@@ -258,8 +261,8 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     addEventListener('keydown', kd); return () => { clearInterval(a); clearInterval(b); removeEventListener('keydown', kd); dead = true; clearTimeout(retry); ws.current?.close() }
   }, [])
   // average rating of every subject this player has a rating in, shared so it shows next to their name
-  const myElo = weightedElo(getP())
-  useEffect(() => { if (me && myEloSent.current !== myElo + '|' + me) { myEloSent.current = myElo + '|' + me; send({ t: 'elo', v: myElo }) } })
+  const myElo = weightedElo(getP()), mySr = Object.fromEntries(ALL_SUBJECTS.filter(([k]) => hasRating(getP(), k)).map(([k]) => [k, getP().r[k]]))
+  useEffect(() => { if (me && myEloSent.current !== JSON.stringify([myElo, mySr, me])) { myEloSent.current = JSON.stringify([myElo, mySr, me]); send({ t: 'elo', v: myElo, sr: mySr }) } })
   useEffect(() => { if ((panel === 'ch' || panel === 'rp') && S && !['gap', 'bgap', 'bonus'].includes(S.st)) setPanel(null) })
   useEffect(() => { if (auto && chatBox.current) chatBox.current.scrollTop = chatBox.current.scrollHeight }, [chat.length, tab, auto, page, S?.phase])
   const setAutoP = (v: boolean) => { setAuto(v); try { localStorage.setItem('bl-chat-auto', v ? '1' : '0') } catch { /* ignore */ } }
@@ -344,6 +347,8 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     {tuAns && <div className="mu" style={{ marginTop: 6 }}>Answer: <b><Tex s={tuAns} /></b></div>}</>}
     <button style={{ marginTop: 8 }} disabled={rptBusy(S.qn, 'tu')} onClick={() => reportQ(S.qn, 'tu', tuv.q.tu)}>{rptBusy(S.qn, 'tu') ? '🚩 Toss-up reported' : '🚩 Report this toss-up'}</button>
     <div className="mu" style={{ marginTop: 4 }}>You can report the toss-up during the bonus; the bonus can be reported once it is over.</div></div>
+  const oddsSide = (t: 'A' | 'B') => { const l = pl.filter((p: any) => p.seat?.[0] === t); return { name: NM[t], color: t === 'A' ? 'var(--ta)' : 'var(--tb)', ov: groupRating(l.map((p: any) => p.elo)), r: Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, groupRating(l.map((p: any) => p.sr?.[k]))])) } }
+  const oa = oddsSide('A'), ob = oddsSide('B'), odds = oa.ov != null && ob.ov != null ? <div className="card"><WinOdds a={oa} b={ob} /></div> : null
   const gamePage = <div className="two"><div>
     {scoreHead}
     {S.phase !== 'lobby' && S.ps && playerTable(false)}
@@ -375,6 +380,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
       {isCap && mt === T && <button className="seatbtn" style={{ borderStyle: 'dashed' }} onClick={async () => { const v = await askText('Team name', 'Name your team (up to 24 characters).'); if (v !== null) send({ t: 'tname', name: v }) }}>✏️ Rename team</button>}
       {seatsOf(T).map(id => { const o = pl.find(p => p.seat === id), canBot = (isHost || isCap) && S.phase === 'lobby'
         return <div key={id} className="row" style={{ gap: 4, margin: 0, flexWrap: 'nowrap' }}><button className="seatbtn" style={{ flex: 1 }} disabled={!!o && o.id !== me && !(o.bot && canBot)} title={o?.bot && canBot ? 'Click to remove this bot' : ''} onClick={() => o?.bot ? send({ t: 'rmbot', seat: id }) : send({ t: o?.id === me ? 'up' : 'seat', seat: id })}>{label(id)}: {o ? (o.id === me ? 'You · get up' : <>{o.name} <EloTag v={o.elo} />{o.bot && canBot ? ' ✕' : ''}</>) : 'Open'}</button>{!o && canBot && <button title="Add a bot to this seat" aria-label="Add a bot" onClick={() => addBot(id)}>🤖</button>}</div> })}</div>)}</div>
+    {S.phase === 'lobby' && odds}
     {pl.filter(p => !p.seat).length > 0 && <div className="mu" style={{ margin: '6px 0' }}>Watching: {pl.filter(p => !p.seat).map(p => p.name).join(', ')}</div>}
     {isCap && S.phase !== 'lobby' && S.phase !== 'over' && <div className="card"><b>Captain controls</b><div className="row" style={{ marginTop: 8 }}>
       {S.st === 'bgap' && mt === S.won && <button className="p" disabled={!!S.pm} onClick={() => send({ t: 'proceed' })}>Go to bonus now ({kn('next')})</button>}
@@ -396,7 +402,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
   </div></div>
 
   const scorePage = <div className="sbtab"><div className="sbtop"><div>{scoreHead}{playerTable(true)}</div><div><PeriodTable S={S} NM={NM} np={np} /><SubjectTable log={qlog} NM={NM} /></div></div><ScoreByQ S={S} log={qlog} NM={NM} /></div>
-  const perfPage = <><GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore /><PerfTable S={S} log={qlog} NM={NM} me={me} /></>
+  const perfPage = <><GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore /><PerfTable S={S} log={qlog} NM={NM} me={me} />{odds}</>
   const rdD = (() => { const P = getP(), o: Record<string, { from: number; to: number; n: number }> = {}; for (const a of Object.values(applied.current) as any[]) { const r = (o[a.sub] ||= { from: 0, to: P.r[a.sub] ?? 5, n: 0 }); r.from -= a.dr; r.n++ } for (const k of Object.keys(o)) o[k].from += o[k].to; return o })()
   const qk = Object.keys(qd).map(Number).sort((a, b) => a - b), overall = qk.length && qd[qk[0]].a0 != null && myElo != null ? { from: qd[qk[0]].a0 as number, to: myElo } : null
   const logPage = <LogPage log={qlog} NM={NM} np={np} S={S} reportQ={reportQ} rptBusy={rptBusy} qd={qd} wpm={S.cfg.wpm} />
@@ -407,7 +413,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
   const recapPage = <Recap S={S} NM={NM} np={np} log={qlog} rd={rdD} overall={overall} isHost={isHost} send={send} exit={exit} me={me} />
 
   return <>
-    <div className="row">{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running; come back with the Ongoing match button" style={{ padding: "3px 9px", fontSize: 12.5 }}>⬅ Return ({kn('return')})</button>}{seat ? <span className="mu" style={{ fontSize: 12.5 }}>Get up from your seat to leave the room.</span> : <button onClick={exit} title="Leave the room for good" style={{ padding: "3px 9px", fontSize: 12.5 }}>Leave room ({kn('leave')})</button>}<div className="mu" style={{ textAlign: 'right' }}>Room <b>{code.toUpperCase()}</b> · <span style={{ color: dot }}>●</span> {ping || '…'} ms{myElo != null && <> · you <EloTag v={myElo} /></>}</div></div>
+    <div className="row">{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running; come back with the Ongoing match button" style={{ padding: "3px 9px", fontSize: 12.5 }}>⬅ Return ({kn('return')})</button>}{S.phase !== 'lobby' && <Eye names={pl.filter((p: any) => !p.seat && p.id !== me).map((p: any) => p.name)} />}{seat ? <span className="mu" style={{ fontSize: 12.5 }}>Get up from your seat to leave the room.</span> : <button onClick={exit} title="Leave the room for good" style={{ padding: "3px 9px", fontSize: 12.5 }}>Leave room ({kn('leave')})</button>}<div className="mu" style={{ textAlign: 'right' }}>Room <b>{code.toUpperCase()}</b> · <span style={{ color: dot }}>●</span> {ping || '…'} ms{myElo != null && <> · you <EloTag v={myElo} /></>}</div></div>
     {err && <div className="card no">{err} {isHost && S.st === 'load' && <button onClick={() => hostNeed()}>Retry question</button>}</div>}
     <div className="rtabs">{pages.map(([k, l]) => <button key={k} className={page === k ? 'p' : ''} onClick={() => goPage(k)}>{l}{k === 'game' && page !== 'game' && bub(un.main + un.team, un.mm + un.tm)}</button>)}</div>
     {page === 'game' ? gamePage : page === 'score' ? scorePage : page === 'perf' ? perfPage : page === 'log' ? logPage : page === 'rules' ? rulesPage : recapPage}

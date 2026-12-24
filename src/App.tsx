@@ -1,3 +1,6 @@
+import { follow, unfollow, Eye, Spectate, useWatchers } from './live'
+import { WinOdds, groupRating } from './winodds'
+import { botElo, hasRating } from './engine'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Match, type BoardRow, type LogRow, type Opts } from './match'
 import { Marked } from './marked'
@@ -27,7 +30,7 @@ import { pdfText } from './pdf'
 import { TypedBox } from './typed'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
-type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
+type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
 
 /** Fills in anything missing from a saved profile (older saves, or one loaded from an account). */
 const normProfile = (s: any): Profile => { const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
@@ -99,7 +102,8 @@ export default function App() {
   if (scr.k === 'setup') return wrap(<PracticeSetup play={play} exit={home} />)
   if (scr.k === 'team') return wrap(null)
   if (scr.k === 'acct') return wrap(<Account exit={home} done={async n => { await authed(n); home() }} />)
-  if (scr.k === 'friends') return wrap(<Friends soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
+  if (scr.k === 'watch') return wrap(<Spectate user={scr.user} exit={() => setScr({ k: 'friends' })} joinRoom={code => openTeam(code)} />)
+  if (scr.k === 'friends') return wrap(<Friends watch={(f: Friend) => f.doing?.kind === 'room' ? openTeam(f.doing.code) : setScr({ k: 'watch', user: f.name })} soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
   const skipPlace = (l: string[]) => mutate(c => { for (const x of l) if (!c.diag[x]) { c.diag[x] = true; c.r[x] = c.r[x] ?? 5; c.n[x] = c.n[x] || 0; c.confidence ||= {}; c.confidence[x] = 0 } })
   const subs = store.subjects(), placed = subs.filter(s => P.diag[s]), can = placed.length > 0
   return wrap(<>
@@ -134,6 +138,11 @@ export default function App() {
 /** Live seconds-remaining counter. */
 function Countdown({ until }: { until: number }) { const [, t] = useState(0); useEffect(() => { const i = setInterval(() => t(x => x + 1), 500); return () => clearInterval(i) }, []); return <>{Math.max(0, Math.ceil((until - Date.now()) / 1000))}s</> }
 
+/** Your chance against the bot, from your ratings and the ratings the bot is playing at. */
+function BotOdds({ P }: { P: Profile }) {
+  const mine = Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, hasRating(P, k) ? P.r[k] : null])), bot = Object.fromEntries(ALL_SUBJECTS.map(([k]) => [k, botElo(P, k)]))
+  return <details className="card"><summary><b>Win probability</b></summary><div style={{ maxWidth: 520, margin: '10px auto 0' }}><WinOdds a={{ name: 'You', color: 'var(--ac)', ov: weightedElo(P), r: mine }} b={{ name: 'Bot', color: '#c026d3', ov: groupRating(Object.keys(mine).filter(k => mine[k] != null).map(k => bot[k])), r: bot }} /></div></details>
+}
 /** Scoreboard in the style of bowl.science: one row per player, one column per question (what they scored on it), then totals. */
 function Scoreboard({ board, log }: { board: BoardRow[]; log: LogRow[] }) {
   if (!board.length) return null
@@ -145,12 +154,12 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
   const m = useRef<Match>(); if (!m.current) m.current = existing || new Match(o); const M = m.current
   const v = useSyncExternalStore(M.sub, M.get)
   useEffect(() => {
-    M.start()
+    M.start(); follow(M)
     const kd = (e: KeyboardEvent) => { const tg = e.target as HTMLElement; if (tg && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tg.tagName) || tg.isContentEditable)) return; const k = e.key.toUpperCase(); if (e.code === 'Space') { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur?.(); M.buzz() } else if (k.length === 1 && 'WXYZ'.includes(k)) M.answer(k) }
     const ku = (e: KeyboardEvent) => { const tg = e.target as HTMLElement; if (e.code === 'Space' && !(tg && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tg.tagName) || tg.isContentEditable))) e.preventDefault() } // keep a focused button from also "clicking" when space is released
-    addEventListener('keydown', kd); addEventListener('keyup', ku); return () => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); if (mp || o.kind === 'place' || M.get().phase === 'ended') M.dispose() }
+    addEventListener('keydown', kd); addEventListener('keyup', ku); return () => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); unfollow(); if (mp || o.kind === 'place' || M.get().phase === 'ended') M.dispose() }
   }, [])
-  const mp = o.kind === 'mp'
+  const mp = o.kind === 'mp', watching = useWatchers()
   const [editing, setEditing] = useState(false)
   const endMatch = async () => { if (await confirmBox('End this match?', 'Your answers so far are saved in History and your ratings are already updated.', 'End match')) M.end() }
   if (v.phase === 'ended' && v.ended) { const e = v.ended; return <div className="card" style={{ maxWidth: 560, margin: '30px auto' }}><h2 style={{ marginTop: 0 }}>{o.kind === 'bot' ? 'Match over' : 'Practice over'}</h2>
@@ -159,12 +168,13 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
     <b>Rating changes</b>{e.subs.length ? e.subs.map(s => <div key={s.sub} className="row" style={{ margin: '4px 0' }}><span>{subName(s.sub)}</span><span>{s.from.toFixed(3)} → <b>{s.to.toFixed(3)}</b> <span style={{ color: s.to - s.from >= 0 ? 'var(--ok)' : 'var(--bad)' }}>({s.to - s.from >= 0 ? '+' : ''}{(s.to - s.from).toFixed(3)})</span></span></div>) : <div className="mu">No rated questions were answered, so your ratings didn’t change.</div>}
     <div className="mu" style={{ margin: '8px 0' }}>The match is saved in History, question by question.</div><button className="p" onClick={exit}>Back home</button></div> }
   if (v.phase === 'placed' && v.placed) return <><div className="card" style={{ textAlign: 'center', maxWidth: 560, margin: '30px auto' }}><div className="mu">{subName(o.fix || '')} placement complete</div><div className="big">{v.placed.r.toFixed(3)}</div><div><b>{levelName(v.placed.r)}</b></div>
-    <div className="mu">{v.placed.ok}/{v.placed.n} correct · confidence {Math.round(v.placed.conf * 100)}% · likely range {Math.max(0, v.placed.r - v.placed.sd * 1.5).toFixed(3)}–{Math.min(10, v.placed.r + v.placed.sd * 1.5).toFixed(3)}</div><div className="mu" style={{ marginTop: 6 }}>This test is saved in your History, question by question.</div><button className="p" style={{ marginTop: 10 }} onClick={exit}>Continue</button></div></>
+    <div className="mu">{v.placed.ok}/{v.placed.n} correct · confidence {Math.round(v.placed.conf * 100)}%</div><div className="mu" style={{ marginTop: 6 }}>This test is saved in your History, question by question.</div><button className="p" style={{ marginTop: 10 }} onClick={exit}>Continue</button></div></>
   return <>
     <div className="gbar"><div className="gl"><button onClick={exit}>← {mp || o.kind === 'place' ? 'Leave' : 'Minimize to home'}</button></div>
       <div className="mu gc">{mp ? v.scores.map(s => <span key={s.name}>{s.name} <b>{s.s}</b> · </span>) : o.kind === 'bot' ? <>You <b>{v.sc[0]}</b> – Bot <b>{v.sc[1]}</b> · </> : o.kind === 'place' ? <>Placement · {v.ss.ok}/{v.ss.tu} correct · </> : <>Score <b>{v.sc[0]}</b> · {v.ss.ok}/{v.ss.tu} correct · {v.ss.neg} neg · </>}Q{v.n}</div>
-      <div className="gr">{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
+      <div className="gr"><Eye names={watching} />{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
     {o.kind !== 'place' && o.kind !== 'mp' && <Scoreboard board={v.board} log={v.log} />}
+    {o.kind === 'bot' && <BotOdds P={o.getP()} />}
     <div className="two gsym"><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
     {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>BUZZ (space)</button>}
     {o.kind === 'place' && ['read', 'win', 'ans'].includes(v.phase) && <button className="idk" onClick={() => M.dontKnow()}>I don’t know</button>}
@@ -381,7 +391,7 @@ function Account({ exit, done }: { exit: () => void; done: (name: string) => Pro
       <div className="mu" style={{ marginTop: 8 }}>Usernames are 3–20 letters, numbers or underscores. There’s no password recovery, so choose one you’ll remember.</div></form></>
 }
 
-function Friends({ soc, reload, exit, join, room, accept }: { soc: Social | null; reload: () => void; exit: () => void; join: (room: string) => void; room: string; accept: (i: { id: number; room: string; kind?: string }) => void }) {
+function Friends({ watch, soc, reload, exit, join, room, accept }: { watch: (f: Friend) => void; soc: Social | null; reload: () => void; exit: () => void; join: (room: string) => void; room: string; accept: (i: { id: number; room: string; kind?: string }) => void }) {
   const [to, setTo] = useState(''), [msg, setMsg] = useState(''), [sure, setSure] = useState('')
   const act = async (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => { setMsg(''); try { const r: any = await friendAction(a, who); if (a === 'request') { setTo(''); setMsg(r.accepted ? `You and @${who} are now friends.` : `Request sent to @${who}.`) } } catch (e: any) { setMsg(e.message) } setSure(''); reload() }
   useEffect(() => { reload(); const t = setInterval(reload, 30000); return () => clearInterval(t) }, []) // keeps "online" and "last online" current
@@ -397,7 +407,7 @@ function Friends({ soc, reload, exit, join, room, accept }: { soc: Social | null
       {soc && soc.incoming.length > 0 && <div className="card"><b>Friend requests</b>{soc.incoming.map(n => <div className="row" key={n} style={{ margin: '6px 0' }}><span>@{n}<ModBadge name={n} /></span><button className="p" onClick={() => act('accept', n)}>Accept</button><button onClick={() => act('decline', n)}>Decline</button></div>)}</div>}
       {soc && soc.outgoing.length > 0 && <div className="card"><b>Waiting for a reply</b>{soc.outgoing.map(n => <div className="row" key={n} style={{ margin: '6px 0' }}><span>@{n}</span><button onClick={() => act('remove', n)}>Cancel</button></div>)}</div>}
     </div><div>
-      <FriendBoard soc={soc} sure={sure} setSure={setSure} act={act} play={play} challenge={challenge} room={room} />
+      <FriendBoard watch={watch} soc={soc} sure={sure} setSure={setSure} act={act} play={play} challenge={challenge} room={room} />
     </div></div></>
 }
 
@@ -414,7 +424,7 @@ const signed = (x: number | null | undefined, d = 3) => x == null ? '–' : (x >
 const dcol = (x: number | null | undefined) => x == null || Math.abs(x) < .0005 ? 'var(--mu)' : x > 0 ? 'var(--ok)' : 'var(--bad)'
 
 /** Friends list (last seen, overall + per-subject ratings, this week's change) and a leaderboard among you and your friends. */
-function FriendBoard({ soc, sure, setSure, act, play, challenge, room }: { soc: Social | null; sure: string; setSure: (s: string) => void; act: (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => void; play: (who: string) => void; challenge: (who: string) => void; room: string }) {
+function FriendBoard({ watch, soc, sure, setSure, act, play, challenge, room }: { watch: (f: Friend) => void; soc: Social | null; sure: string; setSure: (s: string) => void; act: (a: 'request' | 'accept' | 'decline' | 'remove', who: string) => void; play: (who: string) => void; challenge: (who: string) => void; room: string }) {
   const [cmp, setCmp] = useState(''), [find, setFind] = useState(''), [order, setOrder] = useState<'online' | 'rating' | 'name'>('online')
   const [view, setView] = useState<'list' | 'board'>('list'), [scope, setScope] = useState('overall'), [per, setPer] = useState<'all' | 'week'>('all')
   const abb = Object.fromEntries(HEX_ORDER), subs = HEX_ORDER.map(([k]) => k)
@@ -434,8 +444,8 @@ function FriendBoard({ soc, sure, setSure, act, play, challenge, room }: { soc: 
         <div style={{ flex: 1, minWidth: 0 }}><b>@{f.name}</b><ModBadge name={f.name} /><div className="mu" style={{ fontSize: 12.5 }}>{f.online ? 'Online now' : 'Last online ' + ago(f.seen)}{f.st?.tu ? ` · ${f.st.tu.toLocaleString()} toss-ups · ${Math.round(f.st.ok / f.st.tu * 100)}% correct` : ''}</div></div>
         <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11.5 }}>Overall</div><b style={{ fontSize: 19 }}>{f.ov != null ? f.ov.toFixed(3) : '–'}</b>{f.wk && f.wk.dov != null && <div style={{ fontSize: 12, color: dcol(f.wk.dov) }} title="Change in overall rating this week">{signed(f.wk.dov)} this week</div>}</div>
         <button onClick={() => sure === f.name ? act('remove', f.name) : setSure(f.name)}>{sure === f.name ? 'Sure?' : 'Remove'}</button></div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,minmax(0,1fr))', gap: 6, marginTop: 8 }}>{subs.map(k => <div key={k} title={`${subName(k as any)}${f.wk?.dr[k] != null ? ', this week ' + signed(f.wk.dr[k]) : ''}`} style={{ textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11 }}>{abb[k]}</div><b style={{ fontSize: 13.5 }}>{f.r[k] != null ? (+f.r[k]).toFixed(2) : '–'}</b></div>)}</div>
-      <div className="row" style={{ gap: 6, marginTop: 8 }}><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => setCmp(cmp === f.name ? '' : f.name)} aria-expanded={cmp === f.name}>{cmp === f.name ? 'Hide comparison' : 'Compare with me'}</button><button className="p" style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room || !!soc.duels?.some(d => d.too === f.name)} title={room ? 'Leave your current room first' : ''} onClick={() => challenge(f.name)}>{soc.duels?.some(d => d.too === f.name) ? '1v1 requested' : '⚔️ 1v1'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => play(f.name)}>{room ? `Invite to room ${room.toUpperCase()}` : 'Play together'}</button></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,minmax(0,1fr))', gap: 6, marginTop: 8 }}>{subs.map(k => <div key={k} title={`${subName(k as any)}${f.wk?.dr[k] != null ? ', this week ' + signed(f.wk.dr[k]) : ''}`} style={{ textAlign: 'center', padding: '4px 2px', borderRadius: 8, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontVariantNumeric: 'tabular-nums' }}><div className="mu" style={{ fontSize: 11 }}>{abb[k]}</div><b style={{ fontSize: 13.5 }}>{f.r[k] != null ? (+f.r[k]).toFixed(2) : '–'}</b>{f.r[k] != null && f.c?.[k] != null && <div className="mu" style={{ fontSize: 10 }} title="Confidence in this rating">{Math.round(f.c[k] * 100)}% sure</div>}</div>)}</div>
+      <div className="row" style={{ gap: 6, marginTop: 8 }}><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => setCmp(cmp === f.name ? '' : f.name)} aria-expanded={cmp === f.name}>{cmp === f.name ? 'Hide comparison' : 'Compare with me'}</button>{f.doing && <button style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room} title={room ? 'Leave your current room first' : f.doing.label} onClick={() => watch(f)}>👁 Watch {f.doing.kind === 'room' ? 'room' : f.doing.kind === 'place' ? 'placement' : f.doing.kind === 'bot' ? 'vs bot' : 'practice'}</button>}<button className="p" style={{ padding: '4px 10px', fontSize: 13 }} disabled={!!room || !!soc.duels?.some(d => d.too === f.name)} title={room ? 'Leave your current room first' : ''} onClick={() => challenge(f.name)}>{soc.duels?.some(d => d.too === f.name) ? '1v1 requested' : '⚔️ 1v1'}</button><button style={{ padding: '4px 10px', fontSize: 13 }} onClick={() => play(f.name)}>{room ? `Invite to room ${room.toUpperCase()}` : 'Play together'}</button></div>
       {cmp === f.name && soc.self && <Compare me={soc.self} them={f} />}
     </div>)}</>) : <>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>{chip(per === 'all', 'All-time', () => setPer('all'), 'a')}{chip(per === 'week', 'This week', () => setPer('week'), 'w')}</div>
@@ -467,6 +477,7 @@ function Compare({ me, them }: { me: Friend; them: Friend }) {
   return <div style={{ marginTop: 8 }}>
     {subs.length > 0 && <Hex size={220} subjects={subs} series={[{ name: 'You', color: 'var(--ac)', vals: me.r }, { name: '@' + them.name, color: '#c026d3', vals: them.r }]} />}
     <div className="mu" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 62px 62px 62px', gap: 6, fontSize: 11.5, textTransform: 'uppercase' }}><span /><span style={{ textAlign: 'right', color: 'var(--ac)' }}>You</span><span style={{ textAlign: 'right', color: '#c026d3' }}>Them</span><span style={{ textAlign: 'right' }}>Diff</span></div>
+    <div style={{ margin: '4px 0 10px' }}><WinOdds a={{ name: 'You', color: 'var(--ac)', ov: me.ov, r: me.r }} b={{ name: '@' + them.name, color: '#c026d3', ov: them.ov, r: them.r }} /></div>
     {line('Overall', me.ov != null ? me.ov.toFixed(2) : '–', them.ov != null ? them.ov.toFixed(2) : '–', diff(me.ov, them.ov))}
     {subs.map(k => line(subName(k as any), me.r[k] != null ? (+me.r[k]).toFixed(2) : '–', them.r[k] != null ? (+them.r[k]).toFixed(2) : '–', diff(me.r[k], them.r[k])))}
     {line('Toss-ups correct', acc(me), acc(them))}

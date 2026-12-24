@@ -36,9 +36,13 @@ function keepHistory(old: any, p: any): boolean {
   return merged
 }
 /** Just what the friends screen needs from a profile. */
-const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, true])), st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
+const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, true])), c: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, +confO(p.n[k]).toFixed(2)])), st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
 export class Accounts {
   sql: any
+  /** Who is playing right now and who is watching them. Held in memory only: players re-send it every few seconds. */
+  lives = new Map<string, { at: number; kind: string; label: string; code: string; snap: any; w: Map<string, number> }>()
+  watchersOf(l: { w: Map<string, number> }) { const now = Date.now(); for (const [n, t] of l.w) if (now - t > 6000) l.w.delete(n); return [...l.w.keys()] }
+  doing(n: string) { const l = this.lives.get(n); return l && Date.now() - l.at < 15000 ? { kind: l.kind, label: l.label, code: l.code } : null }
   constructor(public state: any, public env: any) {
     this.sql = state.storage.sql
     for (const q of [
@@ -313,6 +317,19 @@ export class Accounts {
         this.run('UPDATE users SET profile = ? WHERE name = ?', changed || merged ? JSON.stringify(prof) : s, me); return changed ? { ok: true, profile: prof } : { ok: true }
       }
       case 'friends': return this.social(await this.who(auth))
+      case 'live/put': {
+        const me = await this.who(auth)
+        if (JSON.stringify(b.snap ?? null).length > 20000) throw new Fail(413, 'Too large.')
+        const l = { at: Date.now(), kind: ['place', 'bot', 'prac', 'room'].includes(b.kind) ? b.kind : 'prac', label: String(b.label ?? '').slice(0, 80), code: String(b.code ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8), snap: b.snap ?? null, w: this.lives.get(me)?.w || new Map<string, number>() }
+        this.lives.set(me, l); return { watchers: this.watchersOf(l) }
+      }
+      case 'live/stop': { this.lives.delete(await this.who(auth)); return { ok: true } }
+      case 'live/get': {
+        const me = await this.who(auth), them = uname(b.user)
+        if (!this.one("SELECT 1 AS x FROM friends WHERE status = 'accepted' AND ((a = ? AND b = ?) OR (a = ? AND b = ?))", me, them, them, me)) throw new Fail(403, 'You can only watch friends.')
+        const l = this.lives.get(them); if (!l || Date.now() - l.at > 15000) return { live: null, watchers: [] }
+        l.w.set(me, Date.now()); return { live: { kind: l.kind, label: l.label, code: l.code, snap: l.snap }, watchers: this.watchersOf(l) }
+      }
       case 'friends/request': {
         const me = await this.who(auth), to = uname(b.to)
         if (to === me) throw new Fail(400, 'That’s you!')
@@ -353,7 +370,7 @@ export class Accounts {
       const u = this.one('SELECT seen, profile FROM users WHERE name = ?', n); let p: any = {}; try { p = JSON.parse(u?.profile || '{}') || {} } catch { /* none */ }
       const b = brief(p); let base: any = null; try { const x = this.one('SELECT data FROM snap WHERE name = ? AND wk = ?', n, wk); base = x ? JSON.parse(x.data) : null } catch { /* none */ }
       const dr: Record<string, number> = {}; if (base) for (const k of Object.keys(b.r)) if (b.d[k] && base.r?.[k] != null && base.d?.[k]) dr[k] = +(b.r[k] - base.r[k]).toFixed(3)
-      return { name: n, online: !!u && now - u.seen < ONLINE, seen: u?.seen || 0, r: Object.fromEntries(Object.keys(b.r).filter(k => b.d[k]).map(k => [k, b.r[k]])), ov: b.ov, st: b.st, wk: base ? { dov: b.ov != null && base.ov != null ? +(b.ov - base.ov).toFixed(3) : null, dr, tu: Math.max(0, b.st.tu - base.st.tu), ok: Math.max(0, b.st.ok - base.st.ok) } : null }
+      return { name: n, online: !!u && now - u.seen < ONLINE, seen: u?.seen || 0, r: Object.fromEntries(Object.keys(b.r).filter(k => b.d[k]).map(k => [k, b.r[k]])), c: b.c, ov: b.ov, st: b.st, doing: n === me ? null : this.doing(n), wk: base ? { dov: b.ov != null && base.ov != null ? +(b.ov - base.ov).toFixed(3) : null, dr, tu: Math.max(0, b.st.tu - base.st.tu), ok: Math.max(0, b.st.ok - base.st.ok) } : null }
     }
     const all = this.rows('SELECT * FROM friends WHERE a = ? OR b = ?', me, me)
     return {

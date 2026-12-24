@@ -66,7 +66,8 @@ export class Match {
   get = () => this.v
   set(p: Partial<View>) { this.v = { ...this.v, ...p }; this.L.forEach(f => f()) }
   stop() { this.rd++; clearInterval(this.tm); clearTimeout(this.at); this.cb = null; this.tcb = null; this.saGo = null }
-  dispose() { this.stop(); this.o.room?.leave() }
+  dead = false
+  dispose() { this.dead = true; this.stop(); this.o.room?.leave() }
   /** Ends a practice or bot match right now and shows a summary. Everything answered so far is already saved in History, and the ratings already moved as you answered. */
   end() {
     if (this.mp || this.o.kind === 'place' || this.ph === 'ended') return
@@ -168,16 +169,9 @@ export class Match {
   placeLen() { return [5, 10, 20].includes(this.o.len as number) ? this.o.len! : 20 }
   finishPlace() {
     const ab = this.ab!, sub = this.o.fix!, ok = this.game.qs.filter(x => x.ok).length
-    // Confidence can never exceed what the length of the test can support (express 5 → 25%, rapid 10 → 40%, full 20 → 70%), however fast or lucky the answers were.
-    const cap = this.placeLen() <= 5 ? .25 : this.placeLen() <= 10 ? .4 : .7
-    let r = +ab.mean.toFixed(3), conf = Math.min(cap, placeConf(Math.min(ab.n, this.placeLen()), ab.sd)); if (!Number.isFinite(r)) r = 5; if (!Number.isFinite(conf)) conf = 0
-    this.stop(); this.o.mutate(P => {
-      // A retake adds to what is already known instead of replacing it: the two estimates are blended by confidence, and the confidence combines (never above 70%), so a short retake can't be used to reset or inflate a rating.
-      const c0 = confOf(P.n[sub] || 0), r0 = P.r[sub] ?? 5
-      if (c0 > 0) { r = +((r0 * c0 + r * conf) / Math.max(.001, c0 + conf)).toFixed(3); conf = +Math.max(Math.min(c0, .99), Math.min(.7, 1 - (1 - c0) * (1 - conf))).toFixed(3) }
-      if (P.hist?.[sub]) rebase(P.hist[sub], r, nForConf(conf)); P.r[sub] = r; P.n[sub] = nForConf(conf); P.diag[sub] = true; P.confidence ||= {}; P.confidence[sub] = conf
-    })
-    this.game.end = { r, sd: +ab.sd.toFixed(3), conf, est: +ab.mean.toFixed(3), start: +this.startR.toFixed(3) } as any; this.persist()
+    this.stop(); let r = 5, conf = 0
+    this.o.mutate(P => { r = P.r[sub] ?? 5; conf = +confOf(P.n[sub] || 0).toFixed(3); P.r[sub] = r; P.diag[sub] = true; P.confidence ||= {}; P.confidence[sub] = conf })
+    this.game.end = { r, sd: +ab.sd.toFixed(3), conf, est: r, start: +this.startR.toFixed(3) } as any; this.persist()
     this.set({ phase: 'placed', placed: { r, sd: ab.sd, n: ab.n, ok, conf }, text: '', choices: null, typing: null, sa: false, canBuzz: false, status: '', msg: '', note: '' })
   }
   /** Speed tier, judged against the earliest realistic buzz point (rel: <= 0 is at or before it, 1 is the end of everything read). A buzz before that point is always Lightning or Fast, never Late. */
@@ -218,14 +212,15 @@ export class Match {
   placeGrade(ok: boolean, given: string | null) {
     if (this.placeDone === this.n) return // one answer per question: a double-fire (very fast buzzing and a timer) must never count twice
     this.placeDone = this.n
-    const q = this.q, ab = this.ab!, e0 = ab.mean
-    // Buzzing at once and typing a bare letter before the choices were even read is a blind guess: it carries no information, so it is not counted (it can't lift the estimate).
-    const blind = !!q.choices && this.intr && !this.idk && /^[WXYZ]\)?$/i.test((given || '').trim()) && this.bi < this.nq
-    if (!blind) ab.update(clamp(q.d + PLACE_SHIFT, 0, 10), ok, this.idk, !!q.choices)
-    const e1 = ab.mean
-    this.o.mutate(P => { topic(P, q.sub, q.topic, ok) })
-    this.bump(ok, false); this.record({ ok, neg: false, given, e0, e1, pts: 0, rated: true, noBuzz: !this.who })
-    this.set({ note: `${this.idk ? 'Skipped' : this.tierOf(this.intr ? this.relPos(this.bi) : 1, !!this.who, this.intr)} · estimate ${e0.toFixed(3)} → ${e1.toFixed(3)}` })
+    const q = this.q, ab = this.ab!
+    ab.update(q.d, ok, this.idk, !!q.choices) // only used to choose how hard the next question is
+    // The rating itself moves exactly as it does for any other toss-up.
+    const skipped = this.idk || !this.who, neg = !ok && !skipped && this.intr && given !== null
+    const sp = skipped ? 0 : this.intr ? .55 + .45 * (1 - clamp(this.relPos(this.bi), 0, 1)) : .4 * (1 - this.el / this.winSec)
+    let r0 = 0, r1 = 0; takeHids()
+    this.o.mutate(P => { topic(P, q.sub, q.topic, ok); P.st.tu++; P.st.tm += sp; if (ok) P.st.ok++; if (neg) P.st.neg++; r0 = P.r[q.sub] ?? 5; if (isRated(q)) { upd(P, q.sub, q.d, ok ? .55 + .45 * sp : 0, 0, { w: skipped ? .4 : 1, mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } r1 = P.r[q.sub] ?? 5 })
+    this.bump(ok, neg); this.record({ ok, neg, given, e0: r0, e1: r1, pts: 0, rated: isRated(q), noBuzz: !this.who, hid: takeHids() })
+    this.set({ note: `${this.idk ? 'Skipped' : this.tierOf(this.intr ? this.relPos(this.bi) : 1, !!this.who, this.intr)} · rating ${r0.toFixed(3)} → ${r1.toFixed(3)}` })
     this.fin(this.idk ? (this.who && !given && this.ph !== 'ans' ? '' : '') + 'You skipped this one (I don’t know). Answer: ' + ansText(q) + '.' : ok ? 'Correct.' : (given ? 'Incorrect. ' : 'Time. ') + 'Answer: ' + ansText(q) + '.')
   }
   async gradeText(t: string | null) {

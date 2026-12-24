@@ -72,7 +72,7 @@ export function selectFromBank(R: Rules, bank: Question[], order: string[], used
   for (const sub of order) {
     const c = bank.filter(q => q.sub === sub && !used.has(q.tu)
       && (!R.tps.length || R.tps.includes(tpKey(q)))
-      && (rep ? q.tu !== rep.tu && !!q.dr && Math.abs(q.d - rep.d) <= (rep as any).tol && (rep.kind === 'tu' || !!q.bn) : (rg => q.dr ? q.d >= rg[0] && q.d <= rg[1] : rg[0] <= 1 && rg[1] >= 10)(dRange(R, sub)))
+      && (rep ? q.tu !== rep.tu && !topicGivesAway(q.topic, q.ans, q.choices, q.ax) && !!q.dr && Math.abs(q.d - rep.d) <= (rep as any).tol && (rep.kind === 'tu' || !!q.bn) : (rg => q.dr ? q.d >= rg[0] && q.d <= rg[1] : rg[0] <= 1 && rg[1] >= 10)(dRange(R, sub)))
       && (!(R.srcs.length || R.ys.length || R.rounds.length) || (m => (!R.srcs.length || R.srcs.some(s => sourceMatches(m.src, s))) && (!R.ys.length || R.ys.includes(ysOf(m))) && (!R.rounds.length || R.rounds.includes(m.rnd || '')))(meta(q))))
     if (!c.length) continue
     if (rep) return c.sort((a, b) => Math.abs(a.d - rep.d) - Math.abs(b.d - rep.d))[0]
@@ -135,4 +135,12 @@ export function botRatings(overall: number, mains: string[]): Record<string, num
     return Object.fromEntries(SIX.map((k, i) => [k, v[i]]))
   }
   return Object.fromEntries(SIX.map(k => [k, overall]))
+}
+
+/** True when the topic label shown with a question contains its answer (for multiple choice, the text of the right choice). Such a question is replaced on request without asking the AI. */
+export function topicGivesAway(topic: unknown, ans: unknown, choices?: Record<string, string> | null, also?: string[]): boolean {
+  const norm = (x: unknown) => ' ' + String(x ?? '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9\u00c0-\u024f]+/g, ' ').trim().split(' ').map(w => w.length > 3 ? w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1') : w).join(' ') + ' '
+  const t = norm(topic); if (t.trim().length < 3) return false
+  const answers = choices && typeof ans === 'string' && choices[ans] !== undefined ? [choices[ans]] : [ans, ...(also || [])]
+  return answers.some(a => { const n = norm(String(a ?? '').replace(/\b(accept|also)\b.*$/i, '')), w = n.trim().replace(/^(the|a|an) /, ''); return w.length >= 3 && !/^[\d ]+$/.test(w) && t.includes(' ' + w + ' ') })
 }
