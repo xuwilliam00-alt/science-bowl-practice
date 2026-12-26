@@ -1,9 +1,9 @@
 import { answerSecs } from './answertime'
-import { aiJson, coach, lsGet, lsSet, store, type Room } from './platform'
+import { coach, lsGet, lsSet, store, type Room } from './platform'
 import { meme } from './memes'
-import { botGuess, earliestIndex, planBot, brainPrompt, applyBrain, styled, type Brain, type BotPlan } from './botsim'
+import { botGuess, earliestIndex, planBot, type BotPlan } from './botsim'
 import type { Mk } from './marked'
-import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, soundsSame, topic, upd, hasRating, rebase } from './engine'
+import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
 import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, mcGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
 
@@ -132,9 +132,7 @@ export class Match {
       seedPlayed(); const r = this.o.getP().r[sub] ?? 5, pl = playedKeys(), all = store.bank().filter(x => x.sub === sub && !this.used.has(x.tu)), fresh = all.filter(x => !pl[qkey(x)])
       // unplayed questions first; when they run out, the ones played longest ago
       const c = (fresh.length ? fresh : all.sort((x, y) => (pl[qkey(x)] || 0) - (pl[qkey(y)] || 0)).slice(0, 60)).sort((x, y) => (isRated(x) ? Math.abs(x.d - r) : 1.5) - (isRated(y) ? Math.abs(y.d - r) : 1.5))
-      // stay close to the rating: widen the band only when nothing is in it
-      const band = [.6, 1.2].map(w => c.filter(x => isRated(x) && Math.abs(x.d - r) <= w)).find(b => b.length), pool = band || c.slice(0, 20)
-      if (pool.length) { const q = pool[Math.floor(Math.random() * pool.length)]; this.used.add(q.tu); markPlayed(q); return q }
+      if (c.length) { const q = c[Math.floor(Math.random() * Math.min(Math.max(20, Math.ceil(c.length * .3)), c.length))]; this.used.add(q.tu); markPlayed(q); return q }
     }
     const Q = (this.Qs[sub] ||= [])
     if (!Q.length) Q.push(...await gen(sub, this.diffs(sub), this.o.tp)); else if (Q.length < 2) gen(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
@@ -148,8 +146,6 @@ export class Match {
     this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? ' · 🤖 AI-generated' : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '' })
     const bot = this.o.kind === 'bot'
     if (bot) this.plan = planBot(q, this.bot, botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), rt.words, rt.nq) // realistic: never before the numbers (or choices) have been given
-    if (bot) styled(this.plan, lsGet('bl-bot-style') || '', rt.words.length)
-    if (bot) { const pl = this.plan; void aiJson<{ bots: Brain[] }>(brainPrompt(q, rt.words, [this.bot], lsGet('bl-bot-style') || ''), 'low', .7).then(r => { if (this.q === q && this.plan === pl && !this.who && this.ph === 'read') applyBrain(pl, r?.bots?.[0], q, rt.words, rt.nq, this.i) }).catch(() => { /* keep the fallback plan */ }) }
     this.read(rt.text, i => { this.i = i; this.set({ text: showWords(this.w, i, this.starts) }); if (bot && !this.who && this.ph === 'read' && i >= this.plan.at) this.botBuzz() }, () => {
       if (this.ph !== 'read') return; this.ph = 'win'; this.set({ phase: 'win', status: this.o.kind === 'place' ? `${this.winSec} seconds to buzz, or press “I don’t know”…` : '5 seconds to buzz…' })
       this.timer(this.winSec, t => { if (bot && !this.who && t >= this.plan.winT) this.botBuzz() }, winEnd)
@@ -196,7 +192,7 @@ export class Match {
     this.persist()
   }
   persist() { if (this.o.kind !== 'mp' && this.game.qs.length) this.o.saveGame?.({ ...this.game }) }
-  next() { this.paused = false; const len = Number(lsGet('bl-match-len')) || 0; if (this.o.kind === 'bot' && len && this.v.phase === 'done' && this.game.qs.length >= len) return void this.end(); if (this.o.kind === 'place' && this.v.phase === 'done' && this.v.canNext) { this.set({ canNext: false, msg: '', paused: false }); return void this.round() } this.mp ? this.o.host && this.mpRound() : this.round() }
+  next() { this.paused = false; if (this.o.kind === 'place' && this.v.phase === 'done' && this.v.canNext) { this.set({ canNext: false, msg: '', paused: false }); return void this.round() } this.mp ? this.o.host && this.mpRound() : this.round() }
   togglePause() {
     if (this.mp || !['read', 'win', 'ans', 'bonus'].includes(this.v.phase)) return
     this.paused = !this.paused
@@ -238,7 +234,7 @@ export class Match {
   async gradeText(t: string | null) {
     const q = this.q; if (t === null) return this.grade(null)
     const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = q.choices ? mcGrade(t, q.choices, q.ans) : rejectsBareNumber(q.tu, t) ? false : gradeList(q.tu, t, accepts, q.nx) ?? quickGrade(t, accepts, null, q.ans, q.nx)
-    if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = q.choices ? await soundsSame(t, q.choices[q.ans]) : await judge(q.tu, accepts, t, q.nx || []) }
+    if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = await judge(q.tu, accepts, t, q.nx || []) }
     if (this.ph === 'ans') this.grade(t, ok)
   }
   botBuzz() {
@@ -252,11 +248,11 @@ export class Match {
         const botAt = early ? this.i : this.N; let e0 = r0, e1 = r0, loss = 0
         this.o.mutate(P => { if (!isRated(q)) return; e0 = P.r[q.sub] ?? 5; const k = .6 / (1 + (P.n[q.sub] || 0) / 18), f = this.simBot == null ? 0 : clamp(1 - Math.max(0, this.simBot - botAt) / Math.max(1, .25 * this.N), 0, 1); loss = +(f * .12 * k * expected(e0, q.d)).toFixed(3); P.r[q.sub] = +clamp(e0 - loss, 0, 10).toFixed(3); e1 = P.r[q.sub] })
         this.outLoss = loss; this.record({ ok: false, neg: false, given: null, e0, e1, pts: 0, rated: isRated(q), botWon: true })
-        this.award('bot', 'tu', 4); const bn = !!q.bn && ((this.plan as any).bonusOk ?? Math.random() < p); if (bn) this.award('bot', 'bonus', 10)
+        this.award('bot', 'tu', 4); const bn = !!q.bn && Math.random() < p; if (bn) this.award('bot', 'bonus', 10) // the bot's bonus is just decided by chance, from its strength against the difficulty
         this.fin('Bot answered correctly' + (bn ? ' and got the bonus' : '') + '. Answer: ' + ansText(q) + '.' + (this.outLoss > 0 ? ` You were outbuzzed on a question someone rated like you should have beaten it on: rating −${this.outLoss.toFixed(3)}.` : ''))
       } else {
         if (early) { this.award('bot', 'neg', 0); this.award('me', 'pen', 4) } // the bot's wrong interrupt is a neg on the bot's row
-        const pg = this.plan.guess, g = pg ? (q.choices ? `${pg}) ${q.choices[pg]}` : pg) : botGuess(q).text // what the bot said, so a miss is never just "wrong"
+        const g = botGuess(q).text // what the bot said, so a miss is never just "wrong"
         this.rereadForPlayer(early ? `The bot interrupted and was wrong, answering “${g}”! You get 4 points, and the question is reread for you.` : `The bot was wrong, answering “${g}”. You get 5 seconds to buzz.`, early)
       }
     })
@@ -273,10 +269,10 @@ export class Match {
   }
   /** After YOU get it wrong the bot gets its turn (reread after an interrupt neg, otherwise a fresh 5 seconds). */
   botSecond(neg: boolean, base: string) {
-    const q = this.q, p = botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), knows = (this.plan as any).bonusOk !== undefined ? this.plan.correct : Math.random() < p; this.second = true
+    const q = this.q, p = botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), knows = Math.random() < p; this.second = true
     this.set({ msg: base, canBuzz: false, typing: null, sa: false })
     const answer = () => {
-      if (knows) { this.award('bot', 'tu', 4); const bn = !!q.bn && ((this.plan as any).bonusOk ?? Math.random() < p); if (bn) this.award('bot', 'bonus', 10); this.fin(`${base}The bot got it${bn ? ' and the bonus' : ''}. Answer: ${ansText(q)}.`) }
+      if (knows) { this.award('bot', 'tu', 4); const bn = !!q.bn && Math.random() < p; if (bn) this.award('bot', 'bonus', 10); this.fin(`${base}The bot got it${bn ? ' and the bonus' : ''}. Answer: ${ansText(q)}.`) }
       else this.fin(`${base}The bot didn’t get it either (it guessed “${botGuess(q).text}”). Answer: ${ansText(q)}.`)
     }
     const window = () => { this.ph = 'win'; this.set({ phase: 'win', status: '🤖 5 seconds for the bot to buzz…' }); const winT = .4 + Math.random() * 2.6 * (1 - this.bot / 14); this.timer(5, t => { if (knows && t >= winT) { clearInterval(this.tm); answer() } }, answer) }

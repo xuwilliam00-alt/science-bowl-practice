@@ -1,4 +1,3 @@
-import { mcSoundPrompt } from './read'
 import { aiJson, lsGet, lsSet, store } from './platform'
 import { LIST_RULE, CAT_SUBJECT, catIsMisc, catKey, fixTex, longTopic, loose, metaFromName, shortTopic, type Meta } from './read'
 import { ALL_SUBJECTS, subName } from './types'
@@ -262,10 +261,6 @@ export function cleanBonus(x: any) {
   return x
 }
 /** AI judge for typed answers that don't obviously match. Falls back to a forgiving text comparison if the AI is unavailable. */
-/** Read out loud, is this misspelling exactly the choice? Without the AI, only exact spelling counts. */
-export async function soundsSame(typed: string, choice: string): Promise<boolean> {
-  try { return (await aiJson<{ correct: boolean }>(mcSoundPrompt(typed, choice), 'low', 0)).correct === true } catch { return false }
-}
 export async function judge(stem: string, accepts: string[], typed: string, rejects: string[] = []): Promise<boolean> {
   try {
     const o = await aiJson<{ correct: boolean }>(`You are grading a Science Bowl response.\nQuestion: ${stem}\nOfficial answer(s): ${JSON.stringify(accepts)}. These are examples/explicit answers, NOT an exhaustive list: accept any scientifically or mathematically correct response that directly answers the question, including equivalent terminology, equivalent expressions, alternate correct methods, reasonable precision and accepted keyboard notation. Do not accept answers contradicted by question constraints or explicit reject list. ${rejects.length ? '\nDo NOT accept: ' + JSON.stringify(rejects) : ''}\nStudent response: ${JSON.stringify(typed)}\nMark it correct only if it clearly means the same thing as an official answer (an equivalent form, synonym, equal number or expression, or a harmless spelling error). Reject answers that are only partly right, vague, or merely related. ${LIST_RULE} Return ONLY JSON {"correct":true|false}.`)
@@ -378,10 +373,10 @@ export class PlacementPool {
   fresh = (x: Question) => !this.used.has(plain(x.tu)) && !this.seen(x)
   /** Only questions whose difficulty was rated on the current scale (multiple choice or short answer). */
   bank() { return store.bank().filter(x => x.sub === this.sub && x.dr && this.fresh(x)) }
-  async warm() { if (this.bank().length) return; const r = await Promise.allSettled([gen(this.sub, [1, 2, 3, 4]), gen(this.sub, [5, 6, 7, 9])]); for (const x of r) if (x.status === 'fulfilled') this.cache.push(...x.value) }
+  async warm() { if (this.bank().length >= 30) return; const r = await Promise.allSettled([gen(this.sub, [1, 2, 3, 4]), gen(this.sub, [5, 6, 7, 9])]); for (const x of r) if (x.status === 'fulfilled') this.cache.push(...x.value) }
   pick(t: number) { const c = [...this.bank(), ...this.cache.filter(this.fresh)].filter(x => Math.abs(x.d - t) <= .75).sort((a, b) => Math.abs(a.d - t) - Math.abs(b.d - t)); return c[Math.floor(Math.random() * Math.min(3, c.length))] }
   async next(t: number): Promise<Question | undefined> {
-    let q = this.pick(t) || [...this.bank()].sort((a, b) => Math.abs(a.d - t) - Math.abs(b.d - t))[0]
+    let q = this.pick(t)
     if (!q) { const d = clamp(Math.round(t), 0, 10); try { this.cache.push(...await gen(this.sub, [d, d, d])) } catch { /* fall back to any unseen question */ } q = this.pick(t) || [...this.bank(), ...this.cache.filter(this.fresh)].sort((a, b) => Math.abs(a.d - t) - Math.abs(b.d - t))[0] }
     if (q) this.used.add(plain(q.tu)); return q
   }

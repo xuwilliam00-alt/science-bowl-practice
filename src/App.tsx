@@ -1,9 +1,5 @@
-import { NeedsAttention } from './modx'
-import { Welcome, MatchSetup } from './setup'
-import { due, Recap, Review } from './review'
-import { claimRefunds, fileReport } from './reports'
 import { follow, unfollow, Eye, Spectate, useWatchers } from './live'
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode , Fragment } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Match, type BoardRow, type LogRow, type Opts } from './match'
 import { Marked } from './marked'
 import { Ability, PLACE_TIERS, PlacementPool, clamp, confOf, PLACE_SHIFT, levelName, tops, topic, unrate, upd } from './engine'
@@ -25,18 +21,17 @@ import { History } from './history'
 import { addGame, loadHist, updateGame } from './hist'
 import TeamGame, { activeRoom, weightedElo } from './team'
 import { Icon, ModeToggle, Settings, AiStatusCard } from './settings'
-import { lsGet, API, coach, getGuestUntil, isMod, loadReport, lsSet, modSub, setAccess, setMod, store } from './platform'
+import { API, coach, getGuestUntil, isMod, loadReport, lsSet, modSub, setAccess, setMod, store } from './platform'
 import { KindBanner, ModBadge } from './badge'
 import { invite, acceptDuel, accGet, listHidden, available, isModAccount, dismissInvite, friendAction, getProfile, putProfile, refreshAccess, scheduleSave, sendReport, setServerProfileHandler, signIn, signOut, social, useUser, verify, type Friend, type Social } from './account'
 import { pdfText } from './pdf'
 import { TypedBox } from './typed'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
-type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' | 'review' | 'match' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
+type Scr = { k: 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
 
 /** Fills in anything missing from a saved profile (older saves, or one loaded from an account). */
-const normProfile = (s: any): Profile => { if (s?.p?.src === 'ai' && !s.p.srcSet) s = { ...s, p: { ...s.p, src: 'bank' } } // one-time switch to uploaded packets; choosing AI again afterwards sticks
-  const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, srcSet: true, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
+const normProfile = (s: any): Profile => { const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
 const short = (s: string) => subName(s).replace('Chemistry', 'Chem').replace('Earth & Space', 'Earth')
 
 export default function App() {
@@ -76,8 +71,7 @@ export default function App() {
     const f = (e: StorageEvent) => { if (!e.key?.endsWith('bl-profile') || !e.newValue) return; const s = store.load(); if (s) { const n = normProfile(s); ref.current = n; setP(n) } }
     addEventListener('storage', f); return () => removeEventListener('storage', f)
   }, [])
-  useEffect(() => { if (user) void claimRefunds(mutate).then(n => { if (n) toast(`A moderator upheld your report: ${n} rating change${n > 1 ? 's' : ''} reversed.`) }).catch(() => {}) }, [user])
-  useEffect(() => { setServerProfileHandler(p => adopt(normProfile(p))); return () => setServerProfileHandler(null) }, [])
+  useEffect(() => { setServerProfileHandler(p => adopt({ ...newProfile(), ...p })); return () => setServerProfileHandler(null) }, [])
   const home = () => setScr({ k: 'home' })
   // The online room stays connected in the background while you look at settings, stats and so on (see the Ongoing team match button).
   const [teamOn, setTeamOn] = useState(false), [roomCode, setRoomCode] = useState<string | null>(null), [teamKey, setTeamKey] = useState(0), autoRef = useRef<string | undefined>(), duelRef = useRef<'A' | 'B' | undefined>()
@@ -105,11 +99,7 @@ export default function App() {
     : job.finished ? <div className="card ok"><b>✓ {job.msg}</b> <button style={{ marginLeft: 8 }} onClick={dismissJob}>Dismiss</button></div> : null
   const rrBanner = rr.running ? <div className="card mu">Rating question difficulty with the AI: <b>{rr.done.toLocaleString()}/{rr.total.toLocaleString()}</b>{rr.pauseUntil > Date.now() && <> · ⏸ Gemini’s limit was hit, unpausing in <b><Countdown until={rr.pauseUntil} /></b></>}. You can keep using the app.</div> : null
   const roomBar = roomCode && scr.k !== 'team' ? <div className="card ok"><div className="row" style={{ alignItems: 'center' }}><span>🏁 You’re still in team room <b>{roomCode}</b> (the game keeps running).</span><button className="p" onClick={() => setScr({ k: 'team' })}>Return to the match (RR)</button></div></div> : null
-  const tabs = ['profile', 'topics', 'hist', 'stats'].includes(scr.k) && <nav className="row" aria-label="Progress sections">{([['profile', 'Profile'], ['topics', 'Topics'], ['hist', 'History'], ['stats', 'Statistics']] as const).map(([k, n]) => <button key={k} className={scr.k === k ? 'p' : ''} aria-current={scr.k === k ? 'page' : undefined} onClick={() => setScr({ k })}>{n}</button>)}</nav>
-  const nav = <nav className="appnav" aria-label="Main">{([['Today', scr.k === 'home', home], ['Play', scr.k === 'setup', () => setScr({ k: 'setup' })], ['Team', scr.k === 'team', () => openTeam()], ['Progress', !!tabs, () => setScr({ k: 'profile' })], ['Review', scr.k === 'review', () => setScr({ k: 'review' })], ['Questions', scr.k === 'db', () => setScr({ k: 'db' })], ['Settings', false, () => setShowSet(true)]] as const).map(([n, on, go]) => <button key={n} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={go}>{n}</button>)}</nav>
-  const wrap = (el: JSX.Element | null) => <>{scr.k !== 'team' && nav}{banner}{rrBanner}{roomBar}<main>{tabs}{el}</main>{teamEl}{showSet && scr.k !== 'home' && <Settings P={P} mutate={mutate} placed={placed} close={() => setShowSet(false)} modTools={() => { setShowSet(false); setScr({ k: 'upload' }) }} />}</>
-  if (scr.k === 'match') return wrap(<MatchSetup can={store.subjects().some(s => P.diag[s])} start={() => { setScr({ k: 'home' }); play({ kind: 'bot' }) }} exit={home} />)
-  if (scr.k === 'review') return wrap(<Review user={user || ''} exit={home} />)
+  const wrap = (el: JSX.Element | null) => <>{banner}{rrBanner}{roomBar}{el}{teamEl}</>
   if (scr.k === 'hist') return wrap(<History user={user || ''} exit={home} />)
   if (scr.k === 'profile') return wrap(<Profile_ user={user || ''} mutate={mutate} P={P} exit={home} />)
   if (scr.k === 'topics') return wrap(<Topics_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
@@ -121,10 +111,6 @@ export default function App() {
   if (scr.k === 'acct') return wrap(<Account exit={home} done={async n => { await authed(n); home() }} />)
   if (scr.k === 'watch') return wrap(<Spectate user={scr.user} exit={() => setScr({ k: 'friends' })} joinRoom={code => openTeam(code)} />)
   if (scr.k === 'friends') return wrap(<Friends watch={(f: Friend) => f.doing?.kind === 'room' ? openTeam(f.doing.code) : setScr({ k: 'watch', user: f.name })} soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
-  useEffect(() => { // an invite link: ?room=CODE opens that room once
-    const u = new URL(location.href), code = (u.searchParams.get('room') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8)
-    if (code) { u.searchParams.delete('room'); history.replaceState(null, '', u); openTeam(code) }
-  }, [])
   const skipPlace = (l: string[]) => mutate(c => { for (const x of l) if (!c.diag[x]) { c.diag[x] = true; c.r[x] = c.r[x] ?? 5; c.n[x] = c.n[x] || 0; c.confidence ||= {}; c.confidence[x] = 0 } })
   const subs = store.subjects(), placed = subs.filter(s => P.diag[s]), can = placed.length > 0
   return wrap(<>
@@ -138,24 +124,22 @@ export default function App() {
           {pl === s ? <div style={{ marginTop: 8, textAlign: 'left' }}><div className="mu" style={{ marginBottom: 4 }}>Choose a length (longer = more confident rating):</div>{PLACE_TIERS.map(t => <button key={t.n} className="p" style={{ display: 'block', width: '100%', margin: '4px 0' }} onClick={() => { setPl(null); play({ kind: 'place', fix: s, len: t.n }) }}>{t.name} · {t.n} questions<span className="mu" style={{ display: 'block', fontWeight: 400, color: 'inherit', opacity: .75 }}>{t.blurb}</span></button>)}<button style={{ width: '100%' }} onClick={() => setPl(null)}>Cancel</button></div>
           : <button style={{ marginTop: 6 }} className={P.diag[s] ? '' : 'p'} onClick={() => setPl(s)}>{P.diag[s] ? 'Retake placement' : 'Take placement test'}</button>}{!P.diag[s] && pl !== s && <button style={{ marginTop: 6, marginLeft: 6 }} title="Start at 5.000 with no confidence; your rating finds its level as you play." onClick={() => skipPlace([s])}>Skip</button>}</div>)}</div>
         <input style={{ width: '100%', boxSizing: 'border-box' }} placeholder="Your name" value={P.name} onChange={e => mutate(c => { c.name = e.target.value })} />
-        <div className="mu" style={{ margin: '6px 0 10px' }}>Ratings are on a 0–10 scale and are weighted toward questions close to your level.</div>
+        <div className="mu" style={{ margin: '6px 0 10px' }}>Ratings are on a 0–10 scale and are weighted toward questions close to your level.</div><div className="card"><b>AI connection</b><AiStatusCard /></div>
         {!can && <div className="card"><b>Take a placement test to unlock play, or skip it.</b><div style={{ margin: '6px 0' }}><button onClick={() => skipPlace(subs)} title="Every subject starts at 5.000 with 0% confidence; ratings move quickly at first and settle as you play.">Skip placement for all subjects</button></div><div className="mu">Each subject has its own adaptive test (Express 5, Rapid 10 or Full 20 questions; longer tests give a more confident rating) that is read out like a real round and gets harder or easier based on your answers. You can press “I don’t know” instead of guessing. Questions marked 🤖 were written by AI.</div></div>}
       </div>
       <div>
         {soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}
-        <Welcome P={P} mutate={mutate} playOne={() => { skipPlace(store.subjects()); setTimeout(() => play({ kind: 'prac' }), 80) }} place={() => setPl('math')} team={() => { skipPlace(store.subjects()); setTimeout(() => openTeam(), 80) }} />
         <h2>Play</h2>
-        <div className="card today"><div><b>Today’s training</b><div className="mu">{due(user || '').length} missed questions due for review</div></div><div className="row">{due(user || '').length > 0 && <button className="p" onClick={() => setScr({ k: 'review' })}>Review</button>}<button disabled={!can} onClick={weak}>Drill weak topics</button></div></div>
-        <div className="row"><button className="p" disabled={!can} onClick={() => setScr({ k: 'match' })}>Play vs bot</button><button disabled={!can} onClick={() => play({ kind: 'prac' })}>Practice</button><button onClick={() => setScr({ k: 'setup' })}>Practice setup</button></div>
+        <div className="row"><button className="p" disabled={!can} onClick={() => play({ kind: 'bot' })}>Play vs bot</button><button disabled={!can} onClick={() => play({ kind: 'prac' })}>Practice</button><button onClick={() => setScr({ k: 'setup' })}>Practice setup</button></div>
         
-        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={weak}>Work on my weaknesses</button><button onClick={() => setScr({ k: 'profile' })}>Progress</button></div>
-        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={() => openTeam()}>{roomCode ? 'Team game (room ' + roomCode + ')' : 'Team game (online)'}</button><button onClick={() => setScr({ k: 'db' })}>Question database</button></div>
+        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={weak}>Work on my weaknesses</button><button onClick={() => setScr({ k: 'profile' })}>Profile</button><button onClick={() => setScr({ k: 'topics' })}>Topics</button><button onClick={() => setScr({ k: 'hist' })}>History</button><button onClick={() => setScr({ k: 'stats' })}>Statistics</button></div>
+        <div className="row" style={{ marginTop: 10 }}><button disabled={!can} onClick={() => openTeam()}>{roomCode ? 'Team game (room ' + roomCode + ')' : 'Team game (online)'}</button><button onClick={() => setScr({ k: 'db' })}>Question database</button><button onClick={() => setScr({ k: 'upload' })}>Moderator tools</button></div>
         {mod && <div className="mu" style={{ marginTop: 8 }}>🛡 Moderator mode is on: you can see every subject. <button style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setMod(false)}>Exit moderator mode</button></div>}
         {available && <div className="row" style={{ marginTop: 10 }}>{user ? <button onClick={() => setScr({ k: 'friends' })}>Friends{soc && soc.incoming.length + soc.invites.length > 0 ? <span className="bub r">{soc.incoming.length + soc.invites.length}</span> : null}</button> : <button onClick={() => setScr({ k: 'acct' })}>Sign in / create account</button>}</div>}
         <div className="mu">5 s to buzz after a toss-up is read, 20 s on bonuses. Correct toss-up = 4 pts, then a 10-pt bonus. A wrong interrupt costs you 4 and gives the opponent 4. Press W/X/Y/Z to answer, space to buzz.</div>
       </div>
     </div>
-    {showSet && <Settings P={P} mutate={mutate} placed={placed} close={() => setShowSet(false)} modTools={() => { setShowSet(false); setScr({ k: 'upload' }) }} />}</>)
+    {showSet && <Settings P={P} mutate={mutate} placed={placed} close={() => setShowSet(false)} />}</>)
 }
 
 /** Live seconds-remaining counter. */
@@ -183,7 +167,6 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
   if (v.phase === 'ended' && v.ended) { const e = v.ended; return <div className="card" style={{ maxWidth: 560, margin: '30px auto' }}><h2 style={{ marginTop: 0 }}>{o.kind === 'bot' ? 'Match over' : 'Practice over'}</h2>
     {o.kind === 'bot' && <div className="big" style={{ textAlign: 'center' }}>You {v.sc[0]} – Bot {v.sc[1]}<div className="mu" style={{ fontSize: 15 }}>{v.sc[0] > v.sc[1] ? 'You win' : v.sc[0] < v.sc[1] ? 'The bot wins' : 'Tied'}</div></div>}
     <div className="rgrid" style={{ margin: '10px 0' }}><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Questions</div><b>{e.n}</b></div><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Correct</div><b>{e.ok}</b></div><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Negs</div><b>{e.neg}</b></div>{o.kind !== 'bot' && <div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Points</div><b>{v.sc[0]}</b></div>}</div>
-    <Recap qs={M.game.qs} />
     <b>Rating changes</b>{e.subs.length ? e.subs.map(s => <div key={s.sub} className="row" style={{ margin: '4px 0' }}><span>{subName(s.sub)}</span><span>{s.from.toFixed(3)} → <b>{s.to.toFixed(3)}</b> <span style={{ color: s.to - s.from >= 0 ? 'var(--ok)' : 'var(--bad)' }}>({s.to - s.from >= 0 ? '+' : ''}{(s.to - s.from).toFixed(3)})</span></span></div>) : <div className="mu">No rated questions were answered, so your ratings didn’t change.</div>}
     <div className="mu" style={{ margin: '8px 0' }}>The match is saved in History, question by question.</div><button className="p" onClick={exit}>Back home</button></div> }
   if (v.phase === 'placed' && v.placed) return <><div className="card" style={{ textAlign: 'center', maxWidth: 560, margin: '30px auto' }}><div className="mu">{subName(o.fix || '')} placement complete</div><div className="big">{v.placed.r.toFixed(3)}</div><div><b>{levelName(v.placed.r)}</b></div>
@@ -193,7 +176,7 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
       <div className="mu gc">{mp ? v.scores.map(s => <span key={s.name}>{s.name} <b>{s.s}</b> · </span>) : o.kind === 'bot' ? <>You <b>{v.sc[0]}</b> – Bot <b>{v.sc[1]}</b> · </> : o.kind === 'place' ? <>Placement · {v.ss.ok}/{v.ss.tu} correct · </> : <>Score <b>{v.sc[0]}</b> · {v.ss.ok}/{v.ss.tu} correct · {v.ss.neg} neg · </>}Q{v.n}</div>
       <div className="gr"><Eye names={watching} />{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
     {o.kind !== 'place' && o.kind !== 'mp' && <Scoreboard board={v.board} log={v.log} />}
-    <div className={'two gsym ' + (v.phase === 'done' ? 'isdone' : 'live')} style={v.paused ? { filter: 'blur(8px)', pointerEvents: 'none', userSelect: 'none' } : undefined}><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{v.phase === 'done' && M.q?.topic ? ` · ${M.q.topic}` : ''}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
+    <div className="two gsym"><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{v.phase === 'done' && M.q?.topic ? ` · ${M.q.topic}` : ''}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
     {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>BUZZ (space)</button>}
     {o.kind === 'place' && ['read', 'win', 'ans'].includes(v.phase) && <button className="idk" onClick={() => M.dontKnow()}>I don’t know</button>}
     {v.ex && <div className="card ex" style={{ marginTop: 10 }}><Tex s={v.ex} auto /></div>}
@@ -202,7 +185,7 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
     {v.sa && <button className="p buzz" onClick={() => M.submitSA()}>Submit answer (space)</button>}
     {v.mk && v.phase === 'done' && <div className="card"><b>Where you buzzed</b><Marked mk={v.mk} /></div>}
     {v.phase === 'done' && !mp && isMod() && M.q && (editing ? <QuestionEditor q={M.q} onClose={() => setEditing(false)} onSaved={n => { Object.assign(M.q, n); M.set({}) }} /> : <button onClick={() => setEditing(true)}>✏️ Edit question{M.q.ai ? ' / upload to database' : ''}</button>)}
-    {v.msg && <div className="card" role="status" aria-live="polite"><b><Tex s={v.msg} /></b>{v.note && <div className="note mu">{v.note}</div>}{v.phase === 'done' && v.canNext && <div className="row" style={{ marginTop: 8 }}><button className="p" onClick={() => M.next()}>Next question →</button></div>}</div>}
+    {v.msg && <div className="card"><b><Tex s={v.msg} /></b>{v.note && <div className="note mu">{v.note}</div>}{v.phase === 'done' && v.canNext && <div className="row" style={{ marginTop: 8 }}><button className="p" onClick={() => M.next()}>Next question →</button></div>}</div>}
     {v.phase === 'error' && v.canNext && <button className="p" onClick={() => M.next()}>Retry</button>}
     {v.phase === 'done' && (o.kind === 'prac' || o.kind === 'bot') && (() => {
       const rec = M.game.qs[M.game.qs.length - 1], can = !!rec && rec.tu === M.q.tu && !rec.reported && !(rec as any).challenged && !(M.q as any).ai
@@ -212,7 +195,6 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
         (rec as any).challenged = true; toast('The AI is reviewing your challenge…')
         const r = await reviewChallenge(M.q, mode, rec.given, reason)
         if (!r) { (rec as any).challenged = false; return void toast('The AI could not rule on that. Try again.', false) }
-        if (mode === 'format') void fileReport({ key: qkey(M.q), question: M.q.tu, answer: M.q.ans, source: M.q.pk || M.q.src || '', sub: M.q.sub, difficulty: M.q.d, at: Date.now(), note: `Format challenge: ${reason || 'no reason given'}`, gameId: M.game.id }, { genuine: r.overturn, reason: r.reason }, true)
         if (!r.overturn) return void toast('Challenge rejected: ' + r.reason, false)
         if (mode === 'ruling') { const net = applyRulingOverturn(M, o.mutate, rec); toast(`Ruling overturned: ${r.reason} Rating change now ${net >= 0 ? '+' : ''}${net.toFixed(3)}.`) }
         else { const d = applyFormatOverturn(M, o.mutate, rec); toast(`Question marked flawed: ${r.reason}${d ? ` Rating change of ${d >= 0 ? '+' : ''}${d.toFixed(3)} reversed.` : ''}`) }
@@ -224,9 +206,20 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
       const keys: string[] = (() => { try { return JSON.parse(localStorage.getItem('bl-reported-question-keys') || '[]') } catch { return [] } })()
       if (keys.includes(M.q.tu)) { toast('This question is already reported.'); return }
       const note = await askText('Report this question', 'Describe the issue (incorrect answer, typo, ambiguity, difficulty, etc.).'); if (note === null) return
-      const out = await fileReport({ key: qkey(M.q), question: M.q.tu, answer: M.q.ans, source: M.q.pk || M.q.src || '', sub: M.q.sub, difficulty: M.q.d, at: Date.now(), note, gameId: M.game.id })
-      if (out.filed) { keys.push(M.q.tu); try { localStorage.setItem('bl-reported-question-keys', JSON.stringify(keys)) } catch { /* ignore */ } void autoFixReports().catch(() => {}) }
-      toast(out.msg, out.filed)
+      const rec = M.game.qs[M.game.qs.length - 1]; let reportable = !!rec && rec.tu === M.q.tu && rec.rated && !rec.reported
+      if (reportable && rec.e1 - rec.e0 > .0005 && await confirmBox('Keep your rating gain?', `This question raised your rating by +${(rec.e1 - rec.e0).toFixed(3)}. You can report it and keep that gain, or reverse it. (A drop is always reversed.)`, 'Keep the gain', 'Reverse it')) { reportable = false; rec.reported = true; M.persist() }
+      const rep1: Record<string, unknown> = { key: qkey(M.q), question: M.q.tu, answer: M.q.ans, source: M.q.pk || M.q.src || '', sub: M.q.sub, difficulty: M.q.d, at: Date.now(), note, gameId: M.game.id, ratingReversed: 0 }
+      // 1) the report itself is saved first, in this browser AND on the server, so nothing below can lose it
+      try { const local = JSON.parse(localStorage.getItem('bl-question-reports') || '[]'); local.push(rep1); localStorage.setItem('bl-question-reports', JSON.stringify(local)) } catch { /* storage full */ }
+      keys.push(M.q.tu); try { localStorage.setItem('bl-reported-question-keys', JSON.stringify(keys)) } catch { /* ignore */ }
+      let sent = false; try { await sendReport(rep1); sent = true } catch { /* server not reachable: the local copy remains */ }
+      // 2) then take back the rating change this question caused
+      let reversed = 0
+      try {
+        if (reportable) { reversed = +(rec.e1 - rec.e0).toFixed(3); o.mutate(P => { if (!unrate(P, rec.sub, [...(rec.hid || []), ...(rec.bonus?.hid || [])])) { P.r[rec.sub] = +((P.r[rec.sub] ?? rec.e1) - reversed).toFixed(3); P.n[rec.sub] = Math.max(0, (P.n[rec.sub] || 0) - 1) }; P.st.tu = Math.max(0, P.st.tu - 1); P.st.tm = Math.max(0, P.st.tm - (rec.speed || 0)); if (rec.ok) P.st.ok = Math.max(0, P.st.ok - 1); if (rec.neg) P.st.neg = Math.max(0, P.st.neg - 1); const tk = rec.sub + ':' + rec.topic, tp = P.t[tk]; if (tp) { tp.a = Math.max(0, tp.a - 1); if (rec.ok) tp.c = Math.max(0, tp.c - 1); if (!tp.a) delete P.t[tk] } }); rec.reported = true; rec.rated = false; M.persist(); updateGame(accGet() || '', M.game) }
+      } catch { /* the report is already saved */ }
+      void autoFixReports().then(n => { if (n) toast('AI repaired the reported question’s formatting/answer (wording untouched).') }).catch(() => {})
+      toast((reversed ? `Question reported; rating change of ${reversed >= 0 ? '+' : ''}${reversed.toFixed(3)} reversed.` : 'Question reported.') + (sent ? ' Moderators can see it.' : ' Saved in this browser (the server was not reachable).'))
     }}>Report this question</button>}</div></div>
   </>
 }
@@ -278,7 +271,7 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   const toggle = (s: string) => { const n = subs.includes(s) ? subs.filter(x => x !== s) : [...subs, s]; if (!n.length) return; setSubs(n); store.setSubjects(n) }
   /** Picking files starts the scan right away: files are opened one by one in the background, so hundreds can be queued at once. */
   const load = (fl: FileList | null, el: HTMLInputElement) => {
-    const fs = Array.from((fl || []) as ArrayLike<File>).filter(f => /\.(pdf|txt|md|csv|tsv|json)$/i.test(f.name) && !/^\./.test(f.name)); el.value = ''
+    const fs = [...(fl || [])].filter(f => /\.(pdf|txt|md|csv|tsv|json)$/i.test(f.name) && !/^\./.test(f.name)); el.value = ''
     if (!fs.length) return setLog('No supported files found (PDF, TXT, MD, CSV, JSON).')
     startScan(fs.map(f => ({ name: f.name.replace(/\.[^.]+$/, ''), read: () => /\.pdf$/i.test(f.name) ? pdfText(f) : f.text(), note: note.trim() || undefined })))
     setLog(`${fs.length} file(s) added to the scan. Files that were already scanned are skipped. You can leave this screen; progress shows at the top of every page.`)
@@ -294,7 +287,7 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   /** Which tab each tool card lives on: only the open tab's cards are shown, so the page stays short. */
   const TAB: Record<string, string> = { '↻': 'scan', '!': 'scan', '03': 'scan', '04': 'scan', '12': 'dupes', '13': 'dupes', '05': 'data', '07': 'data', '09': 'data', '08': 'reports', '17': 'reports', '18': 'ai', '19': 'ai', '01': 'players', '10': 'players', '11': 'players', '14': 'accounts', '15': 'accounts', '16': 'guests', '02': 'publish', '06': 'publish' }
   const setTab = (k: string) => { setTabS(k); try { sessionStorage.setItem('bl-mod-tab', k) } catch { /* private mode */ } window.scrollTo?.({ top: 0 }) }
-  const TABS: [string, string][] = [['overview', 'Overview'], ['scan', 'Scan & rate'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI']]
+  const TABS: [string, string][] = [['overview', 'Overview'], ['scan', 'Scan & rate'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['players', 'Players'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI'], ['publish', 'Publish']]
   /** One collapsible tool card. Cards are grouped by CSS order into Reports / Players / Questions / Publishing. */
   const M = (n: string, title: string, sub: ReactNode, body: ReactNode, foot?: ReactNode, wide = false) => (TAB[n] ?? 'overview') !== tab ? null : <details key={n} className={'card mcard' + (wide ? ' wide' : '')} style={{ order: ORDER[n] ?? 50 }} open><summary className="mhead"><span className="mnum">{ICONS[n] || n}</span><div><h3>{title}</h3><span className="mu">{sub}</span></div></summary>{body}{foot ? <div className="mfoot">{foot}</div> : null}</details>
   const progress = job.rows.length > 0 && M('↻', 'Scan progress', `${job.rows.length} file(s) · ${job.added} questions found${job.running ? '' : ' · scan finished'}`, <>
@@ -323,18 +316,15 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   return <><div><button onClick={exit} style={{ flex: 'none' }}>← Home</button></div>
     <div className="modhero"><div><h1>Moderator tools</h1><div className="mu">Choose subjects, scan packets, rate difficulty and publish the question bank for everyone.</div></div>
       <span className="modbadge">Moderator mode on<button onClick={() => { setMod(false); exit() }}>Exit</button></span></div>
-    <nav className="modtabs" role="tablist" aria-label="Moderator tools sections">{TABS.map(([k, n]) => <Fragment key={k}>{({ overview: 'Start', scan: 'Questions', players: 'People', ai: 'System' } as Record<string, string>)[k] && <span className="modgroup" aria-hidden="true">{({ overview: 'Start', scan: 'Questions', players: 'People', ai: 'System' } as Record<string, string>)[k]}</span>}<button role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}{k === 'scan' && (job.running || rr.running) ? <i className="mtdot" title="Running" /> : null}{k === 'publish' && unpub > 0 ? <span className="mtcount">{unpub.toLocaleString()}</span> : null}</button></Fragment>)}</nav>
+    <nav className="modtabs" role="tablist" aria-label="Moderator tools sections">{TABS.map(([k, n]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}{k === 'scan' && (job.running || rr.running) ? <i className="mtdot" title="Running" /> : null}{k === 'publish' && unpub > 0 ? <span className="mtcount">{unpub.toLocaleString()}</span> : null}</button>)}</nav>
     {tab === 'overview' && <><div className="modstats">{stat('Questions', bank.length.toLocaleString(), `${subs.length} of ${ALL_SUBJECTS.length} subjects on · ${(store.all().length - bank.length).toLocaleString()} miscellaneous (unrated)`)}{stat('Rated', rated.toLocaleString(), `${bank.length ? Math.round(rated / bank.length * 100) : 0}% of the bank`)}{stat('Unpublished', unpub.toLocaleString(), 'saved only in this browser')}{stat('Mean difficulty', mean === null ? '–' : mean.toFixed(3), 'across rated questions')}</div>
       {(job.running || rr.running) && <div className="card" style={{ margin: '0 0 14px', padding: 12 }}>{job.running ? `Scanning packets: ${job.done} of ${job.total} files done` : `Rating questions: ${rr.done.toLocaleString()} of ${rr.total.toLocaleString()}`} <button style={{ marginLeft: 8, padding: '4px 10px', fontSize: 13 }} onClick={() => setTab('scan')}>Open</button></div>}
-      <NeedsAttention unpub={unpub} unrated={bank.length - rated} badMc={bank.filter(q => q.choices && !q.choices[q.ans]).length} open={t => setTab(t)} />
       <div className="modnav">{([['scan', 'Scan & rate', `${rated.toLocaleString()} of ${bank.length.toLocaleString()} questions are rated. Scan new packets and rate difficulty.`], ['dupes', 'Duplicates', `Find nearly identical questions and merge them${store.merges().length ? ` · ${store.merges().length.toLocaleString()} merged so far` : ''}.`], ['data', 'Database', 'Packet titles, packet notes and the published files list.'], ['reports', 'Reports', 'Questions that players reported.'], ['players', 'Players', 'Subjects, subject access and rating resets.'], ['accounts', 'Accounts', 'Every account and the moderator accounts.'], ['guests', 'Guest codes', 'Time-limited access codes for visitors.'], ['ai', 'AI', 'The AI key queue and whether each key works.'], ['publish', 'Publish', unpub ? `${unpub.toLocaleString()} unpublished questions waiting to be downloaded.` : 'Download the bank to publish it.']] as [string, string, string][]).map(([k, n, d]) => <button key={k} className="card" onClick={() => setTab(k)}><b>{n}</b><span className="mu">{d}</span></button>)}</div></>}
     <div className="modgrid">
       {M('01', 'Subjects you can use', 'Everyone else only gets Math and Physics. Each enabled subject gets its own rating and placement test.',
         <div>{ALL_SUBJECTS.map(([k, n]) => <label key={k} className="chk"><input type="checkbox" checked={subs.includes(k)} onChange={() => toggle(k)} />{n}<span className="mu">{bank.filter(q => q.sub === k).length.toLocaleString()} questions</span></label>)}</div>)}
       {M('02', 'Publish packets', 'Share the questions you scanned with everyone who opens the site.',
         <>{store.full() && <div className="no" style={{ border: 0, margin: '0 0 8px' }}>⚠ Browser storage is full: download your packets now, or they disappear when you close the tab.</div>}
-          <div role="group" aria-label="Pre-publish checks" style={{ margin: '0 0 10px' }}><b>Pre-publish checks</b>
-            {([['Every multiple-choice answer matches a choice', bank.filter(q => q.choices && !q.choices[q.ans]).length], ['Every question has a difficulty rating', bank.length - rated]] as const).map(([n, bad]) => <div key={n} className="mu">{bad ? `⚠ ${n}: ${bad.toLocaleString()} to fix` : `✓ ${n}`}</div>)}</div>
           <ol className="mu">
             <li>Click <b>Download new packets</b> (only what isn’t published yet) or <b>Download everything</b>.</li>
             <li>On github.com open your repository, then the <b>public</b> folder. If there isn’t one: <b>Add file → Create new file</b>, type <code>public/readme.txt</code> and commit.</li>

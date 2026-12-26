@@ -1,6 +1,6 @@
 /* Design layer: "craft tabletop" look (warm paper, dot grid, tactile buttons, serif headings, mono labels), shared with the Game Hub. Themes switch with <html data-theme>. */
 /* Themes: each has a light and a dark version. <html data-theme data-mode> picks one; the same selectors also work on a swatch element, so the theme picker can preview them. Themes the user adds are written inline by platform.ts. */
-:root,[data-theme=parchment][data-mode=light]{--bg:#f6f2e9;--dot:#dfd7c6;--sf:#fcfbf7;--sub:#f2ece0;--sub2:#e7dec9;--bd:#d5cbb8;--strong:#b8aa91;--shadow:#c9bda6;--tx:#1d1b18;--mu:#57524a;--mu2:#6e675c;--btn:#1d1b18;--btn-h:#33302b;--btn-tx:#fcfbf7;--ac:#1d4ed8;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--okbg:#dcfce7;--badbg:#fee2e2;--ta:#b91c1c;--tb:#1d4ed8;--backdrop:rgba(29,27,24,.55);color-scheme:light}
+:root,[data-theme=parchment][data-mode=light]{--bg:#f6f2e9;--dot:#dfd7c6;--sf:#fcfbf7;--sub:#f2ece0;--sub2:#e7dec9;--bd:#d5cbb8;--strong:#b8aa91;--shadow:#c9bda6;--tx:#1d1b18;--mu:#57524a;--mu2:#8a8377;--btn:#1d1b18;--btn-h:#33302b;--btn-tx:#fcfbf7;--ac:#1d4ed8;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--okbg:#dcfce7;--badbg:#fee2e2;--ta:#b91c1c;--tb:#1d4ed8;--backdrop:rgba(29,27,24,.55);color-scheme:light}
 [data-theme=parchment][data-mode=dark]{--bg:#1c1917;--dot:#2e2926;--sf:#292524;--sub:#211e1c;--sub2:#36302e;--bd:#443d3a;--strong:#635853;--shadow:#12100e;--tx:#f5f5f4;--mu:#c7c2be;--mu2:#8c8580;--btn:#d97706;--btn-h:#b45309;--btn-tx:#1c1917;--ac:#f59e0b;--ok:#34d399;--bad:#f87171;--warn:#fbbf24;--okbg:rgba(52,211,153,.14);--badbg:rgba(248,113,113,.16);--ta:#f59e0b;--tb:#2dd4bf;--backdrop:rgba(12,10,9,.74);color-scheme:dark}
 [data-theme=slate-pine][data-mode=light]{--bg:#eef2ec;--dot:#d8e0d4;--sf:#f9fbf7;--sub:#f0f4ee;--sub2:#e0e8dc;--bd:#cbd6c6;--strong:#a3b39d;--shadow:#b9c7b3;--tx:#16221d;--mu:#46554d;--mu2:#788a80;--btn:#1f4d3a;--btn-h:#18402f;--btn-tx:#f6faf6;--ac:#1f6b4f;--ok:#15803d;--bad:#b91c1c;--warn:#b45309;--okbg:#dcfce7;--badbg:#fee2e2;--ta:#b91c1c;--tb:#1d4ed8;--backdrop:rgba(22,34,29,.5);color-scheme:light}
 [data-theme=slate-pine][data-mode=dark]{--bg:#16221d;--dot:#23352e;--sf:#1e2e27;--sub:#17241e;--sub2:#263a31;--bd:#344d42;--strong:#4a6b5d;--shadow:#0e1713;--tx:#eceae2;--mu:#b7c2bc;--mu2:#7f9188;--btn:#eab308;--btn-h:#ca8a04;--btn-tx:#141e1a;--ac:#eab308;--ok:#4ade80;--bad:#f97316;--warn:#fbbf24;--okbg:rgba(74,222,128,.14);--badbg:rgba(249,115,22,.16);--ta:#f97316;--tb:#60a5fa;--backdrop:rgba(10,16,13,.72);color-scheme:dark}
@@ -414,49 +414,3 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 .hbars svg{display:block}
 .hbars b,.hbars .mu{white-space:nowrap;text-align:right;margin:0}
 @media(max-width:520px){.hbars{grid-template-columns:max-content minmax(40px,1fr) max-content;column-gap:8px}.hbars .mu{grid-column:2/-1;margin-top:-8px}}
-
-/* v100 shell and look: sidebar on wide screens, tab bar on phones */
-.appnav{position:fixed;z-index:20;display:flex;gap:4px;background:var(--sf);border:0 solid var(--bd)}
-.appnav button{border-color:transparent;box-shadow:none;background:none;min-height:44px}
-.appnav button.on{background:var(--btn);color:var(--sf)}
-@media (min-width:900px){.appnav{inset:0 auto 0 0;width:168px;flex-direction:column;padding:72px 12px 12px;border-right-width:1px}.appnav button{text-align:left}.appnav button:last-child{margin-top:auto}body:has(.appnav){padding-left:180px}}
-@media (max-width:899px){.appnav{inset:auto 0 0 0;overflow-x:auto;justify-content:space-between;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));border-top-width:1px}.appnav button{flex:1 0 auto;font-size:13px;padding:6px 8px}body:has(.appnav){padding-bottom:72px}}
-main h1,main h2{letter-spacing:-.01em}
-.card{border-radius:14px}
-button,select,input[type=text],input[type=number]{min-height:44px}
-:focus-visible{outline:3px solid var(--tx);outline-offset:2px}
-.today{display:flex;align-items:center;justify-content:space-between;gap:12px}
-@media (max-width:899px){button.p{min-height:52px}}
-
-/* play: one centred column to listen and buzz; after the answer: verdict first */
-.two.gsym.live{grid-template-columns:minmax(0,820px);justify-content:center}
-.two.gsym.live .card .qtext{font-size:1.25em}
-.two.gsym.live .buzz{min-height:88px}
-.two.gsym.isdone>div:last-child>.card:has(>.row>button.p){order:-1}
-@media (min-width:900px){.two.gsym.isdone>div:last-child>.card:has(>.row>button.p){position:static}}
-@media (max-width:899px){
-.two.gsym.live .buzz{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom,0px));min-height:30vh;z-index:4}
-.two.gsym.isdone>div:last-child{order:-1}
-.today{flex-direction:column;align-items:stretch}}
-
-.welcome .row{margin-bottom:8px}
-button.on{outline:2px solid var(--tx);outline-offset:-2px}
-.appnav button.on{outline:0}
-.pick{border:0;padding:0;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:8px}
-.pick legend{font-weight:700;margin-bottom:6px}
-.pick button{flex:1 1 130px;text-align:left}
-.pick span{display:block;font-size:13px;opacity:.75}
-
-.modgroup{align-self:center;font-size:11px;text-transform:uppercase;letter-spacing:.08em;opacity:.7;margin-left:10px}
-
-/* online game: score stays on top; rosters, question and captain/chat side by side on wide screens */
-.g3score{position:sticky;top:env(safe-area-inset-top,0px);z-index:6;background:var(--bg)}
-@media (min-width:1200px){.g3{grid-template-columns:minmax(230px,1fr) minmax(0,2.4fr) minmax(260px,1.2fr);grid-template-areas:"score score score" "side main ctl";grid-template-rows:auto 1fr}}
-@media (max-width:899px){.g3main .buzz{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom,0px));min-height:24vh;width:100%;z-index:5}}
-
-/* phones: the room's tabs become a bottom bar */
-@media (max-width:899px){
-.rtabs{position:fixed;left:0;right:0;bottom:0;z-index:15;display:flex;gap:4px;overflow-x:auto;background:var(--sf);border-top:1px solid var(--bd);margin:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
-.rtabs button{flex:1 0 auto;font-size:13px}
-body:has(.rtabs){padding-bottom:76px}
-.g3main .buzz{bottom:calc(72px + env(safe-area-inset-bottom,0px))}}

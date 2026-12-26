@@ -90,7 +90,6 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS sessions(th TEXT PRIMARY KEY, name TEXT, exp INTEGER)`,
       `CREATE TABLE IF NOT EXISTS friends(a TEXT, b TEXT, status TEXT, PRIMARY KEY(a, b))`,
       `CREATE TABLE IF NOT EXISTS access(name TEXT PRIMARY KEY, data TEXT)`,
-      `CREATE TABLE IF NOT EXISTS refunds(by TEXT, question TEXT)`,
       `CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, ts INTEGER, data TEXT)`,
       `CREATE TABLE IF NOT EXISTS hiddenq(qkey TEXT PRIMARY KEY, by TEXT, ts INTEGER)`,
       `CREATE TABLE IF NOT EXISTS guestcodes(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT UNIQUE, code TEXT, hours REAL, label TEXT, by TEXT, created INTEGER, first INTEGER DEFAULT 0, exp INTEGER DEFAULT 0, off INTEGER DEFAULT 0)`,
@@ -226,23 +225,6 @@ export class Accounts {
       case 'reports/list': { await this.needMod(auth); return { reports: this.rows('SELECT id, by, ts, data FROM reports ORDER BY id DESC LIMIT 500').map((r: any) => ({ id: r.id, by: r.by, ts: r.ts, ...JSON.parse(r.data || '{}') })) } }
       case 'hidden/list': return { keys: this.rows('SELECT qkey FROM hiddenq LIMIT 5000').map((r: any) => r.qkey) }
       case 'hidden/approve': { await this.needMod(auth); this.run('DELETE FROM hiddenq WHERE qkey = ?', String(b.key || '')); return { ok: true } }
-      case 'reports/uphold': {
-        await this.needMod(auth)
-        const r = this.one('SELECT by, data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report no longer exists.')
-        const d = JSON.parse(r.data || '{}')
-        if (!d.upheld && !d.rejected && r.by !== 'guest') this.run('INSERT INTO refunds(by, question) VALUES(?,?)', r.by, String(d.question || ''))
-        this.run('UPDATE reports SET data = ? WHERE id = ?', JSON.stringify({ ...d, upheld: true }), +b.id)
-        return { ok: true }
-      }
-      case 'reports/reject': {
-        await this.needMod(auth)
-        const r = this.one('SELECT data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report no longer exists.')
-        this.run('UPDATE reports SET data = ? WHERE id = ?', JSON.stringify({ ...JSON.parse(r.data || '{}'), rejected: true }), +b.id); return { ok: true }
-      }
-      case 'refunds/take': {
-        const me = await this.who(auth), items = this.rows('SELECT question FROM refunds WHERE by = ?', me).map((x: any) => x.question)
-        this.run('DELETE FROM refunds WHERE by = ?', me); return { items }
-      }
       case 'reports/delete': { await this.needMod(auth); this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true } }
       case 'access/mine': { // which subjects a moderator turned on / off for this account
         const me = await this.who(auth), r = this.one('SELECT data FROM access WHERE name = ?', me); return r?.data ? JSON.parse(r.data) : { on: [], off: [] }

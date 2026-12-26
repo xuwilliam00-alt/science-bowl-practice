@@ -98,9 +98,6 @@ export const putProfile = async (p: Profile) => {
 let onServerProfile: ((p: Profile) => void) | null = null
 export const setServerProfileHandler = (f: ((p: Profile) => void) | null) => { onServerProfile = f }
 // ---- reports and moderator actions (server side, so moderators see every player's reports) ----
-export const takeRefunds = (): Promise<{ items: string[] }> => call('refunds/take', {})
-export const rejectReport = (id: number) => call('reports/reject', { id })
-export const upholdReport = (id: number) => call('reports/uphold', { id })
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []
 export const deleteReport = (id: number) => call('reports/delete', { id })

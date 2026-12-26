@@ -4,20 +4,13 @@ import { QuestionEditor } from './qedit'
 import { qkey, qMeta } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
-import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, upholdReport, rejectReport, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
+import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
 import { confirmBox, toast } from './dialog'
 import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
 import { ALL_SUBJECTS, subName, type Profile } from './types'
 
 /** Reports from every player (stored on the server) plus any made in this browser before the server was reachable. */
-/** What a moderator should look at first. */
-export function NeedsAttention({ unpub, unrated, badMc, open }: { unpub: number; unrated: number; badMc: number; open: (tab: string) => void }) {
-  const [reports, setReports] = useState<number | null>(null)
-  useEffect(() => { listReports().then(r => setReports(r.filter(x => !x.upheld && !x.rejected).length)).catch(() => {}) }, [])
-  const items = ([[reports || 0, 'reports waiting for a decision', 'reports'], [badMc, 'multiple-choice answers that match no choice', 'publish'], [unrated, 'questions without a difficulty rating', 'scan'], [unpub, 'questions not published', 'publish']] as const).filter(x => x[0] > 0)
-  return <div className="card" style={{ margin: '0 0 14px' }}><b>Needs attention</b>{!items.length && <div className="mu">Nothing right now.</div>}{items.map(([n, label, tab]) => <div key={label} className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '6px 0 0' }}><span>{n.toLocaleString()} {label}</span><button onClick={() => open(tab)}>Open</button></div>)}</div>
-}
 export function ModReports() {
   const [srv, setSrv] = useState<any[]>([]), [err, setErr] = useState(''), [, tick] = useState(0), [editing, setEditing] = useState<string | null>(null), [edited, setEdited] = useState<Record<string, boolean>>({}), [afOn, setAfOn] = useState(autoFixOn()), [revBusy, setRevBusy] = useState(''), [link, setLink] = useState(''), [savedLink, setSavedLink] = useState(''), [rb, setRb] = useState<Record<string, boolean>>({})
   const local: any[] = (() => { try { return JSON.parse(localStorage.getItem('bl-question-reports') || '[]') } catch { return [] } })()
@@ -36,11 +29,9 @@ export function ModReports() {
       <div style={{ margin: '6px 0' }}><b>Report:</b> {r.note || 'Player report'}</div>
       {q && store.isHidden(q) && <div style={{ color: 'var(--bad)', margin: '4px 0' }}><b>Hidden from players</b> until you fix it and press “Approve and show again”.</div>}
       <div className="mu">{where} · {new Date(r.at || r.ts || 0).toLocaleString()}{edited[i] ? ' · ✓ edited' : ''}</div>
-      {r.aiReview && <div className="mu" style={{ margin: '4px 0' }}><b>AI verdict:</b> {r.aiReview}</div>}
       {note && <div className="mu" style={{ margin: '4px 0' }}><b>AI review:</b> {note.fixed ? 'fixed. ' : 'not fixed. '}{note.why}</div>}
       {open && q && <QuestionEditor q={q} onClose={() => setEditing(null)} onSaved={() => { setEdited(e => ({ ...e, [i]: true })); addRepLog('edited', i, 'Edited by hand'); tick(n => n + 1) }} />}
       <div className="row" style={{ marginTop: 8 }}>
-        {typeof r.id === 'number' && (r.upheld ? <span className="mu">✓ Upheld</span> : r.rejected ? <span className="mu">✕ Rejected: rating stands</span> : <><button onClick={async () => { try { await upholdReport(r.id); r.upheld = true; tick(n => n + 1); toast('Upheld: the player’s rating change will be reversed.') } catch { toast('Could not uphold it. Is the Worker redeployed?', false) } }}>Uphold</button><button onClick={async () => { try { await rejectReport(r.id); r.rejected = true; tick(n => n + 1) } catch { toast('Could not reject it. Is the Worker redeployed?', false) } }}>Reject · rating stands</button></>)}
         {q && <button disabled={!!rb[i] || !savedLink} title={savedLink ? 'Find this question in the source folder and apply it' : 'Set the source folder link first'} onClick={() => recover(i, q, r)}>{rb[i] ? 'Searching the source…' : 'Recover from source'}</button>}{q ? <button onClick={() => setEditing(open ? null : i)}>{open ? 'Close editor' : '✏️ Edit question'}</button> : <span className="mu">This question is no longer in the bank, so it can't be edited here.</span>}
         {q && store.isHidden(q) && <button className="p" onClick={async () => { try { await approveQuestion(qkey(q)); addRepLog('approved', i, 'Approved and shown again'); const k = await listHidden(); store.setHidden(k); tick(n => n + 1); toast('Approved: players can be served this question again.') } catch (e: any) { toast(e?.message || 'Could not approve.', false) } }}>Approve and show again</button>}
         <button className={edited[i] ? 'p' : ''} onClick={() => { addRepLog('dismissed', i, (edited[i] ? 'Dismissed (done): ' : 'Dismissed: ') + String(r.note || '').slice(0, 120)); del() }}>{edited[i] ? 'Dismiss report (done)' : 'Dismiss report'}</button>

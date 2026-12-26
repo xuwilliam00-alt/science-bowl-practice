@@ -7,13 +7,6 @@ import { geminiX, aiStatus } from './gemini'
 const same = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0 }
 
 /** Is this the main access code, or a moderator-made guest code that is still open? `until` is when a guest code stops working. */
-/** Best-effort cap on AI requests per network address per minute (generous, because a whole school can share one). Counted in this Worker instance only. */
-const hits = new Map<string, { n: number; until: number }>()
-function tooMany(ip: string, max = 150) {
-  const now = Date.now(), h = hits.get(ip)
-  if (!h || now > h.until) { if (hits.size > 2000) hits.clear(); hits.set(ip, { n: 1, until: now + 60000 }); return false }
-  return ++h.n > max
-}
 async function checkAccess(env: Env, code: string): Promise<{ ok: boolean; until?: number }> {
   if (env.ACCESS_CODE && same(code, env.ACCESS_CODE)) return { ok: true }
   if (!code || code.length > 64) return { ok: false }
@@ -63,7 +56,6 @@ export default {
     let body: any; try { body = await req.json() } catch { return out({ error: 'bad json' }, 400) }
     const prompt = String(body?.prompt || '')
     if (!prompt || prompt.length > 40000) return out({ error: 'prompt missing or too long' }, 400)
-    if (tooMany(req.headers.get('cf-connecting-ip') || 'local')) return out({ error: 'Too many AI requests. Wait a minute and try again.' }, 429)
     try {
       const r = await geminiX(env, prompt, { json: !!body.json, temp: typeof body.temp === 'number' ? Math.min(1.2, Math.max(0, body.temp)) : undefined, effort: body.effort === 'medium' ? 'medium' : 'low' })
       return out({ text: r.text, provider: r.provider, model: r.model, slot: r.slot })
