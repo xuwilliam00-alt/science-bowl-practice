@@ -49,7 +49,7 @@ export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidd
   useEffect(() => { void loadMods(); if (auto) join(auto) }, [])
   useEffect(() => { onRoom?.(go ? go.code : null); if (go) rememberRoom(go.code) }, [go])
   if (go) return <Room {...go} duel={go.code === auto?.toUpperCase() ? duel : undefined} getP={getP} mutate={mutate} exit={() => { rememberRoom(null); setGo(null) }} hidden={hidden} minimize={minimize} restore={restore} saveGame={saveGame} />
-  return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Team game</h1>
+  return <><div className="row"><button className="homeback" onClick={exit}>← Home</button></div><h1>Team game</h1>
     {!BASE ? <div className="card">Online team games need the Cloudflare server. Set the <code>AI_PROXY_URL</code> repository variable and redeploy.</div> :
       <div className="card"><div className="mu">Create a room and share the code, or enter one. Everyone can be on a different device. Up to 5 per team; the host sets team sizes and half length.</div>
         <div className="row" style={{ marginTop: 10 }}><button className="p" onClick={() => join(Math.random().toString(36).slice(2, 6))}>Create room</button><input placeholder="Room code" maxLength={8} value={rc} onChange={e => setRc(e.target.value)} /><button onClick={() => rc && join(rc)}>Join</button></div></div>}</>
@@ -116,7 +116,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
   const [qOpen, setQOpen] = useState(false), [ex, setEx] = useState(''), [ping, setPing] = useState(0), [err, setErr] = useState(''), [chat, setChat] = useState<any[]>([]), [text, setText] = useState(''), [, tk] = useState(0), [panel, setPanel] = useState<string | null>(null), [emoOpen, setEmoOpen] = useState(false), [res, setRes] = useState<any>(null)
   const [tab, setTab] = useState<'main' | 'team'>('main'), user = useUser(), [un, setUn] = useState({ main: 0, team: 0, mm: 0, tm: 0 })
   const [page, setPage] = useState('game'), [qlog, setQlog] = useState<any[]>([]), [qd, setQd] = useState<Record<number, any>>({}), [bres, setBres] = useState<any>(null), [kbLive, setKbLive] = useState<any>(null), [keys, setKeys] = useState(loadKeys), [reported, setReported] = useState<number[]>([]), [auto, setAuto] = useState(() => { try { return localStorage.getItem('bl-chat-auto') !== '0' } catch { return true } })
-  const recv = useRef(performance.now()), R = useRef<any>({}), src = useRef<Match>(), chatBox = useRef<HTMLDivElement>(null), gidRef = useRef(0), applied = useRef<Record<number, { sub: string; dr: number; dn: number; tu: number; ok: number; neg: number; tm: number }>>({}), myEloSent = useRef<any>(undefined), qdRef = useRef<Record<number, any>>({}), logRef = useRef<any[]>([]), recQ = useRef<Record<number, QRec>>({}), gameRef = useRef<GameRec | null>(null), chatIn = useRef<HTMLInputElement>(null), pvRef = useRef<any>(null), kb = useRef({ s: '', t: 0 }), act = useRef<(a: string) => void>(() => {})
+  const recv = useRef(performance.now()), R = useRef<any>({}), src = useRef<Match>(), chatBox = useRef<HTMLDivElement>(null), gidRef = useRef(0), applied = useRef<Record<number, { sub: string; dr: number; dn: number; tu: number; ok: number; neg: number; tm: number; hids?: string[] }>>({}), myEloSent = useRef<any>(undefined), qdRef = useRef<Record<number, any>>({}), logRef = useRef<any[]>([]), recQ = useRef<Record<number, QRec>>({}), gameRef = useRef<GameRec | null>(null), chatIn = useRef<HTMLInputElement>(null), pvRef = useRef<any>(null), kb = useRef({ s: '', t: 0 }), act = useRef<(a: string) => void>(() => {})
   R.current = { S, me, tab, page, hidden, keys, sg: saveGame }
   const remember = () => { ROOMMEM.set(code, { gid: gidRef.current, applied: applied.current, recQ: recQ.current, game: gameRef.current, qd: qdRef.current }) }
   const send = (m: any) => { if (ws.current?.readyState === 1) ws.current.send(JSON.stringify(m)) }
@@ -199,20 +199,18 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     saveRec()
   }
   const doReport = async (m: any) => {
-    const rep = { ...m.rep, note: m.rep.note }, keys = reportedKeys()
+    const rep = { ...m.rep, note: m.rep.note, hids: applied.current[m.qn]?.hids || [] }, keys = reportedKeys()
     try { const l = JSON.parse(localStorage.getItem('bl-question-reports') || '[]'); l.push(rep); localStorage.setItem('bl-question-reports', JSON.stringify(l)) } catch { /* storage full */ }
     if (!keys.includes(rep.tu)) { keys.push(rep.tu); try { localStorage.setItem('bl-reported-question-keys', JSON.stringify(keys)) } catch { /* ignore */ } }
     let sent = false; try { await sendReport(rep); sent = true } catch { /* server not reachable: the local copy remains */ }
     void autoFixReports().then(n => { if (n) toast('AI repaired the reported question’s formatting/answer (wording untouched).') }).catch(() => {}) // moderators: the AI starts reviewing it while the match goes on
-    let rev = 0; const gain = applied.current[m.qn]?.dr ?? 0, keep = gain > .0005 && await confirmBox('Keep your rating gain?', `This question raised your rating by +${gain.toFixed(3)}. Report it and keep the gain, or reverse it? (A drop is always reversed.)`, 'Keep the gain', 'Reverse it')
-    if (!keep) { const a = undoQ(m.qn); if (a) rev = a.dr } // a rating change this question already caused is taken back unless a gain is kept
     saveRec()
     setReported(r => [...r, m.qn * 10 + (m.w === 'bn' ? 1 : 0)])
-    toast((rev ? `Reported; your rating change of ${rev >= 0 ? '+' : ''}${rev.toFixed(3)} was reversed.` : 'Question reported.') + (sent ? ' Moderators can see it.' : ' Saved in this browser (the server was not reachable).'))
+    toast('Question reported. Your rating changes only if a moderator upholds it.' + (sent ? '' : ' Saved in this browser (the server was not reachable).'))
   }
   const reportQ = async (qn: number, w: 'tu' | 'bn', tu: string) => {
     if (reported.includes(qn * 10 + (w === 'bn' ? 1 : 0))) return toast('You already reported this.')
-    const note = await askText(w === 'tu' ? 'Report this toss-up' : 'Report this bonus', 'Describe the issue (incorrect answer, typo, ambiguity, difficulty, etc.). Your rating change from this question, if any, is reversed.'); if (note === null) return
+    const note = await askText(w === 'tu' ? 'Report this toss-up' : 'Report this bonus', 'Describe the issue (incorrect answer, typo, ambiguity, difficulty, etc.). Your rating changes only if a moderator upholds the report.'); if (note === null) return
     send({ t: 'rep', qn, w, note })
   }
   useEffect(() => { const mm = ROOMMEM.get(code); if (mm) { gidRef.current = mm.gid; applied.current = mm.applied; recQ.current = mm.recQ; gameRef.current = mm.game; qdRef.current = mm.qd; setQd(mm.qd) } }, []) // back in a room after leaving it: pick up where the ratings left off
@@ -346,6 +344,8 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
       {pl.filter((p: any) => p.seat?.[0] === T).length ? pl.filter((p: any) => p.seat?.[0] === T).map((p: any) => <tr key={p.id} className={p.id === me ? 'me' : ''}><td><span className="seat">{p.seat.endsWith('-C') ? 'C' : p.seat.slice(2)}</span>{p.name}<ModBadge name={p.name} />{!full && <> <EloTag v={p.elo} /></>}{p.id === me ? <span className="mu"> (you)</span> : ''}</td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td>{full && <td>{p.elo == null ? '—' : p.elo.toFixed(3)}</td>}<td>{S.ps[p.id]?.pts || 0}</td></tr>) : <tr><td colSpan={full ? 5 : 4} className="mu">No players seated</td></tr>}</tbody>)}</table></div>
 
   const given = (k: any, ch: any) => k === null || k === undefined || k === '' ? 'no answer' : ch && ch[k] ? `${k}) ${ch[k]}` : String(k)
+  const fillBots = async (T: 'A' | 'B') => { const open = seatsOf(T).filter(id => !pl.some(p => p.seat === id)); const v = await askText('Fill with bots', `One level for all ${open.length} open seat${open.length === 1 ? '' : 's'}: 1 to 10, halves allowed. Your own average is ${myElo ?? 'not set yet'}.`); if (v === null) return; const n = parseFloat(v); if (!Number.isFinite(n) || n < 1 || n > 10) return toast('Enter a level from 1 to 10.', false)
+    open.forEach(seat => send({ t: 'addbot', seat, level: n, main: [] })) }
   const addBot = async (id: string) => { const v = await askText('Add a bot', `Bot overall rating, 1 to 10 (halves allowed). A bot answers like a player of that rating. Your own average is ${myElo ?? 'not set yet'}.`); if (v === null) return; const n = parseFloat(v); if (!Number.isFinite(n) || n < 1 || n > 10) return toast('Enter a level from 1 to 10.', false)
     const mv = await askText('Main subjects (optional)', 'Up to two main subjects the bot is best at, separated by commas: math, biology, chemistry, physics, energy, earth. Leave empty for none. Its main subjects are rated at least 1.5 above its others; the overall rating stays the same.'); if (mv === null) return
     const keys: Record<string, string> = { math: 'math', mth: 'math', bio: 'biology', biology: 'biology', chem: 'chemistry', chemistry: 'chemistry', chm: 'chemistry', phys: 'physics', physics: 'physics', phy: 'physics', energy: 'energy', nrg: 'energy', earth: 'earth-space', ess: 'earth-space', 'earth & space': 'earth-space', 'earth-space': 'earth-space', 'earth and space': 'earth-space' }
@@ -380,6 +380,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     <div className="qfoot"><span className="mu">The bonus can be reported once it is over.</span><button className="qrep" disabled={rptBusy(S.qn, 'tu')} onClick={() => reportQ(S.qn, 'tu', tuv.q.tu)}>{rptBusy(S.qn, 'tu') ? '🚩 Toss-up reported' : '🚩 Report toss-up'}</button></div></div>
   const inGame = S.phase !== 'lobby' && !over
   const seatCards = <div className="row" style={{ alignItems: 'stretch' }}>{(['A', 'B'] as const).map(T => <div key={T} className={`card tcol tm-${T.toLowerCase()}`} style={{ margin: 0 }}><b style={{ color: 'var(--tc)' }}>{NM[T]} {T === 'A' ? '(red)' : '(blue)'}</b>
+      {(isHost || isCap) && S.phase === 'lobby' && seatsOf(T).some(id => !pl.some(p => p.seat === id)) && <button className="seatbtn" onClick={() => fillBots(T)}>🤖 Fill open seats with bots</button>}
       {isCap && mt === T && <button className="seatbtn" style={{ borderStyle: 'dashed' }} onClick={async () => { const v = await askText('Team name', 'Name your team (up to 24 characters).'); if (v !== null) send({ t: 'tname', name: v }) }}>✏️ Rename team</button>}
       {seatsOf(T).map(id => { const o = pl.find(p => p.seat === id), canBot = (isHost || isCap) && S.phase === 'lobby'
         return <div key={id} className="row" style={{ gap: 4, margin: 0, flexWrap: 'nowrap' }}><button className="seatbtn" style={{ flex: 1 }} disabled={!!o && o.id !== me && !(o.bot && canBot)} title={o?.bot && canBot ? 'Click to remove this bot' : ''} onClick={() => o?.bot ? send({ t: 'rmbot', seat: id }) : send({ t: o?.id === me ? 'up' : 'seat', seat: id })}>{label(id)}: {o ? (o.id === me ? 'You · get up' : <>{o.name} <EloTag v={o.elo} />{o.bot && canBot ? ' ✕' : ''}</>) : 'Open'}</button>{!o && canBot && <button title="Add a bot to this seat" aria-label="Add a bot" onClick={() => addBot(id)}>🤖</button>}</div> })}</div>)}</div>

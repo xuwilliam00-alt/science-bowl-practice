@@ -1,4 +1,4 @@
-import { aiJson, lsGet, lsSet, store } from './platform'
+import { API, hasKeys, aiJson, lsGet, lsSet, store } from './platform'
 import { LIST_RULE, CAT_SUBJECT, catIsMisc, catKey, fixTex, longTopic, loose, metaFromName, shortTopic, type Meta } from './read'
 import { ALL_SUBJECTS, subName } from './types'
 import type { Profile, Question, Sub } from './types'
@@ -262,6 +262,7 @@ export function cleanBonus(x: any) {
 }
 /** AI judge for typed answers that don't obviously match. Falls back to a forgiving text comparison if the AI is unavailable. */
 export async function judge(stem: string, accepts: string[], typed: string, rejects: string[] = []): Promise<boolean> {
+  if (!API && !hasKeys()) return loose(typed, accepts) // never stop a question to ask for a key
   try {
     const o = await aiJson<{ correct: boolean }>(`You are grading a Science Bowl response.\nQuestion: ${stem}\nOfficial answer(s): ${JSON.stringify(accepts)}. These are examples/explicit answers, NOT an exhaustive list: accept any scientifically or mathematically correct response that directly answers the question, including equivalent terminology, equivalent expressions, alternate correct methods, reasonable precision and accepted keyboard notation. Do not accept answers contradicted by question constraints or explicit reject list. ${rejects.length ? '\nDo NOT accept: ' + JSON.stringify(rejects) : ''}\nStudent response: ${JSON.stringify(typed)}\nMark it correct only if it clearly means the same thing as an official answer (an equivalent form, synonym, equal number or expression, or a harmless spelling error). Reject answers that are only partly right, vague, or merely related. ${LIST_RULE} Return ONLY JSON {"correct":true|false}.`)
     return o.correct === true

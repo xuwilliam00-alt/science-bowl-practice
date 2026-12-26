@@ -1,17 +1,18 @@
+import { unrate } from './engine'
 import { useEffect, useState } from 'react'
 import { API, GLOBAL_OPEN, aiQueue, aiSub, aiGet, store, type QueueRow } from './platform'
 import { QuestionEditor } from './qedit'
 import { qkey, qMeta } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
-import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
+import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, upholdReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
 import { confirmBox, toast } from './dialog'
 import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
 import { ALL_SUBJECTS, subName, type Profile } from './types'
 
 /** Reports from every player (stored on the server) plus any made in this browser before the server was reachable. */
-export function ModReports() {
+export function ModReports({ mutate }: { mutate: (f: (P: Profile) => void) => void }) {
   const [srv, setSrv] = useState<any[]>([]), [err, setErr] = useState(''), [, tick] = useState(0), [editing, setEditing] = useState<string | null>(null), [edited, setEdited] = useState<Record<string, boolean>>({}), [afOn, setAfOn] = useState(autoFixOn()), [revBusy, setRevBusy] = useState(''), [link, setLink] = useState(''), [savedLink, setSavedLink] = useState(''), [rb, setRb] = useState<Record<string, boolean>>({})
   const local: any[] = (() => { try { return JSON.parse(localStorage.getItem('bl-question-reports') || '[]') } catch { return [] } })()
   const load = () => { if (!API) return setErr('The server is not connected, so only reports made in this browser can be shown.'); listReports().then(r => { setSrv(r); setErr('') }).catch(e => setErr(e?.message || 'Could not load reports from the server.')) }
@@ -21,7 +22,7 @@ export function ModReports() {
   const find = (r: any): Question | undefined => { const bank = store.all(); return (r.key && bank.find(q => qkey(q) === r.key)) || bank.find(q => q.tu === r.question) || bank.find(q => qkey({ sub: r.sub, tu: r.question }) === qkey(q)) }
   const reviewAll = async () => { setRevBusy('Starting…'); try { const [f, l] = await reviewAllReports((d, t) => setRevBusy(`Reviewing ${d}/${t}…`)); toast(`AI review done: ${f} fixed now, ${l} still need a human (reasons are shown on each report).`) } catch (e: any) { toast(e?.message || 'The AI review failed.', false) } setRevBusy(''); tick(n => n + 1) }
   const recover = async (i: string, q: Question, r: any) => { setRb(b => ({ ...b, [i]: true })); try { const n = await tryRecover(q, String(r.note || ''), i); if (n) { const d = afNotes(); d[i] = n; localStorage.setItem('bl-autofix-notes', JSON.stringify(d)); toast(n.fixed ? 'Recovered and applied from the source PDF.' : n.why, n.fixed) } else toast('Paste the Google Drive source link at the top of this list first.', false) } catch (e: any) { toast(e?.message || 'Could not read the source.', false) } setRb(b => ({ ...b, [i]: false })); tick(n => n + 1) }
-  const row = (r: any, i: string, del: () => void, where: string) => {
+  const row = (r: any, i: string, del: () => void, where: string, uphold: () => Promise<void>) => {
     const q = find(r), open = editing === i, note = afNotes()[i]
     return <div className="card" key={i}><b>{subName(r.sub || '')} · {r.source}</b>
       <div style={{ whiteSpace: 'pre-line' }}><Tex s={q ? q.tu : r.question || ''} /></div>
@@ -34,12 +35,13 @@ export function ModReports() {
       <div className="row" style={{ marginTop: 8 }}>
         {q && <button disabled={!!rb[i] || !savedLink} title={savedLink ? 'Find this question in the source folder and apply it' : 'Set the source folder link first'} onClick={() => recover(i, q, r)}>{rb[i] ? 'Searching the source…' : 'Recover from source'}</button>}{q ? <button onClick={() => setEditing(open ? null : i)}>{open ? 'Close editor' : '✏️ Edit question'}</button> : <span className="mu">This question is no longer in the bank, so it can't be edited here.</span>}
         {q && store.isHidden(q) && <button className="p" onClick={async () => { try { await approveQuestion(qkey(q)); addRepLog('approved', i, 'Approved and shown again'); const k = await listHidden(); store.setHidden(k); tick(n => n + 1); toast('Approved: players can be served this question again.') } catch (e: any) { toast(e?.message || 'Could not approve.', false) } }}>Approve and show again</button>}
-        <button className={edited[i] ? 'p' : ''} onClick={() => { addRepLog('dismissed', i, (edited[i] ? 'Dismissed (done): ' : 'Dismissed: ') + String(r.note || '').slice(0, 120)); del() }}>{edited[i] ? 'Dismiss report (done)' : 'Dismiss report'}</button>
+        <button className="p" title="The report is right: the reporter’s rating change from this question is taken back" onClick={async () => { try { await uphold(); addRepLog('upheld', i, 'Upheld: ' + String(r.note || '').slice(0, 120)); toast('Upheld. The reporter’s rating is corrected.') } catch (e: any) { toast(e?.message || 'Could not uphold.', false) } }}>Uphold report</button>
+        <button title="The question was fine: no rating changes" onClick={() => { addRepLog('rejected', i, (edited[i] ? 'Rejected after edit: ' : 'Rejected: ') + String(r.note || '').slice(0, 120)); del() }}>Reject report</button>
       </div></div>
   }
   return <div><div className="row" style={{ alignItems: 'center' }}><input style={{ flex: 1, minWidth: 220 }} placeholder="Google Drive link to the folder (or PDF) of source question sets, shared with anyone with the link" value={link} onChange={e => setLink(e.target.value)} /><button className={link.trim() !== savedLink ? 'p' : ''} disabled={link.trim() === savedLink} onClick={saveLink}>Save source</button></div><div className="mu" style={{ margin: '2px 0 6px' }}>The AI uses this one link for everything report-related: it finds the right file by tournament, year and round, and tries to recover the original of any question it cannot fix itself.</div><div className="row" style={{ alignItems: 'center' }}><label style={{ display: 'flex', gap: 6, alignItems: 'center' }} title="When on, the AI checks new reports in the background on this device and fixes formatting or the answer key (it never rewrites the wording)."><input type="checkbox" checked={afOn} onChange={e => { setAutoFixOn(e.target.checked); setAfOn(e.target.checked) }} /> Automatic AI review of reports</label><button disabled={!!revBusy} onClick={reviewAll}>{revBusy || 'AI review all'}</button></div><div className="row"><button onClick={load}>Refresh</button><span className="mu">{srv.length} from players · {local.length} from this browser</span></div>{err && <div className="mu" style={{ color: 'var(--bad)' }}>{err}</div>}
-    {srv.map(r => row(r, reportId(r, 0, true), async () => { await deleteReport(r.id).catch(() => {}); load() }, 'reported by @' + (r.by || 'guest')))}
-    {local.map((r, i) => row(r, reportId(r, i, false), () => { const a = [...local]; a.splice(i, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }, 'this browser'))}
+    {srv.map(r => row(r, reportId(r, 0, true), async () => { await deleteReport(r.id).catch(() => {}); load() }, 'reported by @' + (r.by || 'guest'), async () => { await upholdReport(r.id); load() }))}
+    {local.map((r, i) => row(r, reportId(r, i, false), () => { const a = [...local]; a.splice(i, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }, 'this browser', async () => { if (r.hids?.length) mutate(P => { unrate(P, r.sub, r.hids) }); const a = [...local]; a.splice(i, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }))}
     {!srv.length && !local.length && <div className="mu" style={{ marginTop: 8 }}>No reports yet.</div>}</div>
 }
 

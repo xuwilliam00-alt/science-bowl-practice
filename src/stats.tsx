@@ -118,7 +118,7 @@ export function Statistics({ exit, user, mine, wpm, P }: { exit: () => void; use
   const rq = qs.filter(rated), unrated = qs.length - rq.length
   const per = subs.map(s => { const d = rq.filter(q => q.sub === s).map(q => q.d); return { s, n: qs.filter(q => q.sub === s).length, nr: d.length, m: mean(d), sd: sd(d) } })
   const all = rq.map(q => q.d)
-  return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Statistics</h1>
+  return <><div className="row"><button className="homeback" onClick={exit}>← Home</button></div><h1>Statistics</h1>
     <div className="mu">About the questions you have gathered from packets (your game results are under History). Difficulty is on the 1–10 rubric scale and only rated questions count in the difficulty graphs.</div>
     <div className="card"><label className="mu">Source<select style={{ width: '100%' }} value={src} onChange={e => setSrc(e.target.value)}><option value="">All sources ({bank.length.toLocaleString()} questions)</option>{srcs.map(s => <option key={s} value={s}>{s} ({bank.filter(q => sourceMatches(rawSrc(q), s)).length.toLocaleString()})</option>)}</select></label></div>
     {!qs.length ? <div className="card mu">No questions yet. Scan packets under Moderator tools, or add a published .json file to <code>public</code>.</div> : <>

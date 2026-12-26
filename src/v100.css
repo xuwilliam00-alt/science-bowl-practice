@@ -1,0 +1,66 @@
+/* v100: sidebar shell, Today screen, match setup, play layout, phone layouts */
+#root:has(.shell){max-width:none!important;padding:0!important;margin:0!important;width:100%}
+.shell{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:100vh;width:100%;align-items:start}
+.side{position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column;gap:4px;padding:18px 12px;background:var(--sf);border-right:1px solid var(--bd);box-sizing:border-box}
+.side .brand{padding:0 8px 14px}.side .brand b{font-size:13px}
+.side button{box-shadow:none;border-color:transparent;background:transparent;text-align:left;display:flex;align-items:center;gap:8px;flex:none}
+.side button:hover:not(:disabled){box-shadow:none;background:var(--sub)}
+.side button.on,.side button.on:hover:not(:disabled){background:var(--btn);color:var(--btn-tx)}
+.side button.resume{border-color:var(--ac);color:var(--ac)}
+.side svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8}
+.side .grow{flex:1;min-height:12px}.side .who{padding:4px 14px;display:flex;gap:6px;align-items:center}
+.shell>main{padding:22px 28px 40px;min-width:0;max-width:1440px;width:100%;margin:0 auto;box-sizing:border-box}
+.shell>main h1{margin:0}
+.today .thead,.today .thead2{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.today .thead2{margin-bottom:10px}.today h2{margin:0 0 4px}
+.mains{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-block;font:700 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--ac);color:var(--ac);background:color-mix(in srgb,var(--ac) 8%,var(--sf));border-radius:6px;padding:3px 8px;box-shadow:none}
+.tgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.rcards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:1fr;gap:12px}
+.rc{background:var(--sf);border:1px solid var(--bd);border-radius:14px;box-shadow:0 2px 0 var(--shadow);padding:11px 11px 10px;text-align:center;min-height:204px;display:flex;flex-direction:column;min-width:0}
+.rc.main{border:2px solid var(--ac);padding:10px 10px 9px}.rc.un{border-style:dashed}
+.rc .t{display:flex;justify-content:space-between;align-items:center;gap:6px;font:700 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mu2);min-height:22px}
+.rc button.star{border:0;background:none;box-shadow:none;padding:0 2px;font-size:19px;line-height:1;color:var(--mu2)}.rc.main button.star{color:var(--ac)}
+.rc .num{font:700 32px var(--serif);font-variant-numeric:tabular-nums;line-height:1.15;margin-top:6px}.rc .num.dim{color:var(--mu)}
+.rc .lv{font-size:12px;color:var(--mu);min-height:18px}
+.rc .conf{margin-top:auto;border-top:1px solid var(--bd);padding-top:7px;text-align:left}
+.rc .conf .h{display:flex;justify-content:space-between;gap:4px;font-size:11.5px;font-weight:700}
+.seg5{display:flex;gap:3px;margin:5px 0 4px}.seg5 i{flex:1;height:7px;border-radius:2px}
+.rc .sub{font-size:11.5px;color:var(--mu)}
+.rc button.link{border:0;background:none;box-shadow:none;padding:2px 0;font-size:11.5px;font-weight:500;text-decoration:underline;color:inherit}
+.rc button.re{align-self:flex-start;color:var(--mu2)}
+.rc.all{background:var(--btn);color:var(--btn-tx);border-color:var(--btn)}.rc.all .t,.rc.all .lv,.rc.all .sub{color:inherit;opacity:.85}.rc.all .conf{border-color:color-mix(in srgb,var(--btn-tx) 25%,transparent)}
+.rc .tiers{display:flex;flex-direction:column;gap:6px;margin:auto 0}
+.tactions{margin-top:14px}.tactions p{margin:4px 0 10px}.tactions h3,.rec h3{margin:0}
+.recs{display:flex;flex-direction:column;gap:12px}.recs .card{margin:0}.rec h3{font:700 19px var(--serif);margin:8px 0 2px}.rec p{margin:4px 0 12px}
+.ptabs{display:flex;gap:4px;padding:4px;background:var(--sub2);border-radius:13px;width:max-content;max-width:100%;overflow:auto;margin-bottom:16px}
+.ptabs button{border:0;background:none;box-shadow:none}.ptabs button.on{background:var(--sf);box-shadow:0 1px 3px #0002}
+.shell .homeback{display:none}
+.setup{max-width:900px;margin-top:14px}.setup h3{margin:16px 0 8px}
+.opts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+button.opt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:12px}button.opt span{font-weight:400;font-size:12.5px;color:var(--mu)}
+button.opt.on{border:2px solid var(--ac);padding:11px;background:color-mix(in srgb,var(--ac) 7%,var(--sf))}
+.gplay{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-width:860px;margin:0 auto}
+.gplay.done{grid-template-columns:minmax(0,1fr) minmax(0,1fr);max-width:1240px}
+.gplay.paused .q,.gplay.paused .ch{filter:blur(14px);user-select:none;pointer-events:none}
+.gplay .q{min-height:120px}.gplay .ch{display:grid;gap:8px}.gplay .buzz{width:100%;margin-top:12px}
+.shell:has(.gplay){display:block}
+.misses{margin-top:12px}.misses details{border-top:1px solid var(--bd);padding:6px 0}.misses summary{cursor:pointer}
+.meme{top:12px!important;bottom:auto!important}
+@media (max-width:1180px){.tgrid{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.gplay.done{grid-template-columns:minmax(0,1fr)}.rcards{grid-template-columns:repeat(2,minmax(0,1fr))}.opts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:700px){
+ .shell{display:block}
+ .side{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;overflow-x:auto;padding:6px;border-right:0;border-top:1px solid var(--bd);z-index:20}
+ .side .brand,.side .grow,.side .who{display:none}.side button{white-space:nowrap;font-size:13px;padding:9px 10px}
+ .shell>main{padding:14px 12px 90px}
+ .gplay .buzz{min-height:96px;font-size:28px}
+ .tactions{grid-template-columns:1fr!important}
+}
+.setup .row button{flex:1 0 auto}.shell>main .row>button:only-child{flex:none}
+.recs .row button{flex:1 0 auto}
+.rtop{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px}
+.rc.un .conf{display:flex;flex-direction:column;align-items:center;gap:4px}
+/* the graph card is the same size as the rating cards: fixed graph and caption heights, so hovering never resizes anything */
+.rc.hexc svg{height:156px!important;max-width:100%!important}
+.rc.hexc>div:last-child>div:last-child{height:32px;min-height:0!important;overflow:hidden;font-size:11.5px!important;line-height:16px!important}

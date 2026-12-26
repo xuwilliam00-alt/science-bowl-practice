@@ -1,5 +1,5 @@
 import { answerSecs } from './answertime'
-import { coach, lsGet, lsSet, store, type Room } from './platform'
+import { API, hasKeys, coach, lsGet, lsSet, store, type Room } from './platform'
 import { meme } from './memes'
 import { botGuess, earliestIndex, planBot, type BotPlan } from './botsim'
 import type { Mk } from './marked'
@@ -76,7 +76,7 @@ export class Match {
     if (this.mp || this.o.kind === 'place' || this.ph === 'ended') return
     this.stop(); this.ph = 'ended'
     const qs = this.game.qs, by = new Map<string, { sub: string; from: number; to: number; n: number }>()
-    for (const q of qs) if (q.rated) { const s = by.get(q.sub) || { sub: q.sub, from: q.e0, to: q.e1, n: 0 }; s.to = q.e1; s.n++; by.set(q.sub, s) }
+    for (const q of qs) if (q.rated) { const s = by.get(q.sub) || { sub: q.sub, from: q.e0, to: q.e1, n: 0 }; s.to = q.bonus?.rated && q.bonus.e1 !== undefined ? q.bonus.e1 : q.e1; s.n++; by.set(q.sub, s) }
     this.persist()
     this.set({ phase: 'ended', canBuzz: false, canNext: false, choices: null, typing: null, sa: false, status: '', pct: 0, ended: { n: qs.length, ok: qs.filter(q => q.ok).length, neg: qs.filter(q => q.neg).length, subs: [...by.values()] } })
   }
@@ -128,14 +128,16 @@ export class Match {
   async nextQ(sub: Sub): Promise<Question | undefined> {
     const m: any = this; if (this.o.pool) return (m.plq ||= this.o.ordered ? [...this.o.pool] : [...this.o.pool].sort(() => Math.random() - .5)).shift(); if (this.o.packet) return (m.pkq ||= store.bank().filter(x => x.pk === this.o.packet).sort((a, b) => (a.ord || 0) - (b.ord || 0))).shift()
     const src = this.o.getP().p.src
-    if (src !== 'ai' && !this.o.tp && !(src === 'both' && Math.random() < .5)) {
-      seedPlayed(); const r = this.o.getP().r[sub] ?? 5, pl = playedKeys(), all = store.bank().filter(x => x.sub === sub && !this.used.has(x.tu)), fresh = all.filter(x => !pl[qkey(x)])
+    const fromBank = (): Question | undefined => {
+      seedPlayed(); const r = this.o.getP().r[sub] ?? 5, pl = playedKeys(), all = store.bank().filter(x => x.sub === sub && !this.used.has(x.tu) && (!this.o.tp || x.topic === this.o.tp)), fresh = all.filter(x => !pl[qkey(x)])
       // unplayed questions first; when they run out, the ones played longest ago
       const c = (fresh.length ? fresh : all.sort((x, y) => (pl[qkey(x)] || 0) - (pl[qkey(y)] || 0)).slice(0, 60)).sort((x, y) => (isRated(x) ? Math.abs(x.d - r) : 1.5) - (isRated(y) ? Math.abs(y.d - r) : 1.5))
-      if (c.length) { const q = c[Math.floor(Math.random() * Math.min(Math.max(20, Math.ceil(c.length * .3)), c.length))]; this.used.add(q.tu); markPlayed(q); return q }
+      if (c.length) { const gap = (x: Question) => isRated(x) ? Math.abs(x.d - r) : 1.5, near = c.filter(x => gap(x) <= .6), wider = near.length >= 12 ? near : c.filter(x => gap(x) <= 1.2), band = wider.length >= 12 ? wider : c.slice(0, 20), q = band[Math.floor(Math.random() * band.length)]; this.used.add(q.tu); markPlayed(q); return q }
     }
+    if (src !== 'ai' && !(src === 'both' && Math.random() < .5)) { const b = fromBank(); if (b) return b }
     const Q = (this.Qs[sub] ||= [])
-    if (!Q.length) Q.push(...await gen(sub, this.diffs(sub), this.o.tp)); else if (Q.length < 2) gen(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
+    if (!Q.length && !API && !hasKeys()) { const b = fromBank(); if (b) return b }
+    if (!Q.length) { try { Q.push(...await gen(sub, this.diffs(sub), this.o.tp)) } catch (e) { const b = fromBank() || (this.o.tp ? ((this.o.tp = undefined), fromBank()) : undefined); if (b) return b; throw e } } else if (Q.length < 2) gen(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
     return Q.shift()
   }
   pickSub(): Sub { const P = this.o.getP(), all = store.subjects(), L0 = all.filter(s => P.diag[s]), L = L0.length ? L0 : all, sel = (P.p.subjs || []).filter(s => L.includes(s)), pool = sel.length ? sel : L; if (this.o.fix) return this.o.fix; const m: any = this, key = pool.join(','); if (m.bagKey !== key || !m.bag?.length) { m.bagKey = key; m.bag = [...pool].sort(() => Math.random() - .5) } return m.bag.pop() } // shuffled bag: every chosen subject comes up once per round, in random order
@@ -145,7 +147,8 @@ export class Match {
     this.draft = ''; this.q = q; this.w = rt.words; this.nq = rt.nq; this.starts = rt.starts; this.N = rt.words.length; this.i = 0; this.who = ''; this.idk = false; this.buzzAt = 0; this.t0 = performance.now(); this.pausedMs = 0; this.paused = false; this.botAtIdx = null; this.simBot = this.mp ? null : this.simulateBot(q, rt.words, rt.nq); if (!this.game.subs.includes(q.sub)) this.game.subs.push(q.sub); this.ph = 'read'; this.outs = new Set(); this.lockedBy = ''; this.done1 = false; this.second = false; this.rereadMode = false; this.lastOk = null; this.cur = { me: [], bot: [] }
     this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? ' · 🤖 AI-generated' : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '' })
     const bot = this.o.kind === 'bot'
-    if (bot) this.plan = planBot(q, this.bot, botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), rt.words, rt.nq) // realistic: never before the numbers (or choices) have been given
+    if (bot) { const st = this.o.getP().p.style; this.plan = planBot(q, this.bot, botAcc(this.bot - (st === 'aggressive' ? .6 : st === 'patient' ? -.3 : 0), q.dr || q.ai ? Number(q.d) : 5), rt.words, rt.nq)
+      const a = this.plan.at; if (Number.isFinite(a) && st === 'aggressive') this.plan.at = Math.round(this.plan.earliest + (a - this.plan.earliest) * .5); if (Number.isFinite(a) && st === 'patient') this.plan.at = Math.round(a + (rt.words.length - a) * .5) } // realistic: never before the numbers (or choices) have been given
     this.read(rt.text, i => { this.i = i; this.set({ text: showWords(this.w, i, this.starts) }); if (bot && !this.who && this.ph === 'read' && i >= this.plan.at) this.botBuzz() }, () => {
       if (this.ph !== 'read') return; this.ph = 'win'; this.set({ phase: 'win', status: this.o.kind === 'place' ? `${this.winSec} seconds to buzz, or press “I don’t know”…` : '5 seconds to buzz…' })
       this.timer(this.winSec, t => { if (bot && !this.who && t >= this.plan.winT) this.botBuzz() }, winEnd)
@@ -162,13 +165,14 @@ export class Match {
   async round() {
     this.stop(); const place = this.o.kind === 'place'
     if (place && this.n >= this.placeLen()) return this.finishPlace() // the chosen length (5, 10 or 20) is done
+    if (!place && this.o.len && this.n >= this.o.len) return this.end()
     this.n++; const sub = place ? this.o.fix! : this.pickSub()
     this.set({ phase: 'loading', status: place ? `Choosing question ${this.n}…` : this.n < 2 ? 'Writing your first packet…' : 'Writing a question…', text: '', choices: null, canBuzz: false, canNext: false, msg: '', ex: '', note: '', typing: null, sa: false, n: this.n })
     let q: Question | undefined; try { q = place ? (this.queuedPlace || await this.pool!.next(clamp(this.ab!.mean + .3, 0, 10))) : await this.nextQ(sub); if (place) this.queuedPlace = undefined } catch (e: any) { q = undefined }
     if (q && place) markPlayed(q)
     if (!q) { if (place && this.ab!.n >= 6) return this.finishPlace(); return void this.set({ phase: 'error', status: (this.o.packet || this.o.pool) ? 'Packet finished! 🎉' : 'Couldn’t get a question (check your key / connection).', canNext: !(this.o.packet || this.o.pool) }) }
     this.winSec = place ? 10 : 5 // placement questions run like toss-ups: after the read you get 10 seconds to buzz
-    if (this.o.kind === 'bot') this.bot = botElo(this.o.getP(), q.sub)
+    if (this.o.kind === 'bot') { const p = this.o.getP(), sp = p.p.style === 'specialist' ? (q.sub === 'math' || q.sub === 'physics' ? 1.5 : -1.5) : 0; this.bot = clamp(botElo(p, q.sub) + sp, 0, 10) }
     this.present(q, () => this.noBuzz())
   }
   placeDone = -1
@@ -309,7 +313,7 @@ export class Match {
     this.o.mutate(P => { P.st.tu++; P.st.tm += sp; if (ok) P.st.ok++; if (neg) P.st.neg++; topic(P, q.sub, q.topic, ok); e0 = P.r[q.sub] ?? 5; if (isRated(q)) { const n = P.n[q.sub] || 0; const k = .6 / (1 + n / 18); if (ok) upd(P, q.sub, q.d, .55 + .45 * sp, k, { mc: !!q.choices }); else upd(P, q.sub, q.d, 0, k, { mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } e1 = P.r[q.sub] ?? 5 })
     const sb = ok && isRated(q) ? .6 * .45 * (sp - .6) : 0 // the part of the rating change that came from buzzing faster (or slower) than a steady buzz
     const lg = this.lagSec(), lgTxt = lg === undefined ? '' : `${lg < 0 ? '−' : '+'}${Math.abs(lg).toFixed(1)} s`
-    this.set({ note: `${this.tierOf(rel, true, this.intr)} · buzzed at ${lgTxt || '—'} relative to the earliest realistic buzz point (${Math.round(frac * 100)}% of the question, including the choices)${sb ? ` · speed ${sb >= 0 ? '+' : ''}${sb.toFixed(3)}` : ''} · rating ${e0.toFixed(3)} → ${e1.toFixed(3)}${!isRated(q) ? ' (unrated question: rating unchanged)' : ''}` })
+    this.set({ note: `${ok ? this.tierOf(rel, true, this.intr) : this.intr ? 'Wrong early buzz' : 'Wrong answer'} · buzzed at ${lgTxt || '—'} relative to the earliest realistic buzz point (${Math.round(frac * 100)}% of the question, including the choices)${sb ? ` · speed ${sb >= 0 ? '+' : ''}${sb.toFixed(3)}` : ''} · rating ${e0.toFixed(3)} → ${e1.toFixed(3)}${!isRated(q) ? ' (unrated question: rating unchanged)' : ''}` })
     this.bump(ok, neg); this.record({ ok, neg, given: pick, e0, e1, pts, rated: isRated(q), sp: +sb.toFixed(3), hid: takeHids() })
     if (ok) this.award('me', 'tu', 4); else if (neg) { this.award('me', 'neg', oppPen ? 0 : -4); if (this.o.kind === 'bot') this.award('bot', 'pen', 4) } // the neg is counted on YOUR row; against a bot the bot also gets 4
     if (!ok) {
@@ -362,7 +366,10 @@ export class Match {
       this.pool!.next(clamp(this.ab!.mean + .3, 0, 10)).then(qn => { this.queuedPlace = qn; if (this.v.phase === 'done') this.set({ canNext: true, status: qn ? 'Next question ready.' : 'Could not prepare the next question. Click Next question to retry.' }) }).catch(() => { if (this.v.phase === 'done') this.set({ canNext: true, status: 'Could not prepare the next question. Click Next question to retry.' }) })
       return
     }
-    try { await coach(`Explain to a high-school Science Bowl student how to solve this ${q.sub} question, step by step, with a tip for solving it faster under time pressure. Use short numbered steps. Write ALL math, chemistry and physics (every equation, formula, and number with its units) in LaTeX inside $...$, and put the key equations on their own line in $$...$$. Everything else is plain text. Write LaTeX with ordinary single backslashes (\\frac, not \\\\frac) and never put LaTeX outside $...$. Under 170 words.\nQuestion: ${b ? q.bn : q.tu}\nChoices: ${choiceLines(b ? q.bc : q.choices)}\nCorrect: ${b ? q.ba : q.ans}\nReference solution: ${q.ex || ''}`, t => this.set({ ex: t })).then(t => this.keepEx(b, t)) } catch { this.set({ ex: q.ex || '' }) }
+    const exKey = 'bl-ex:' + qkey(q) + (b ? ':b' : ''), saved = lsGet(exKey)
+    if (saved) { this.set({ ex: saved }); this.keepEx(b, saved); return }
+    if (!API && !hasKeys()) { this.set({ ex: q.ex || 'Add an AI key in Settings to get step-by-step explanations.' }); return }
+    try { await coach(`Explain to a high-school Science Bowl student how to solve this ${q.sub} question, step by step, with a tip for solving it faster under time pressure. Use short numbered steps. Write ALL math, chemistry and physics (every equation, formula, and number with its units) in LaTeX inside $...$, and put the key equations on their own line in $$...$$. Everything else is plain text. Write LaTeX with ordinary single backslashes (\\frac, not \\\\frac) and never put LaTeX outside $...$. Under 170 words.\nQuestion: ${b ? q.bn : q.tu}\nChoices: ${choiceLines(b ? q.bc : q.choices)}\nCorrect: ${b ? q.ba : q.ans}\nReference solution: ${q.ex || ''}`, t => this.set({ ex: t })).then(t => { this.keepEx(b, t); if (t?.trim()) lsSet(exKey, t) }) } catch { this.set({ ex: q.ex || '' }) }
   }
   /** Keeps the AI's explanation with this question in the saved game, so it can be read again in History. */
   keepEx(bonus: boolean, t: string) {

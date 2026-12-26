@@ -123,7 +123,7 @@ export async function loadShared() {
   if (!files.length) files = ['bank.json']
   await Promise.all(files.map(async f => {
     try {
-      const r = await fetch('./' + f.split('/').map(encodeURIComponent).join('/'), { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status)
+      const r = await fetch('./' + f.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status)
       let j: any; try { j = JSON.parse(await r.text()) } catch { throw new Error('not valid JSON') }
       const arr = Array.isArray(j) ? j : Array.isArray(j?.qs) ? j.qs : Array.isArray(j?.questions) ? j.questions : null
       if (!arr) throw new Error('no question list found (expected an array, {"qs":[…]} or {"questions":[…]})')
@@ -139,7 +139,16 @@ export async function loadShared() {
   }))
   report.sort((a, b) => a.file.localeCompare(b.file)); shared = { subjects: subs.size ? [...subs] : undefined, qs }; cache = fullC = null
 }
-const dedupe = (a: Question[]) => { const s = new Set<string>(); return a.filter(q => !s.has(q.sub + q.tu) && s.add(q.sub + q.tu)) }
+/** Repeats (same subject and wording, ignoring capitals, spacing and punctuation) are one question; its difficulty is the average of the rated copies. */
+const dedupe = (a: Question[]) => {
+  const m = new Map<string, { q: Question; sum: number; n: number }>()
+  for (const q of a) {
+    const k = q.sub + '|' + q.tu.toLowerCase().replace(/[^a-z0-9+\-=^<>/*.]+/g, '') + '|' + String(q.choices ? q.choices[q.ans] : q.ans).toLowerCase().replace(/\s+/g, '')
+    let e = m.get(k); if (!e) m.set(k, e = { q, sum: 0, n: 0 }); else if (q.dr && !e.q.dr) e.q = q
+    if (q.dr) { e.sum += q.d; e.n++ }
+  }
+  return [...m.values()].map(e => e.n > 1 ? { ...e.q, d: Math.round(e.sum / e.n * 1000) / 1000 } : e.q)
+}
 type Rate = number | { d?: number; eb?: string; m?: boolean; t?: string; bt?: string }
 let pbSrc: Question[] | null = null, pb: Question[] = [], hidden = new Set<string>(), hidVer = 0, pbV = -1, rbV = -1
 let rates: Record<string, Rate> | null = null, fixes: Record<string, any> | null = null

@@ -29,8 +29,14 @@ export const bonusChoices = (q: any): Choices | null => q.bc || (/^[WXYZ]$/i.tes
 /** Normalize common LaTeX answer notation into keyboard-friendly equivalents before grading. */
 export const answerPlain = (s: string) => String(s ?? '').replace(/\\(?:dfrac|tfrac|frac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '$1/$2').replace(/\\(?:sqrt)\s*\{([^{}]*)\}/g, 'sqrt($1)').replace(/\\(?:mathrm|text|operatorname|ce)\s*\{([^{}]*)\}/g, '$1').replace(/\\times/g, '*').replace(/\\cdot/g, '*').replace(/\\div/g, '/').replace(/\\pi/g, 'pi').replace(/\\degree/g, ' deg ').replace(/\\pm/g, '+/-').replace(/\\([a-zA-Z]+)(?![a-zA-Z])/g, '$1').replace(/[{}]/g, '').replace(/\\/g, '').replace(/\$+/g, '').replace(/\s+/g, ' ').trim()
 export const norm = (s: string) => answerPlain(s).toLowerCase().replace(/\s+and\s+/g, ', ').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9.+\-/^*() ]/g, ' ').replace(/\b(the|a|an)\b/g, ' ').replace(/\s+/g, ' ').trim()
+/** Number words, simple fractions and singular/plural spellings compare as equal. */
+const WORDNUM: Record<string, string> = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12' }
+const singular = (w: string) => w.replace(/ria$/, 'rion').replace(/(s|x|ch|sh)es$/, '$1').replace(/ies$/, 'y').replace(/([^su])s$/, '$1')
+const canon = (s: string) => norm(s).replace(/\b(one half|half)\b/g, '1/2').replace(/\b[a-z]+\b/g, w => WORDNUM[w] ?? singular(w))
+const value = (s: string) => { const m = s.replace(/\s/g, '').match(/^(-?\d*\.?\d+)(?:\/(\d*\.?\d+))?$/); return m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : null }
+const negated = (s: string) => /\b(not|no|isn t|never)\b/.test(norm(s))
 /** Forgiving comparison used when the AI judge is unavailable. */
-export const loose = (typed: string, accepts: string[]) => { const t = norm(typed); return !!t && accepts.some(a => { const n = norm(a); return n === t || (t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
+export const loose = (typed: string, accepts: string[]) => { const t = canon(typed); return !!t && accepts.some(a => { const n = canon(a), x = value(t), y = value(n); if (negated(typed) !== negated(a)) return false; if (x !== null || y !== null) return x !== null && y !== null && Math.abs(x - y) < 1e-9; return n === t || (t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
 // ---- typed answers to multiple-choice questions: the letter or the choice's own words; only a small typo is forgiven. Never sent to the AI. ----
 /** Keeps what changes meaning (digits, decimal points, minus signs, + / ^ =); drops capitals, spaces, punctuation and a leading "the". */
 const exactForm = (s: string) => answerPlain(s).toLowerCase().replace(/[−–]/g, '-').trim().replace(/^the\s+/, '').replace(/(^|[\s(=])-(?=\.?\d)/g, '$1~').replace(/(\d)\.(?=\d)/g, '$1·').replace(/[\s.,;:!?'"`’“”‘()\[\]{}$\\*_-]+/g, '')
@@ -219,7 +225,14 @@ export const qtypeLabel = (q: { qtype?: string; bn?: string }) => qtypeOf(q) ===
 export const CAT_SUBJECT: Record<string, string> = { 'math': 'math', 'mathematics': 'math', 'maths': 'math', 'physics': 'physics', 'biology': 'biology', 'life science': 'biology', 'chemistry': 'chemistry', 'earth and space': 'earth-space', 'earth & space': 'earth-space', 'earth science': 'earth-space', 'earth and space science': 'earth-space', 'earth-space': 'earth-space', 'astronomy': 'earth-space', 'energy': 'energy' }
 export const catKey = (c: any) => String(c ?? '').trim().toLowerCase().replace(/[^a-z& -]+/g, ' ').replace(/\s+/g, ' ').trim()
 export const catIsMisc = (c: any) => { const k = catKey(c); return !!k && !CAT_SUBJECT[k] && !/^(none|n\/a|na|unknown|subject|tossup|toss-up|bonus)$/.test(k) }
+/** Takes packet-writer tags ("[Mech, ND]") and pronunciation guides ("[al-BEE-doh]") out of an official answer. */
+export const cleanAnswer = (s: string) => {
+  const t = String(s ?? '').replace(/\s*\[(?:[^\[\]]*[,;]\s*)?(?:SS|JS|GW|ND|BZ|DJ|KW|MS|AT|RuA|RoA|AdM|RSS|RR [A-Za-z]+-[A-Z]+)\]\s*(?:\$[^$]*\$|[\d ]+|°)?\s*$/, '')
+    .replace(/\s*\[[A-Za-z’']+(?:-[A-Za-z’']+)*(?:[ -][A-Z]{2,}[A-Za-z’'-]*)+\]/g, '').replace(/\s*\[(?=[^\]]*[A-Z]{2})[A-Za-z’']+(?:[- ][A-Za-z’']+)+\]/g, '').trim()
+  return t || String(s ?? '').trim()
+}
 export function sanitizeQ(q: any): any | null {
+  if (q && typeof q === 'object') q = { ...q, ...(typeof q.ans === 'string' ? { ans: cleanAnswer(q.ans) } : {}), ...(typeof q.ba === 'string' ? { ba: cleanAnswer(q.ba) } : {}) }
   q = withChoices(q)
   if (q && typeof q === 'object') { // friendlier spellings of the earliest realistic buzz point: a number = words read before it, text = the opening words
     const e = q.earliest ?? q.earliestBuzz ?? q.earliest_buzz

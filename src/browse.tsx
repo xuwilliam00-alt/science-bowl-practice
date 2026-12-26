@@ -84,7 +84,7 @@ export function Database({ play, exit }: { play: (o: any) => void; exit: () => v
     const groups = new Map<string, Row[]>(); items.forEach(x => { const k = val(x.m, levels[lv]); groups.set(k, [...(groups.get(k) || []), x]) })
     return <>{[...groups].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([k, g]) => <details key={k} open={lv === 0}><summary style={{ cursor: 'pointer', margin: '6px 0' }}><b>{k}</b> <span className="mu">({g.length} questions)</span></summary><div style={{ paddingLeft: 14 }}>{render(g, lv + 1)}</div></details>)}</>
   }
-  return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Question database</h1>
+  return <><div className="row"><button className="homeback" onClick={exit}>← Home</button></div><h1>Question database</h1>
     <div className="mu">{rows.length.toLocaleString()} questions. Source, year, set and round are read from each packet when it is scanned (older uploads use the file name, e.g. <code>NSB_2024_Regionals_Round1.pdf</code>); a moderator can edit these titles.</div>
     {loadReport().some(r => !r.ok) && <div className="card no"><b>Some files in the public folder were skipped</b>{loadReport().filter(r => !r.ok).map(r => <div key={r.file} style={{ fontSize: 14 }}>❌ {r.file}: {r.msg}</div>)}</div>}
     <div className="row" style={{ margin: '10px 0' }}><button className={view === 'questions' ? 'p' : ''} onClick={() => setView('questions')}>Browse questions</button><button className={view === 'packets' ? 'p' : ''} onClick={() => setView('packets')}>By packet</button></div>
@@ -101,7 +101,7 @@ export function PracticeSetup({ play, exit }: { play: (o: any) => void; exit: ()
   const [f, setF] = useState<F>({ ...F0, sort: 'packet' }), [random, setRandom] = useState(true), [ratedOnly, setRatedOnly] = useState(false)
   const rows = rowsOf().filter(r => !isMisc(r.q)), shown0 = filterRows(rows, f), shown = ratedOnly ? shown0.filter(r => rated(r.q)) : shown0, set = (p: Partial<F>) => setF({ ...f, ...p }), nr = shown.filter(r => rated(r.q)).length
   const go = (kind: 'prac' | 'bot') => play({ kind, pool: shown.map(r => r.q), ordered: !random })
-  return <><div className="row"><button onClick={exit}>← Home</button></div><h1>Practice setup</h1>
+  return <><div className="row"><button className="homeback" onClick={exit}>← Home</button></div><h1>Practice setup</h1>
     <div className="mu">Choose which questions to practice: one or more subjects, a source, a specific round, a difficulty range, or any mix. Leave a box on “All” to include everything.</div>
     <FilterBar rows={rows} f={f} set={set} sort={false} multi />
     <div className="card"><b>{shown.length.toLocaleString()} questions match</b> <span className="mu">({nr.toLocaleString()} with a known difficulty)</span>

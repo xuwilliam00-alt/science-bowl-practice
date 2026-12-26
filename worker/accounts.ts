@@ -93,6 +93,7 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, ts INTEGER, data TEXT)`,
       `CREATE TABLE IF NOT EXISTS hiddenq(qkey TEXT PRIMARY KEY, by TEXT, ts INTEGER)`,
       `CREATE TABLE IF NOT EXISTS guestcodes(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT UNIQUE, code TEXT, hours REAL, label TEXT, by TEXT, created INTEGER, first INTEGER DEFAULT 0, exp INTEGER DEFAULT 0, off INTEGER DEFAULT 0)`,
+      `CREATE TABLE IF NOT EXISTS upheld(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, sub TEXT, ids TEXT, ts INTEGER)`,
       `CREATE TABLE IF NOT EXISTS reportlog(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, who TEXT, kind TEXT, rid TEXT, text TEXT)`,
       `CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)`,
       `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
@@ -225,6 +226,14 @@ export class Accounts {
       case 'reports/list': { await this.needMod(auth); return { reports: this.rows('SELECT id, by, ts, data FROM reports ORDER BY id DESC LIMIT 500').map((r: any) => ({ id: r.id, by: r.by, ts: r.ts, ...JSON.parse(r.data || '{}') })) } }
       case 'hidden/list': return { keys: this.rows('SELECT qkey FROM hiddenq LIMIT 5000').map((r: any) => r.qkey) }
       case 'hidden/approve': { await this.needMod(auth); this.run('DELETE FROM hiddenq WHERE qkey = ?', String(b.key || '')); return { ok: true } }
+      case 'reports/uphold': { // only an upheld report takes a rating change back
+        await this.needMod(auth); const r = this.one('SELECT by, data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report is gone.')
+        const d: any = JSON.parse(r.data || '{}'), ids = (Array.isArray(d.hids) ? d.hids : []).map(String).slice(0, 4)
+        if (r.by !== 'guest' && ids.length) this.run('INSERT INTO upheld(name, sub, ids, ts) VALUES(?,?,?,?)', r.by, String(d.sub || ''), JSON.stringify(ids), Date.now())
+        this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true }
+      }
+      case 'upheld/mine': { const me = await this.who(auth); return { list: this.rows('SELECT id, sub, ids FROM upheld WHERE name = ? LIMIT 100', me).map((r: any) => ({ id: r.id, sub: r.sub, ids: JSON.parse(r.ids || '[]') })) } }
+      case 'upheld/ack': { const me = await this.who(auth); this.run('DELETE FROM upheld WHERE id = ? AND name = ?', +b.id || 0, me); return { ok: true } }
       case 'reports/delete': { await this.needMod(auth); this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true } }
       case 'access/mine': { // which subjects a moderator turned on / off for this account
         const me = await this.who(auth), r = this.one('SELECT data FROM access WHERE name = ?', me); return r?.data ? JSON.parse(r.data) : { on: [], off: [] }

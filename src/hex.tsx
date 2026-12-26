@@ -16,7 +16,7 @@ function SubjectBars({ subs, series, width, unit }: { subs: string[]; series: He
       {series.map(s => { const v = s.vals[sub]; return <div key={s.name} style={{ marginBottom: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
           <span style={{ color: s.color, fontWeight: 600 }}>{s.name}</span>
-          <b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{v == null ? '—' : v.toFixed(2) + unit}</b>
+          <b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{v == null ? '—' : v.toFixed(unit ? 2 : 3) + unit}</b>
         </div>
         <div style={{ height: 12, borderRadius: 6, background: 'color-mix(in srgb, var(--mu) 18%, transparent)', overflow: 'hidden' }}>
           <div style={{ width: `${Math.max(0, Math.min(10, v ?? 0)) * 10}%`, height: '100%', borderRadius: 6, background: s.color, transition: 'width .3s' }} />
@@ -49,10 +49,10 @@ export function Hex({ series, size = 240, unit = '', subjects }: { series: HexSe
         return <g key={k} style={{ cursor: 'default' }}>
           {n > 1 && <polygon points={sector(i)} fill="transparent" onMouseEnter={() => setHov(k)} onTouchStart={() => setHov(k)} />}
           <text x={lx} y={ly + dy} pointerEvents="none" fontSize="9.5" textAnchor={anchor} dominantBaseline={base} fill="var(--mu)" fontWeight={hov === k ? 700 : 500}>{lab}</text>
-          {series.map(s => { const v = s.vals[k], [x, y] = pt(i, Math.max(0, Math.min(10, v ?? 0))); return <circle key={s.name} cx={x + (n < 3 ? (series.indexOf(s) - (series.length - 1) / 2) * 6 : 0)} cy={y} r={3.5} fill={s.color} stroke={hov === k ? 'var(--tx)' : 'var(--pa, #fff)'} strokeWidth={hov === k ? 2 : 1} pointerEvents="none"><title>{`${subName(k as any)}${series.length > 1 ? ' · ' + s.name : ''}: ${v == null ? 'n/a' : v.toFixed(2) + unit}`}</title></circle> })}
+          {series.map(s => { const v = s.vals[k], [x, y] = pt(i, Math.max(0, Math.min(10, v ?? 0))); return <circle key={s.name} cx={x + (n < 3 ? (series.indexOf(s) - (series.length - 1) / 2) * 6 : 0)} cy={y} r={3.5} fill={s.color} stroke={hov === k ? 'var(--tx)' : 'var(--pa, #fff)'} strokeWidth={hov === k ? 2 : 1} pointerEvents="none"><title>{`${subName(k as any)}${series.length > 1 ? ' · ' + s.name : ''}: ${v == null ? 'n/a' : v.toFixed(unit ? 2 : 3) + unit}`}</title></circle> })}
         </g> })}
     </svg>
-    <div className="mu" style={{ fontSize: 12.5, minHeight: 34, lineHeight: '17px', whiteSpace: 'normal', overflowWrap: 'anywhere', paddingTop: 2 }}>{shown ? <>{subName(shown[0] as any)}: {series.map(s => <b key={s.name} style={{ color: series.length > 1 ? s.color : undefined }}>{series.length > 1 ? s.name + ' ' : ''}{s.vals[shown[0]] == null ? 'n/a' : (s.vals[shown[0]] as number).toFixed(2) + unit}{' '}</b>)}</> : 'Hover a corner to see its subject and value'}</div>
+    <div className="mu" style={{ fontSize: 12.5, minHeight: 34, lineHeight: '17px', whiteSpace: 'normal', overflowWrap: 'anywhere', paddingTop: 2 }}>{shown ? <>{subName(shown[0] as any)}: {series.map(s => <b key={s.name} style={{ color: series.length > 1 ? s.color : undefined }}>{series.length > 1 ? s.name + ' ' : ''}{s.vals[shown[0]] == null ? 'n/a' : (s.vals[shown[0]] as number).toFixed(unit ? 2 : 3) + unit}{' '}</b>)}</> : 'Hover a corner to see its subject and value'}</div>
   </div>
 }
 

@@ -335,3 +335,13 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Guest codes can start their time **immediately** or **when first used** (the default). This one needs the Worker redeployed.
 - Win probability and momentum graphs add a section for each overtime as it starts, sized by its 2:00 length, and overtime play now moves the lines.
 - Guest codes are set in hours and minutes (1 minute to 24 hours); the guest's time-left indicator counts down to the millisecond.
+
+## v100
+- New sidebar layout and Today screen: rating cards with a confidence meter, main subjects (recommendations only cover these), "By subject" graph as the eighth card.
+- Ratings keep three decimals. The overall rating formula is unchanged.
+- Match setup: length, opponent level and style, subjects. Recap lists missed questions.
+- Reporting a question no longer changes your rating until a moderator upholds the report.
+- Typed answers are checked locally when no AI is available. The stored question bank is the default source.
+- Team lobby: "Fill open seats with bots".
+
+**Redeploy the Worker** (`cd worker && npx wrangler deploy`) for report upholding to work.

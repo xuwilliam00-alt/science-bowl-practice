@@ -101,6 +101,9 @@ export const setServerProfileHandler = (f: ((p: Profile) => void) | null) => { o
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []
 export const deleteReport = (id: number) => call('reports/delete', { id })
+export const upholdReport = (id: number) => call('reports/uphold', { id })
+export const myUpheld = async (): Promise<{ id: number; sub: string; ids: string[] }[]> => (await call('upheld/mine', {})).list || []
+export const ackUpheld = (id: number) => call('upheld/ack', { id })
 /** Asks the server which subjects moderators turned on/off for the signed-in account and applies them. */
 export async function refreshAccess() { if (!API || !tok) return; try { setAccess(await call('access/mine')) } catch { /* keep what we had */ } }
 export const getAccessFor = (user: string): Promise<{ on: string[]; off: string[] }> => call('mod/access/get', { user })
