@@ -312,6 +312,42 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - The "Previous toss-up" card shown during a bonus, and the Seats / AI explanation drop-downs, have a new look.
 - The next-question countdown now stands still (instead of ticking down and jumping back) while a challenge is prepared, reviewed or decided, shows how long the captain has left, and resumes with at least 5 seconds.
 
+## v100 changes
+Redeploy the Worker and the site.
+- New navigation (sidebar, or tab bar on phones), larger targets and focus outlines.
+- Review page for missed questions (due after 1, 3 and 10 days), bot match lengths, and a points graph with missed questions in the end-of-game recap.
+- Play screen is one centred column with a large buzz button; the verdict comes first afterwards. Today's training card and bot styles (patient, aggressive).
+- Copies of one question share the median difficulty. AI requests are capped at 150 a minute per network. Verdicts are announced to screen readers.
+- First-run card for new players, and a match setup screen (length and bot style) before playing the bot.
+- Team lobby: one button fills a team's open seats with bots at one level.
+- Moderator tabs are grouped (Start, Questions, People, System); reports can be rejected; Publish shows pre-publish checks.
+- Online: Copy invite link (?room=CODE) and a "Nobody got it" filter in the question log.
+- Online game: sticky score, three columns on wide screens, large pinned buzz on phones, subject summary during breaks.
+- Moderator Overview lists what needs attention; room tabs become a bottom bar on phones.
+- Reporting no longer changes your rating. The AI screens each report (genuine ones are filed with its reason); a moderator presses Uphold to reverse the player's change. Format challenges always file a report (an overturned one still voids the question at once, as before).
+- Home: AI connection and Moderator tools are in Settings.
+- Profile, Topics, History and Statistics are tabs of one Progress page. All graphs and tables are kept.
+
+## v99 changes
+Redeploy the Worker and the site.
+- Bots work the actual question with AI (when to buzz, what they answer, bonus). The old probability plan is only the fallback.
+- Uploaded packets are the default question source (saved profiles are switched once). Solo play has AI write a question only when the bank has none for that subject.
+- From the audit: writer notes stripped from answers, questions drawn closer to your rating, question blurred while paused, offline grading rejects "not X", darker muted text, type errors fixed and checked before deploy.
+
+## v98 changes: strict multiple choice, extendable guest codes
+Redeploy the Worker (`cd worker && npx wrangler deploy`) and the site.
+- A typed answer to a multiple-choice question counts only if it is the right letter or the right choice's words, in every mode. The wording must be exact, including words like \"the\". A misspelling counts only if, read out loud, it is exactly the choice (the AI checks this; without it, only exact spelling counts).
+- Guest codes show hrs and min, and moderators can extend any code that is not revoked (at most 24 hrs left at a time).
+
+## v97 changes: live spectating on far fewer requests
+Redeploy the Worker first (`cd worker && npx wrangler deploy`), then the site. Both must be updated: spectating does not work between old and new versions.
+- Spectating uses a WebSocket (hibernatable) instead of repeated requests. A solo game sends nothing about the question unless someone is watching.
+- Each question is sent once with its reading timing, and the spectator's browser reveals the words. Typing is sent at most 3 times a second.
+- Spectators see what the player types after buzzing.
+- The browser now remembers the Worker's preflight check, so API calls no longer count twice.
+- Friends polling pauses (or slows) while the tab is hidden.
+- The watcher eye icon is centred.
+
 ## v95 changes: friend ratings in online rooms, placement tests no longer lock a rating
 Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Online rooms save your new ratings to your account right after each question (failed saves retry), and the Friends screen refreshes every 4 seconds, so friends see your subject and overall ratings move as you play.

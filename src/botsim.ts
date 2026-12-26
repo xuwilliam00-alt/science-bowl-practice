@@ -70,3 +70,30 @@ export function botGuess(q: { tu: string; ans: string; ax?: string[]; choices?: 
   for (const w0 of String(q.tu ?? '').replace(/\$[^$]*\$/g, ' ').split(/\s+/)) { const w = w0.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9-]+$/g, ''), l = w.toLowerCase(); if (w.length >= 5 && !STOP.has(l) && !have.has(l) && !/\d/.test(w) && !seen.has(l)) { seen.add(l); terms.push(w) } }
   const g = terms.length ? terms[Math.floor(Math.random() * terms.length)] : 'I’m not sure'; return { k: g, text: g }
 }
+
+// ---- bots that work the actual question: the AI plays each bot's level; the probability plan above is only the fallback ----
+export interface Brain { buzz: number; answer: string; ok: boolean; bonusOk?: boolean }
+export const brainPrompt = (q: Question, words: string[], levels: number[], style = '') => `Simulate Science Bowl players on this exact question.${style === 'patient' ? ' Every player is patient: they wait until they are sure and rarely interrupt wrongly.' : style === 'aggressive' ? ' Every player is aggressive: they buzz at the first plausible clue, even at the risk of being wrong.' : ''} Levels are 0-10 ratings (3 = beginner high-school team, 5 = solid regional, 7 = strong nationals, 9 = elite).
+For each level, work through the question as that player would: which knowledge or calculation it really needs, whether they have it, which clue first makes the answer clear to them, and what mistake they would realistically make if not.
+Toss-up, each word numbered: ${words.map((w, i) => `${i + 1}:${w}`).join(' ')}
+Official answer: ${q.ans}${q.bn ? `\nBonus: ${q.bn} ${q.choices ? '' : ''}${JSON.stringify((q as any).bchoices || '')}\nBonus answer: ${q.ba}` : ''}
+Levels: ${levels.join(', ')}
+Return ONLY JSON {"bots":[{"buzz":number of the last word heard when they buzz (0 = they never buzz),"answer":"what they say (just the letter for multiple choice)","ok":true if that answer is correct${q.bn ? ',"bonusOk":true if they would get the bonus' : ''}}]} with one entry per level, in order. Do not let them use the official answer to know more than their level would.`
+/** Replaces the random plan with what the AI says this player would do. `heard` = words already read (a bot can't buzz in the past). */
+export function applyBrain(pl: BotPlan & { bonusOk?: boolean }, b: Brain, q: Question, words: string[], nq: number, heard: number) {
+  if (!b || typeof b.ok !== 'boolean') return false
+  const n = Math.round(Number(b.buzz) || 0), letter = String(b.answer || '').trim().charAt(0).toUpperCase()
+  const ok = q.choices ? letter === q.ans : b.ok, end = earliestIndex(q, words, nq).needsChoices ? words.length : nq
+  pl.bonusOk = !!b.bonusOk; pl.correct = ok; pl.mode = n <= 0 ? 'none' : ok ? 'know' : 'gamble'
+  pl.guess = ok ? undefined : q.choices ? (q.choices[letter] ? letter : undefined) : String(b.answer || '').slice(0, 80) || undefined
+  const at = Math.max(n, pl.earliest, heard + 1)
+  pl.at = n > 0 && at < end ? at : Infinity; pl.winT = n > 0 && at >= end ? .5 + Math.random() * 1.5 : Infinity
+  return true
+}
+
+/** Moves the fallback plan's buzz later (patient) or earlier (aggressive), never before the earliest fair point. */
+export function styled(pl: BotPlan, style: string, end: number) {
+  if (pl.at !== Infinity && style === 'patient') pl.at = Math.round(pl.at + (end - pl.at) * .5)
+  if (pl.at !== Infinity && style === 'aggressive') pl.at = Math.max(pl.earliest, Math.round(pl.earliest + (pl.at - pl.earliest) * .4))
+  return pl
+}

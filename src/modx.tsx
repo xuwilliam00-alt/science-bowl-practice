@@ -4,13 +4,20 @@ import { QuestionEditor } from './qedit'
 import { qkey, qMeta } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
-import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
+import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, upholdReport, rejectReport, deleteReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
 import { confirmBox, toast } from './dialog'
 import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
 import { ALL_SUBJECTS, subName, type Profile } from './types'
 
 /** Reports from every player (stored on the server) plus any made in this browser before the server was reachable. */
+/** What a moderator should look at first. */
+export function NeedsAttention({ unpub, unrated, badMc, open }: { unpub: number; unrated: number; badMc: number; open: (tab: string) => void }) {
+  const [reports, setReports] = useState<number | null>(null)
+  useEffect(() => { listReports().then(r => setReports(r.filter(x => !x.upheld && !x.rejected).length)).catch(() => {}) }, [])
+  const items = ([[reports || 0, 'reports waiting for a decision', 'reports'], [badMc, 'multiple-choice answers that match no choice', 'publish'], [unrated, 'questions without a difficulty rating', 'scan'], [unpub, 'questions not published', 'publish']] as const).filter(x => x[0] > 0)
+  return <div className="card" style={{ margin: '0 0 14px' }}><b>Needs attention</b>{!items.length && <div className="mu">Nothing right now.</div>}{items.map(([n, label, tab]) => <div key={label} className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '6px 0 0' }}><span>{n.toLocaleString()} {label}</span><button onClick={() => open(tab)}>Open</button></div>)}</div>
+}
 export function ModReports() {
   const [srv, setSrv] = useState<any[]>([]), [err, setErr] = useState(''), [, tick] = useState(0), [editing, setEditing] = useState<string | null>(null), [edited, setEdited] = useState<Record<string, boolean>>({}), [afOn, setAfOn] = useState(autoFixOn()), [revBusy, setRevBusy] = useState(''), [link, setLink] = useState(''), [savedLink, setSavedLink] = useState(''), [rb, setRb] = useState<Record<string, boolean>>({})
   const local: any[] = (() => { try { return JSON.parse(localStorage.getItem('bl-question-reports') || '[]') } catch { return [] } })()
@@ -29,9 +36,11 @@ export function ModReports() {
       <div style={{ margin: '6px 0' }}><b>Report:</b> {r.note || 'Player report'}</div>
       {q && store.isHidden(q) && <div style={{ color: 'var(--bad)', margin: '4px 0' }}><b>Hidden from players</b> until you fix it and press “Approve and show again”.</div>}
       <div className="mu">{where} · {new Date(r.at || r.ts || 0).toLocaleString()}{edited[i] ? ' · ✓ edited' : ''}</div>
+      {r.aiReview && <div className="mu" style={{ margin: '4px 0' }}><b>AI verdict:</b> {r.aiReview}</div>}
       {note && <div className="mu" style={{ margin: '4px 0' }}><b>AI review:</b> {note.fixed ? 'fixed. ' : 'not fixed. '}{note.why}</div>}
       {open && q && <QuestionEditor q={q} onClose={() => setEditing(null)} onSaved={() => { setEdited(e => ({ ...e, [i]: true })); addRepLog('edited', i, 'Edited by hand'); tick(n => n + 1) }} />}
       <div className="row" style={{ marginTop: 8 }}>
+        {typeof r.id === 'number' && (r.upheld ? <span className="mu">✓ Upheld</span> : r.rejected ? <span className="mu">✕ Rejected: rating stands</span> : <><button onClick={async () => { try { await upholdReport(r.id); r.upheld = true; tick(n => n + 1); toast('Upheld: the player’s rating change will be reversed.') } catch { toast('Could not uphold it. Is the Worker redeployed?', false) } }}>Uphold</button><button onClick={async () => { try { await rejectReport(r.id); r.rejected = true; tick(n => n + 1) } catch { toast('Could not reject it. Is the Worker redeployed?', false) } }}>Reject · rating stands</button></>)}
         {q && <button disabled={!!rb[i] || !savedLink} title={savedLink ? 'Find this question in the source folder and apply it' : 'Set the source folder link first'} onClick={() => recover(i, q, r)}>{rb[i] ? 'Searching the source…' : 'Recover from source'}</button>}{q ? <button onClick={() => setEditing(open ? null : i)}>{open ? 'Close editor' : '✏️ Edit question'}</button> : <span className="mu">This question is no longer in the bank, so it can't be edited here.</span>}
         {q && store.isHidden(q) && <button className="p" onClick={async () => { try { await approveQuestion(qkey(q)); addRepLog('approved', i, 'Approved and shown again'); const k = await listHidden(); store.setHidden(k); tick(n => n + 1); toast('Approved: players can be served this question again.') } catch (e: any) { toast(e?.message || 'Could not approve.', false) } }}>Approve and show again</button>}
         <button className={edited[i] ? 'p' : ''} onClick={() => { addRepLog('dismissed', i, (edited[i] ? 'Dismissed (done): ' : 'Dismissed: ') + String(r.note || '').slice(0, 120)); del() }}>{edited[i] ? 'Dismiss report (done)' : 'Dismiss report'}</button>
@@ -132,19 +141,26 @@ export function ModUsers() {
     <div className="mu" style={{ marginTop: 8 }}>Accounts set in <code>MOD_USERS</code> can’t be deactivated or deleted, and you can’t act on your own account here.</div></div>
 }
 
-const left = (ms: number) => { const m = Math.max(1, Math.ceil(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min` }
-const hoursText = (h: number) => { const t = Math.round(h * 60), a = Math.floor(t / 60), m = t % 60; return [a ? `${a} hour${a === 1 ? '' : 's'}` : '', m ? `${m} minute${m === 1 ? '' : 's'}` : ''].filter(Boolean).join(' ') }
+const left = (ms: number) => { const m = Math.max(1, Math.ceil(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min` }
+const hoursText = (h: number) => { const t = Math.round(h * 60), a = Math.floor(t / 60), m = t % 60; return [a ? `${a} hr${a === 1 ? '' : 's'}` : '', m ? `${m} min` : ''].filter(Boolean).join(' ') }
 const randomCode = () => { const A = 'abcdefghjkmnpqrstuvwxyz23456789', v = crypto.getRandomValues(new Uint8Array(10)); return Array.from(v, x => A[x % A.length]).join('') }
 /** Moderators make guest codes: a person types one at the access screen and gets the app for the hours and minutes the moderator chose (up to 24 hours). The clock starts when the code is made or when it is first used, whichever the moderator picks. */
 export function ModGuestCodes() {
   const [rows, setRows] = useState<GuestCode[] | null>(null), [now, setNow] = useState(Date.now()), [code, setCode] = useState(''), [hours, setHours] = useState('24'), [mins, setMins] = useState('0'), [label, setLabel] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [startNow, setStartNow] = useState(false)
+  const [ext, setExt] = useState<{ id: number; hr: string; mn: string } | null>(null)
+  const extend = async () => {
+    if (!ext) return
+    const hr = Number(ext.hr || 0), mn = Number(ext.mn || 0), total = hr * 60 + mn
+    if (!(Number.isInteger(hr) && Number.isInteger(mn) && hr >= 0 && mn >= 0 && mn <= 59 && total >= 1 && total <= 1440)) return void toast('Set whole hrs and min (0–59), from 1 min up to 24 hrs.', false)
+    try { await extendGuestCode(ext.id, total); toast(`Added ${hoursText(total / 60)}.`); setExt(null); load() } catch (e: any) { toast(e?.message === 'Not found' ? 'Redeploy the Worker to extend codes.' : e?.message || 'Could not extend it.', false) }
+  }
   const load = () => { if (!API) return; listGuestCodes().then(r => { setRows(r.codes); setNow(r.now); setErr('') }).catch((e: any) => setErr(e?.message || 'Could not load guest codes.')) }
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t) }, [])
   const copy = (c: string) => { try { navigator.clipboard.writeText(c).then(() => toast('Code copied.'), () => toast('Could not copy. Select the code and copy it.', false)) } catch { toast('Could not copy. Select the code and copy it.', false) } }
   const create = async () => {
     const hr = Number(hours || 0), mn = Number(mins || 0), total = hr * 60 + mn, h = total / 60
     if (code.trim().length < 8) return void toast('The guest code needs at least 8 characters.', false)
-    if (!(Number.isInteger(hr) && Number.isInteger(mn) && hr >= 0 && mn >= 0 && mn <= 59 && total >= 1 && total <= 1440)) return void toast('Set whole hours and minutes (0–59), from 1 minute up to 24 hours.', false)
+    if (!(Number.isInteger(hr) && Number.isInteger(mn) && hr >= 0 && mn >= 0 && mn <= 59 && total >= 1 && total <= 1440)) return void toast('Set whole hrs and min (0–59), from 1 min up to 24 hrs.', false)
     setBusy(true)
     try { const r = await createGuestCode(code.trim(), h, label.trim(), startNow)
       if (startNow && !r.started) toast('Code created, but it starts on first use: redeploy the Worker to start codes immediately.', false)
@@ -160,14 +176,14 @@ export function ModGuestCodes() {
   if (!API) return <div className="mu">Guest codes need the Cloudflare server.</div>
   const status = (g: GuestCode) => g.status === 'unused' ? <span className="pill">not used yet</span> : g.status === 'active' ? <span className="pill" style={{ color: 'var(--ok)' }}>active · {left(g.exp - now)} left</span> : g.status === 'revoked' ? <span className="pill">revoked</span> : <span className="pill">{g.first ? 'ended' : 'expired unused'}</span>
   return <div>
-    <div className="mu">Make a code you can give to someone. They type it at the access screen (where the main access code goes) and get the app for the hours and minutes you choose, up to 24 hours. The time starts either right away or the first time the code is used (your choice below), and the person is locked out when it ends. Anyone who knows the code shares the same time, so make one code per person.</div>
+    <div className="mu">Make a code you can give to someone. They type it at the access screen (where the main access code goes) and get the app for the hrs and min you choose, up to 24 hrs. The time starts either right away or the first time the code is used (your choice below), and the person is locked out when it ends. Anyone who knows the code shares the same time, so make one code per person.</div>
     <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
       <input placeholder="Guest code (8+ characters, no spaces)" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={40} value={code} onChange={e => setCode(e.target.value.replace(/\s/g, ''))} style={{ flex: 3, minWidth: 180 }} />
       <button type="button" onClick={() => setCode(randomCode())}>Random</button>
     </div>
     <div className="row" style={{ marginTop: 6, alignItems: 'center' }}>
-      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hours <input type="number" min={0} max={24} step={1} value={hours} onChange={e => setHours(e.target.value)} style={{ width: 72 }} aria-label="Hours of access" /></label>
-      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Minutes <input type="number" min={0} max={59} step={1} value={mins} onChange={e => setMins(e.target.value)} style={{ width: 72 }} aria-label="Minutes of access" /></label>
+      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hrs <input type="number" min={0} max={24} step={1} value={hours} onChange={e => setHours(e.target.value)} style={{ width: 72 }} aria-label="Hours of access" /></label>
+      <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Min <input type="number" min={0} max={59} step={1} value={mins} onChange={e => setMins(e.target.value)} style={{ width: 72 }} aria-label="Minutes of access" /></label>
       <input placeholder="Note, e.g. who it is for (optional)" maxLength={60} value={label} onChange={e => setLabel(e.target.value)} style={{ flex: 2, minWidth: 140 }} />
       <button className="p" disabled={busy || code.trim().length < 8} onClick={create}>Create guest code</button>
     </div>
@@ -179,7 +195,13 @@ export function ModGuestCodes() {
       <div style={{ flex: 3, minWidth: 180 }}><code style={{ fontSize: 14 }}>{g.code}</code> {status(g)}
         <div className="mu" style={{ fontSize: 12.5 }}>{hoursText(g.hours)}{g.label ? ` · ${g.label}` : ''} · made by @{g.by} {ago(g.created, now)}{g.first ? (g.first === g.created ? ' · started when made' : ` · first used ${ago(g.first, now)}`) : ''}</div></div>
       <button onClick={() => copy(g.code)}>Copy</button>
-      {g.status === 'unused' || g.status === 'active' ? <button className="no" onClick={() => revoke(g)}>Revoke</button> : <button onClick={() => remove(g)}>Remove</button>}</div>)}
+      {g.status !== 'revoked' && <button aria-expanded={ext?.id === g.id} onClick={() => setExt(ext?.id === g.id ? null : { id: g.id, hr: '1', mn: '0' })}>Extend</button>}
+      {g.status === 'unused' || g.status === 'active' ? <button className="no" onClick={() => revoke(g)}>Revoke</button> : <button onClick={() => remove(g)}>Remove</button>}
+      {ext?.id === g.id && <div className="row" style={{ flexBasis: '100%', margin: 0, alignItems: 'center' }}>
+        <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hrs <input type="number" min={0} max={24} value={ext.hr} onChange={e => setExt({ ...ext, hr: e.target.value })} style={{ width: 72 }} /></label>
+        <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Min <input type="number" min={0} max={59} value={ext.mn} onChange={e => setExt({ ...ext, mn: e.target.value })} style={{ width: 72 }} /></label>
+        <button className="p" onClick={extend}>Add time</button>
+      </div>}</div>)}
       {rows && !rows.length && <div className="mu">No guest codes yet.</div>}</div>
   </div>
 }

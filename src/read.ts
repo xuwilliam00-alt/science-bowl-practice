@@ -30,7 +30,46 @@ export const bonusChoices = (q: any): Choices | null => q.bc || (/^[WXYZ]$/i.tes
 export const answerPlain = (s: string) => String(s ?? '').replace(/\\(?:dfrac|tfrac|frac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '$1/$2').replace(/\\(?:sqrt)\s*\{([^{}]*)\}/g, 'sqrt($1)').replace(/\\(?:mathrm|text|operatorname|ce)\s*\{([^{}]*)\}/g, '$1').replace(/\\times/g, '*').replace(/\\cdot/g, '*').replace(/\\div/g, '/').replace(/\\pi/g, 'pi').replace(/\\degree/g, ' deg ').replace(/\\pm/g, '+/-').replace(/\\([a-zA-Z]+)(?![a-zA-Z])/g, '$1').replace(/[{}]/g, '').replace(/\\/g, '').replace(/\$+/g, '').replace(/\s+/g, ' ').trim()
 export const norm = (s: string) => answerPlain(s).toLowerCase().replace(/\s+and\s+/g, ', ').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9.+\-/^*() ]/g, ' ').replace(/\b(the|a|an)\b/g, ' ').replace(/\s+/g, ' ').trim()
 /** Forgiving comparison used when the AI judge is unavailable. */
-export const loose = (typed: string, accepts: string[]) => { const t = norm(typed); return !!t && accepts.some(a => { const n = norm(a); return n === t || (t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
+export const loose = (typed: string, accepts: string[]) => { const t = norm(typed), neg = (s: string) => /\b(not|no|never)\b/i.test(s); return !!t && (!neg(typed) || accepts.some(neg)) && accepts.some(a => { const n = norm(a); return n === t || (t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
+// ---- typed answers to multiple-choice questions: the letter, or EXACTLY the choice's wording. A misspelling counts only if, read out loud, it is exactly the choice. ----
+/** Keeps what changes meaning (digits, decimal points, minus signs, + / ^ =); drops only what is not read out loud: capitals, spaces and punctuation. */
+const exactForm = (s: string) => answerPlain(s).toLowerCase().replace(/[−–]/g, '-').trim().replace(/(^|[\s(=])-(?=\.?\d)/g, '$1~').replace(/(\d)\.(?=\d)/g, '$1·').replace(/[\s.,;:!?'"`’“”‘()\[\]{}$\\*_-]+/g, '')
+/** Edits between two strings (a swap of neighbouring letters counts as one). */
+function edits(a: string, b: string) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i || j ? (i && j ? 0 : i + j) : 0))
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+  }
+  return d[a.length][b.length]
+}
+/** Word parts that are a letter or two apart but mean different things. */
+const LOOKALIKE = [['ate', 'ite'], ['ate', 'ide'], ['ite', 'ide'], ['ane', 'ene'], ['ane', 'yne'], ['ene', 'yne'], ['ine', 'ene'], ['hyper', 'hypo'], ['endo', 'exo'], ['inter', 'intra'], ['mitosis', 'meiosis'], ['molar', 'molal'], ['afferent', 'efferent'], ['abduct', 'adduct'], ['absorp', 'adsorp'], ['increas', 'decreas']]
+/** Could this be a misspelling of the choice? Only then is it worth asking how it sounds. */
+function nearMiss(t: string, r: string) {
+  const nums = (s: string) => (s.match(/~?[\d·]+/g) || []).join()
+  if (/\d/.test(t) && /\d/.test(r) && nums(t) !== nums(r)) return false // a different number
+  if (t === r + 's' || r === t + 's' || t === r + 'es' || r === t + 'es') return false // singular for plural
+  if ([['a', 'on'], ['a', 'um'], ['i', 'us'], ['ae', 'a'], ['es', 'is'], ['ices', 'ix'], ['ices', 'ex'], ['y', 'ies']].some(([p, q]) => [[p, q], [q, p]].some(([x, y]) => t.endsWith(x) && r.endsWith(y) && t.slice(0, -x.length) === r.slice(0, -y.length)))) return false // Latin and -y plurals
+  if (['a', 'an', 'un', 'in', 'non'].some(p => t === p + r || r === p + t)) return false // "symmetric" is not "asymmetric"
+  if (LOOKALIKE.some(([x, y]) => [[x, y], [y, x]].some(([p, q]) => t.includes(p) && !r.includes(p) && r.includes(q) && !t.includes(q)))) return false
+  return edits(t, r) <= Math.max(3, Math.ceil(r.length * .4)) // generous: phonetic spellings can be far off
+}
+const wordCount = (s: string) => answerPlain(s).trim().split(/[\s-]+/).filter(Boolean).length
+/** The one rule for a typed multiple-choice answer (team games, vs bot, solo, placement). null = a possible misspelling: ask with mcSoundPrompt, and count it wrong if that can't be done. */
+export function mcGrade(typed: string, ch: Choices, ans: string): boolean | null {
+  const t = typed.trim(), right = exactForm(String(ch[ans] ?? ''))
+  if (/^\(?[WXYZ]\)?[.:]?$/i.test(t)) return t.replace(/[^A-Za-z]/g, '').toUpperCase() === ans // just the letter
+  const m = t.match(/^\(?([WXYZ])(?:[).:]\s*|\s+)(.+)$/i) // "W) the wording": the letter and the wording must agree
+  if (m && m[1].toUpperCase() !== ans && exactForm(t) !== right) return false
+  const got = exactForm(m && exactForm(t) !== right ? m[2] : t); if (!got || !right) return false
+  if (got === right) return true
+  const others = Object.entries(ch).filter(([k]) => k !== ans).map(([, v]) => exactForm(String(v)))
+  const words = m && exactForm(t) !== right ? m[2] : t
+  if (others.includes(got) || wordCount(words) !== wordCount(String(ch[ans])) || !nearMiss(got, right) || !others.every(o => edits(got, o) > edits(got, right))) return false
+  return null
+}
+export const mcSoundPrompt = (typed: string, choice: string) => `A player typed an answer to a multiple-choice question.\nCorrect choice: ${JSON.stringify(choice)}\nPlayer typed: ${JSON.stringify(typed)}\nApply ONE test: if the player read what they typed out loud, would it be EXACTLY the correct choice, sound for sound and word for word? Read the typed spelling as written; do not guess what they meant. A leading letter such as \"W)\" is not read. Any added, missing or changed word or sound (including \"the\", a plural, or a similar-sounding but different term) means no.\nReturn ONLY JSON {\"correct\":true|false}.`
 /** true/false when the answer is obvious (letter, exact text, or a different choice); null when an AI judge should decide. */
 export function quickGrade(typed: string, accepts: string[], choices: Choices | null, key: string, rejects: string[] = []): boolean | null {
   const t = typed.trim(); if (!t) return false

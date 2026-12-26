@@ -1,6 +1,7 @@
-import { gradeList, LIST_RULE, bonusChoices, loose, qkey, quickGrade, readText, readTimes } from '../src/read'
+import { answerSecs } from '../src/answertime'
+import { gradeList, LIST_RULE, bonusChoices, loose, mcGrade, mcSoundPrompt, qkey, quickGrade, readText, readTimes } from '../src/read'
 import { gemini } from './gemini'
-import { botGuess, earliestIndex, planBot, type BotPlan } from '../src/botsim'
+import { botGuess, earliestIndex, planBot, brainPrompt, applyBrain, type Brain, type BotPlan } from '../src/botsim'
 import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, OT_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
 type T = 'A' | 'B'
 const other = (t: T): T => (t === 'A' ? 'B' : 'A')
@@ -10,30 +11,12 @@ interface Pl { id: string; name: string; seat: string | null; ws: any; elo: numb
 
 /** One Durable Object per room code. It owns the game: seats, clocks, buzz order, scoring, pause/break rules, chat. */
 /** Seconds a player gets to answer after buzzing, based on how long the answer is (never under 2). Plain numbers in math/physics: 2 s and up. Other typed answers: about 2.4 s for a one-character answer up to 10 s for a long one (+2 s for formulas). Picking a lettered choice: 2 to 5 s. */
-/** Multiple choice typed in: correct only if it is the right letter or exactly the wording of the right choice (capitals, spaces and punctuation don't matter). */
-const squash = (x: string) => x.toLowerCase().replace(/[\s.,;:!?'"`’“”‘()\[\]{}$\\*_-]+/g, '')
-const strictChoice = (typed: string, ch: Record<string, string>, ans: string) => {
-  const t = typed.trim(), right = squash(String(ch[ans] ?? ''))
-  if (/^\(?[WXYZwxyz]\)?[.:]?$/.test(t)) return t.replace(/[^A-Za-z]/g, '').toUpperCase() === ans // just the letter
-  if (right && squash(t) === right) return true // the exact wording
-  const m = t.match(/^\(?([WXYZwxyz])(?:[).:]\s*|\s+)(.+)$/) // "W) the wording": the letter and the wording must agree
-  return !!(m && right && m[1].toUpperCase() === ans && squash(m[2]) === right)
-}
-const NUM = /^[-+−–]?\d[\d,]*(\.\d+)?(\/\d+)?$/ // a plain number or simple fraction
-const answerSecs = (answers: (string | undefined)[], typed: boolean, sub?: string) => {
-  const a = answers.filter(Boolean).map(x => String(x).replace(/\$/g, '')), p = a.map(x => x.replace(/\s/g, ''))
-  // a plain number in math or physics is quick to type: 2 seconds for a digit or two, a little more for longer numbers
-  if (typed && (sub === 'math' || sub === 'physics') && p.length && p.every(x => NUM.test(x))) return Math.round(Math.max(2, 1.2 + Math.max(...p.map(x => x.replace(/[-+−–,]/g, '').length)) * .35) * 2) / 2
-  const len = Math.max(1, a.length ? Math.round((a[0].length + Math.max(...a.map(x => x.length))) / 2) : 1), formula = a.some(x => /[\^=\\/]|\d\s*[a-z(]/i.test(x))
-  const t = typed ? 2 + len * .4 + (formula ? 2 : 0) : 2 + len * .15
-  return Math.round(Math.max(2, Math.min(typed ? 10 : 5, t)) * 2) / 2
-}
 export class Room {
   pl = new Map<string, Pl>(); host = ''; cfg = { sizeA: 5, sizeB: 5, perMin: 8, np: 2, wpm: 160 }
   phase = 'lobby'; half = 1; clock = 0; st = 'idle'; score = { A: 0, B: 0 }; qn = 0; note = ''
   q: any = null; ts = 0; rt: number[] = []; readEnd = 0; dl = 0; locked = new Set<T>(); buzzer = ''; turn: T | null = null; intr = false; cut = false; bi = 0; won: T | null = null
   paused = false; pauseAt = 0; req: Record<string, Set<T>> = { pause: new Set(), resume: new Set(), proceed: new Set(), start: new Set(), brk: new Set(), endsec: new Set(), endgame: new Set() }; endReq: 'sec' | 'game' | null = null
-  chHold: { t: T; until: number } | null = null; bplan: Record<string, BotPlan & { ws?: number; wd?: number; wd0?: boolean }> = {}; botAt = 0; botBonusAt = 0; pauseMid = false; bRush = 0; botCh = new Set<string>(); gr = 0; ei = 0; nw = 0; nqw = 0
+  chHold: { t: T; until: number } | null = null; bplan: Record<string, BotPlan & { bonusOk?: boolean; ws?: number; wd?: number; wd0?: boolean }> = {}; botAt = 0; botBonusAt = 0; pauseMid = false; bRush = 0; botCh = new Set<string>(); gr = 0; ei = 0; nw = 0; nqw = 0
   last = Date.now(); iv: any = null; tickN = 0; dirty = true
   ev: any[] = []; tuD = { A: 0, B: 0 }; bnD = { A: 0, B: 0 }; chFail = { A: 0, B: 0 }; reviewing = false; sr = false; fmtDone = new Set<string>(); rq: Record<string, string | null> = { A: null, B: null }; repl: any = null; decide: any = null; usedTu = new Set<string>(); clk0 = 0; clkB = 0
   asec = 5; nq = 0; typed = false; bsa = false; btyping = false; judging = false; ps: Record<string, { tu: number; neg: number; pts: number }> = {}; bp = { A: 0, B: 0 }; reread = false
@@ -47,7 +30,7 @@ export class Room {
     const pair = new (globalThis as any).WebSocketPair(), [c, s] = Object.values(pair) as any[]
     this.attach(s, new URL(req.url).searchParams.get('n') || 'Player', new URL(req.url).searchParams.get('k') || '', new URL(req.url).searchParams.get('d') || '')
     const until = Number(req.headers.get('x-guest-until')) // set by the Worker for guest codes only: hang up when the guest's time is over
-    if (until > 0) setTimeout(() => { try { s.close(4001, 'Guest access ended') } catch { /* already closed */ } }, Math.max(0, Math.min(until - Date.now(), 2 ** 31 - 1)))
+    if (until > 0) this.guestTimer(s, new URL(req.url).searchParams.get('c') || '', until)
     return new Response(null, { status: 101, webSocket: c } as any)
   }
   send(p: Pl, m: any) { if (!p.ws) return; try { p.ws.send(JSON.stringify(m)) } catch { /* closed */ } }
@@ -353,7 +336,7 @@ export class Room {
     const txt = String(m.txt ?? m.k ?? '').trim().slice(0, 120); if (!txt) return this.grade(null)
     this.judging = true; this.note = 'Checking the answer…'; this.dirty = true
     const ch = this.q.choices || null, acc = ch ? [ch[this.q.ans]] : [this.q.ans, ...(this.q.ax || [])]; let ok: boolean | null
-    if (ch) ok = strictChoice(txt, ch, this.q.ans) // multiple choice: the letter, or the choice word for word. No AI leniency.
+    if (ch) { ok = mcGrade(txt, ch, this.q.ans); if (ok === null) ok = await this.soundsSame(txt, String(ch[this.q.ans])) } // multiple choice: the letter, or the choice's exact wording (or a misspelling that reads the same)
     else { ok = gradeList(this.q.tu, txt, acc.map(String), this.q.nx || []) ?? quickGrade(txt, acc, ch, this.q.ans, this.q.nx || []); if (ok === null) ok = await this.judgeAI(this.q.tu, acc, txt, this.q.nx || []) }
     this.judging = false; this.note = ''; if (this.st === 'ans') this.grade(txt, ok)
   }
@@ -363,6 +346,9 @@ export class Room {
     this.judging = true; this.note = 'Checking the answer…'; this.dirty = true
     const acc = [this.q.ba, ...(this.q.bx || [])].map(String); let ok = gradeList(this.q.bn, txt, acc, this.q.bnx || []) ?? quickGrade(txt, acc, null, '', this.q.bnx || []); if (ok === null) ok = await this.judgeAI(this.q.bn, acc, txt, this.q.bnx || [])
     this.judging = false; this.note = ''; if (this.st === 'bonus') this.bonusAns(txt, ok)
+  }
+  async soundsSame(typed: string, choice: string): Promise<boolean> {
+    try { const txt = await gemini(this.env, mcSoundPrompt(typed, choice), { json: true, temp: 0, maxTokens: 1024 }); return JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]).correct === true } catch { return false }
   }
   async judgeAI(stem: string, accepts: string[], typed: string, rejects: string[] = []): Promise<boolean> {
     try {
@@ -424,12 +410,21 @@ export class Room {
     return { overturn: false, reason: '', err: true }
   }
   /** What the AI reviewer is told about judging written responses, shared by every kind of challenge. */
+  guestTimer(s: any, code: string, until: number) {
+    setTimeout(async () => {
+      try { // a moderator may have extended the code since this player joined
+        const r = await this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('main')).fetch('https://do/api/internal/guest-check', { method: 'POST', body: JSON.stringify({ code }) }), j: any = await r.json()
+        if (j?.ok && j.until > Date.now() + 1000) return this.guestTimer(s, code, j.until)
+      } catch { /* treat as ended */ }
+      try { s.close(4001, 'Guest access ended') } catch { /* already closed */ }
+    }, Math.max(0, Math.min(until - Date.now(), 2 ** 31 - 1)))
+  }
   judgeRules(typedMC: boolean) {
     return `Rules for judging a written response (apply them strictly):
-${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text instead of a letter. The typed text must match the text of the correct answer choice EXACTLY (capitalization and spaces at the ends do not matter). Anything else is INCORRECT: a singular for a plural ("lysosome" for "lysosomes"), a missing or extra word, a different word form, or any misspelling. A letter naming the correct choice is correct.\n' : ''}- Spelling: a misspelling, typo or phonetic spelling is acceptable ONLY when the intended answer is very clear from the question AND the mistake does not look like the player meant a different form of the word (for example, a singular where the official answer is plural, or the reverse). Example: "microtubuls" for "microtubules" is correct.
+${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text instead of a letter. It is CORRECT only if the text is EXACTLY the wording of the correct answer choice, or a misspelling that, read out loud as written, is exactly that choice (capitals and punctuation do not matter). Synonyms, paraphrases, singular for plural, and any added or missing word (including "the") are INCORRECT. A letter naming the correct choice is correct.\n' : ''}${typedMC ? '' : `- Spelling: a misspelling, typo or phonetic spelling is acceptable ONLY when the intended answer is very clear from the question AND the mistake does not look like the player meant a different form of the word (for example, a singular where the official answer is plural, or the reverse). Example: "microtubuls" for "microtubules" is correct.`}
 - Mark INCORRECT any response that differs from the official answer in number (singular/plural), leaves out a word that is part of the answer (such as "effect" in "photoelectric effect"), adds a word that changes the meaning, or is only partly right, vague, merely related, or names a different thing.
 - ${LIST_RULE}
-- Judge by meaning otherwise: an equivalent form, synonym, equal number or equal expression is correct.`
+${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equal number or equal expression is correct.'}`
   }
   /** Asks the host's browser for a replacement toss-up or bonus (same subject and about the same difficulty); the old one's effects are removed when it arrives. */
   requestRepl(kind: 'tu' | 'bonus', why: string) {
@@ -483,6 +478,8 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
     if (r.err) { this.sys('The AI review failed (no usable ruling). Nothing changes and this challenge does not count against you: you can challenge again.'); this.send(p, { t: 'err', text: 'The AI could not rule on that challenge. Try again.' }) }
     else if (mode === 'format') {
       this.fmtDone.add(part)
+      { const q: any = this.q, w = tu ? 'tu' : 'bn', ch = tu ? q.choices : bonusChoices(q), key = tu ? q.ans : q.ba // every format challenge also files a report, with the AI's verdict
+        this.send(p, { t: 'repq', format: true, qn: this.qn, w, rep: { key: qkey(q), question: (tu ? '' : '[Bonus] ') + (tu ? q.tu : q.bn), answer: ch && ch[key] ? `${key}) ${ch[key]}` : String(key ?? ''), source: q.pk || q.src || '', sub: q.sub, difficulty: q.d, at: Date.now(), note: `Format challenge: ${String(m.reason || 'no reason given').slice(0, 300)}`, gameId: 'online', aiVerdict: { genuine: !!r.overturn, reason: String(r.reason || '') } } }) }
       if (r.overturn) { moved = true; this.requestRepl(tu ? 'tu' : 'bonus', `Question flawed (${r.reason})${tu ? ': the toss-up and its bonus are both voided.' : ': only the bonus is voided.'}`) }
       else { // rejected: the game stops until the other captain decides whether to have a replacement anyway
         const o = other(t); if (this.cap(o)) { this.decide = { t: o, from: t, kind: tu ? 'tu' : 'bonus', reason: r.reason, until: Date.now() + 10000 }; this.sys(`Replacement request rejected by the AI: ${r.reason} The game is paused until the ${this.tn(o)} captain decides whether to replace the question anyway (10 seconds).`) }
@@ -529,8 +526,18 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
       const t = this.team(b); if (!t || this.locked.has(t)) continue
       const pk = 1 / (1 + Math.exp(-(botLvl(b.bot!, this.q.sub) - d) / 1.5)), acc = this.q.choices ? .25 + .75 * pk : pk
       const pl = this.bplan[b.id] = planBot(this.q, botLvl(b.bot!, this.q.sub), acc, rx.words, rx.nq)
-      if (pl.mode !== 'none' && !pl.correct && !this.q.choices) void this.aiGuess(pl, this.q.tu, String(this.q.ans), this.q.ax || [])
-    }
+      }
+    void this.botBrains(rx)
+  }
+  /** Each bot works the actual question (one AI call for all of them); the random plans stay if the AI can't be reached. */
+  async botBrains(rx: { words: string[]; nq: number }) {
+    const q = this.q, plans = this.bplan, ids = Object.keys(plans), bots = this.bots().filter(b => ids.includes(b.id)); if (!bots.length) return
+    try {
+      const txt = await gemini(this.env, brainPrompt(q, rx.words, bots.map(b => botLvl(b.bot!, q.sub))), { json: true, temp: .7, maxTokens: 2048 })
+      const out: Brain[] = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0]).bots || []
+      if (this.q !== q || this.bplan !== plans) return
+      bots.forEach((b, i) => applyBrain(plans[b.id], out[i], q, rx.words, rx.nq, 0))
+    } catch { for (const id of ids) if (plans[id].mode !== 'none' && !plans[id].correct && !q.choices) void this.aiGuess(plans[id], q.tu, String(q.ans), q.ax || []) }
   }
   /** Asks the AI for a believable wrong answer for a bot that will miss (short answer only); if it arrives in time the bot says that, otherwise a built-in near miss. */
   async aiGuess(pl: any, stem: string, ans: string, ax: string[]) {
@@ -569,10 +576,10 @@ ${typedMC ? '- This is a MULTIPLE-CHOICE question answered with typed text inste
     } else if (this.st === 'ans') {
       const b = this.pl.get(this.buzzer); if (!b?.bot || this.judging) return
       if (!this.botAt) this.botAt = now + (1200 + Math.random() * 1800) * (1 - .25 * Math.max(-1, Math.min(1, (botLvl(b.bot, this.q.sub) - (this.q.dr || this.q.ai ? Number(this.q.d) : 5)) / 3)))
-      else if (now >= this.botAt) { this.botAt = 0; const ok = !!this.bplan[b.id]?.correct, q = this.q, wrong = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans) : [], k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q).k); this.grade(k, ok) }
+      else if (now >= this.botAt) { this.botAt = 0; const ok = !!this.bplan[b.id]?.correct, q = this.q, k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q).k); this.grade(k, ok) }
     } else if (this.st === 'bonus' && this.botBonusAt && now >= this.botBonusAt && !this.judging) {
       const c = this.cap(this.won!); if (!c?.bot) return; this.botBonusAt = 0
-      const q = this.q, bc = bonusChoices(q), d = q.bd ?? q.d ?? 5, pk = 1 / (1 + Math.exp(-(botLvl(c.bot, q.sub) - d) / 1.5)), ok = Math.random() < (bc ? .25 + .75 * pk : pk), wrong = bc ? Object.keys(bc).filter(x => x !== q.ba) : []
+      const q = this.q, bc = bonusChoices(q), d = q.bd ?? q.d ?? 5, pk = 1 / (1 + Math.exp(-(botLvl(c.bot, q.sub) - d) / 1.5)), ok = this.bplan[c.id]?.bonusOk ?? Math.random() < (bc ? .25 + .75 * pk : pk), wrong = bc ? Object.keys(bc).filter(x => x !== q.ba) : []
       this.bonusAns(ok ? String(q.ba) : bc ? wrong[Math.floor(Math.random() * wrong.length)] : botGuess({ tu: q.bn, ans: String(q.ba), ax: q.bx }).k, ok)
     }
   }

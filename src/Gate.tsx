@@ -48,16 +48,19 @@ export default function Gate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!siteOk) return
     const lock = (msg: string) => { setCode(''); setGuestUntil(null); ss.clear(); setGuest(false); setSitePw(''); setSiteOk(false); setErr(msg) }
-    const until = getGuestUntil()
-    let t: ReturnType<typeof setTimeout> | undefined
-    if (until) {
+    let t: ReturnType<typeof setTimeout> | undefined, dead = false
+    // Guests check in every minute, and once more when time is up, so time a moderator adds takes effect without signing in again.
+    const check = async () => {
+      let until = getGuestUntil(); if (!until || dead) return
+      try { const r = await checkAccessCode(getCode() || ''); if (dead) return; if (r.ok && r.until) { until = r.until; setGuestUntil(until) } } catch { /* offline: keep the time we have */ }
       const ms = until - Date.now()
-      if (ms <= 0) lock('Your guest access has ended. Enter an access code to continue.')
-      else t = setTimeout(() => lock('Your guest access has ended. Enter an access code to continue.'), Math.min(ms, 2 ** 31 - 1))
+      if (ms <= 0) return lock('Your guest access has ended. Enter an access code to continue.')
+      t = setTimeout(check, Math.min(ms, 60000))
     }
+    void check()
     const lost = () => lock('That access code no longer works. Enter an access code to continue.')
     window.addEventListener('bl-code-lost', lost)
-    return () => { if (t) clearTimeout(t); window.removeEventListener('bl-code-lost', lost) }
+    return () => { dead = true; if (t) clearTimeout(t); window.removeEventListener('bl-code-lost', lost) }
   }, [siteOk])
 
   // Step 1: Always require the access code first before showing the sign-in screen

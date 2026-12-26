@@ -1,9 +1,10 @@
-import { coach, lsGet, lsSet, store, type Room } from './platform'
+import { answerSecs } from './answertime'
+import { aiJson, coach, lsGet, lsSet, store, type Room } from './platform'
 import { meme } from './memes'
-import { botGuess, earliestIndex, planBot, type BotPlan } from './botsim'
+import { botGuess, earliestIndex, planBot, brainPrompt, applyBrain, styled, type Brain, type BotPlan } from './botsim'
 import type { Mk } from './marked'
-import { takeHids, Ability, PLACE_SHIFT, PlacementPool, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
-import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
+import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, soundsSame, topic, upd, hasRating, rebase } from './engine'
+import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, mcGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
 
 /** A question counts toward ratings only if its difficulty is known: rated on the current scale, or AI-written at a requested level. */
@@ -32,6 +33,8 @@ const seedPlayed = () => { // once: everything already in the saved game histori
   if (lsGet('bl-played-seeded')) return; const m = playedKeys(); try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (!k.includes('bl-hist:')) continue; for (const g of JSON.parse(localStorage.getItem(k) || '[]')) for (const r of g.qs || []) if (r.tu && r.sub) m[qkey({ sub: r.sub, tu: r.tu })] ||= g.ts || 1 } } catch { /* ignore */ }
   lsSet(PLAYED, JSON.stringify(m)); lsSet('bl-played-seeded', '1') }
 const markPlayed = (q: Question) => { const m = playedKeys(); m[qkey(q)] = Date.now(); const ks = Object.keys(m); if (ks.length > 8000) ks.sort((a, b) => m[a] - m[b]).slice(0, ks.length - 8000).forEach(k => delete m[k]); lsSet(PLAYED, JSON.stringify(m)) }
+/** True for any question this browser has already shown, in a placement test or anywhere else. */
+const seenBefore = () => { seedPlayed(); const keys = playedKeys(), texts = new Set<string>(); try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (!k.includes('bl-hist:')) continue; for (const g of JSON.parse(localStorage.getItem(k) || '[]')) for (const r of g.qs || []) if (r.tu) texts.add(plain(r.tu)) } } catch { /* ignore */ } return (q: Question) => !!keys[qkey(q)] || texts.has(plain(q.tu)) }
 const choiceLines = (c?: Record<string, string> | null) => (c ? Object.entries(c).map(([k, v]) => `${k}) ${v}`).join(' ') : 'none') // plain text, so the AI doesn't copy JSON-style doubled backslashes
 const V0: View = { phase: 'idle', tag: '', text: '', status: '', pct: 100, choices: null, pick: null, correct: null, msg: '', ex: '', n: 0, sc: [0, 0], ss: { tu: 0, ok: 0, neg: 0 }, scores: [], canBuzz: false, canNext: false, typing: null, sa: false, note: '', placed: null, mk: null, board: [], log: [], paused: false, ended: null }
 
@@ -95,8 +98,11 @@ export class Match {
     if (this.o.host) { r.emit('start'); setTimeout(() => this.mpRound(), 1500) } else this.set({ status: 'Waiting for the host…' })
   }
   // ---- helpers ----
-  read(text: string, onIdx: (i: number) => void, done: () => void) {
+  /** The reading in progress, so a spectator's browser can reveal the words itself. */
+  rdg: { id: number; w: string[]; times: number[]; starts: number[] } | null = null
+  read(text: string, onIdx: (i: number) => void, done: () => void, starts = this.starts) {
     const my = ++this.rd, w = tokenize(text), times = readTimes(text, this.o.getP().p.wpm), t0 = performance.now(); let i = 0 // same schedule as team games, with pauses at punctuation
+    this.rdg = { id: my, w, times, starts }
     const waitStep = (delay: number) => setTimeout(() => { if (this.rd !== my) return; if (this.paused && !this.mp) return waitStep(100); step() }, Math.max(0, delay))
     const step = () => { if (this.rd !== my) return; onIdx(++i); if (i >= w.length) return done(); waitStep(Math.max(0, times[i] - times[i - 1])) }
     waitStep(Math.max(0, times[0]))
@@ -106,7 +112,7 @@ export class Match {
     this.tm = setInterval(() => { const now = performance.now(); if (!(this.paused && !this.mp)) elapsed += (now - last) / 1000; last = now; const t = elapsed; this.el = t; this.set({ pct: Math.max(0, 100 - t / sec * 100) }); fn?.(t); if (t >= sec) { clearInterval(this.tm); end() } }, 80)
   }
   ask(c: Record<string, string>, sec: number, cb: (k: string | null) => void) {
-    this.cb = k => { this.cb = null; clearInterval(this.tm); cb(k) }
+    this.draft = ''; this.cb = k => { this.cb = null; clearInterval(this.tm); cb(k) }
     this.set({ choices: c, pick: null, correct: null }); this.timer(sec, null, () => this.cb?.(null))
   }
   answer(k: string) { this.cb?.(k) }
@@ -126,7 +132,9 @@ export class Match {
       seedPlayed(); const r = this.o.getP().r[sub] ?? 5, pl = playedKeys(), all = store.bank().filter(x => x.sub === sub && !this.used.has(x.tu)), fresh = all.filter(x => !pl[qkey(x)])
       // unplayed questions first; when they run out, the ones played longest ago
       const c = (fresh.length ? fresh : all.sort((x, y) => (pl[qkey(x)] || 0) - (pl[qkey(y)] || 0)).slice(0, 60)).sort((x, y) => (isRated(x) ? Math.abs(x.d - r) : 1.5) - (isRated(y) ? Math.abs(y.d - r) : 1.5))
-      if (c.length) { const q = c[Math.floor(Math.random() * Math.min(Math.max(20, Math.ceil(c.length * .3)), c.length))]; this.used.add(q.tu); markPlayed(q); return q }
+      // stay close to the rating: widen the band only when nothing is in it
+      const band = [.6, 1.2].map(w => c.filter(x => isRated(x) && Math.abs(x.d - r) <= w)).find(b => b.length), pool = band || c.slice(0, 20)
+      if (pool.length) { const q = pool[Math.floor(Math.random() * pool.length)]; this.used.add(q.tu); markPlayed(q); return q }
     }
     const Q = (this.Qs[sub] ||= [])
     if (!Q.length) Q.push(...await gen(sub, this.diffs(sub), this.o.tp)); else if (Q.length < 2) gen(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
@@ -136,10 +144,12 @@ export class Match {
   present(q: Question, winEnd: () => void) {
     const rt = readText(q.tu, q.choices || q.items) // the stem, then the choices, read at the same pace
     this.times = readTimes(rt.text, this.o.getP().p.wpm); this.ei = earliestIndex(q, rt.words, rt.nq).at
-    this.q = q; this.w = rt.words; this.nq = rt.nq; this.starts = rt.starts; this.N = rt.words.length; this.i = 0; this.who = ''; this.idk = false; this.buzzAt = 0; this.t0 = performance.now(); this.pausedMs = 0; this.paused = false; this.botAtIdx = null; this.simBot = this.mp ? null : this.simulateBot(q, rt.words, rt.nq); if (!this.game.subs.includes(q.sub)) this.game.subs.push(q.sub); this.ph = 'read'; this.outs = new Set(); this.lockedBy = ''; this.done1 = false; this.second = false; this.rereadMode = false; this.lastOk = null; this.cur = { me: [], bot: [] }
+    this.draft = ''; this.q = q; this.w = rt.words; this.nq = rt.nq; this.starts = rt.starts; this.N = rt.words.length; this.i = 0; this.who = ''; this.idk = false; this.buzzAt = 0; this.t0 = performance.now(); this.pausedMs = 0; this.paused = false; this.botAtIdx = null; this.simBot = this.mp ? null : this.simulateBot(q, rt.words, rt.nq); if (!this.game.subs.includes(q.sub)) this.game.subs.push(q.sub); this.ph = 'read'; this.outs = new Set(); this.lockedBy = ''; this.done1 = false; this.second = false; this.rereadMode = false; this.lastOk = null; this.cur = { me: [], bot: [] }
     this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? ' · 🤖 AI-generated' : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '' })
     const bot = this.o.kind === 'bot'
     if (bot) this.plan = planBot(q, this.bot, botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), rt.words, rt.nq) // realistic: never before the numbers (or choices) have been given
+    if (bot) styled(this.plan, lsGet('bl-bot-style') || '', rt.words.length)
+    if (bot) { const pl = this.plan; void aiJson<{ bots: Brain[] }>(brainPrompt(q, rt.words, [this.bot], lsGet('bl-bot-style') || ''), 'low', .7).then(r => { if (this.q === q && this.plan === pl && !this.who && this.ph === 'read') applyBrain(pl, r?.bots?.[0], q, rt.words, rt.nq, this.i) }).catch(() => { /* keep the fallback plan */ }) }
     this.read(rt.text, i => { this.i = i; this.set({ text: showWords(this.w, i, this.starts) }); if (bot && !this.who && this.ph === 'read' && i >= this.plan.at) this.botBuzz() }, () => {
       if (this.ph !== 'read') return; this.ph = 'win'; this.set({ phase: 'win', status: this.o.kind === 'place' ? `${this.winSec} seconds to buzz, or press “I don’t know”…` : '5 seconds to buzz…' })
       this.timer(this.winSec, t => { if (bot && !this.who && t >= this.plan.winT) this.botBuzz() }, winEnd)
@@ -148,7 +158,7 @@ export class Match {
   // ---- solo / bot ----
   async startPlace() {
     const P0 = this.o.getP(), sub0 = this.o.fix!; this.startR = hasRating(P0, sub0) ? (P0.r[sub0] ?? 5) : 5 // a retake starts from the rating you already have; a first placement from the default 5.000
-    this.ab = Ability.starting(this.startR); this.pool = new PlacementPool(sub0)
+    this.ab = Ability.starting(this.startR); this.pool = new PlacementPool(sub0, seenBefore())
     this.set({ phase: 'loading', status: `Building your ${subName(this.o.fix!)} placement test…`, text: '' })
     try { await this.pool.warm() } catch { /* questions are generated on demand instead */ }
     this.round()
@@ -159,6 +169,7 @@ export class Match {
     this.n++; const sub = place ? this.o.fix! : this.pickSub()
     this.set({ phase: 'loading', status: place ? `Choosing question ${this.n}…` : this.n < 2 ? 'Writing your first packet…' : 'Writing a question…', text: '', choices: null, canBuzz: false, canNext: false, msg: '', ex: '', note: '', typing: null, sa: false, n: this.n })
     let q: Question | undefined; try { q = place ? (this.queuedPlace || await this.pool!.next(clamp(this.ab!.mean + .3, 0, 10))) : await this.nextQ(sub); if (place) this.queuedPlace = undefined } catch (e: any) { q = undefined }
+    if (q && place) markPlayed(q)
     if (!q) { if (place && this.ab!.n >= 6) return this.finishPlace(); return void this.set({ phase: 'error', status: (this.o.packet || this.o.pool) ? 'Packet finished! 🎉' : 'Couldn’t get a question (check your key / connection).', canNext: !(this.o.packet || this.o.pool) }) }
     this.winSec = place ? 10 : 5 // placement questions run like toss-ups: after the read you get 10 seconds to buzz
     if (this.o.kind === 'bot') this.bot = botElo(this.o.getP(), q.sub)
@@ -185,7 +196,7 @@ export class Match {
     this.persist()
   }
   persist() { if (this.o.kind !== 'mp' && this.game.qs.length) this.o.saveGame?.({ ...this.game }) }
-  next() { this.paused = false; if (this.o.kind === 'place' && this.v.phase === 'done' && this.v.canNext) { this.set({ canNext: false, msg: '', paused: false }); return void this.round() } this.mp ? this.o.host && this.mpRound() : this.round() }
+  next() { this.paused = false; const len = Number(lsGet('bl-match-len')) || 0; if (this.o.kind === 'bot' && len && this.v.phase === 'done' && this.game.qs.length >= len) return void this.end(); if (this.o.kind === 'place' && this.v.phase === 'done' && this.v.canNext) { this.set({ canNext: false, msg: '', paused: false }); return void this.round() } this.mp ? this.o.host && this.mpRound() : this.round() }
   togglePause() {
     if (this.mp || !['read', 'win', 'ans', 'bonus'].includes(this.v.phase)) return
     this.paused = !this.paused
@@ -199,8 +210,9 @@ export class Match {
     const early = this.ph === 'read' && !(!this.rereadMode && this.elapsedSec() * 1000 >= (this.times[this.times.length - 1] || 0) - 300) // the last 0.3 s of the reading doesn't count as an interrupt
     this.who = 'me'; this.intr = early && !this.rereadMode; this.bi = this.i; this.buzzAt = this.elapsedSec(); this.rd++; clearInterval(this.tm); this.ph = 'ans'
     this.set({ phase: 'ans', canBuzz: false })
-    if (early || !this.q.choices) { const ts = typeSecs(8, this.q.choices ? [this.q.choices[this.q.ans]] : [this.q.ans, ...(this.q.ax || [])]); this.set({ status: this.q.choices ? `You buzzed before the choices were fully read. Type your answer (${ts} seconds).` : `Type your answer (${ts} seconds).` }); this.askType(this.q.choices ? 'Type your answer (or the letter if you caught it)' : 'Type your answer', ts, t => this.gradeText(t)) }
-    else { this.set({ status: 'Answer! 5 seconds' }); this.ask(this.q.choices!, 5, k => this.grade(k)) }
+    const acc = this.q.choices ? [this.q.choices[this.q.ans]] : [this.q.ans, ...(this.q.ax || [])], place = this.o.kind === 'place', pick = place ? answerSecs(acc, false, this.q.sub) : 5
+    if (early || !this.q.choices) { const ts = place ? answerSecs(acc, true, this.q.sub) : typeSecs(8, acc); this.set({ status: this.q.choices ? `You buzzed before the choices were fully read. Type your answer (${ts} seconds).` : `Type your answer (${ts} seconds).` }); this.askType(this.q.choices ? 'Type your answer (or the letter if you caught it)' : 'Type your answer', ts, t => this.gradeText(t)) }
+    else { this.set({ status: `Answer! ${pick} seconds` }); this.ask(this.q.choices!, pick, k => this.grade(k)) }
   }
   /** Placement tests only: "I don't know" at any point. No penalty, and no lucky guess can count. */
   dontKnow() {
@@ -225,8 +237,8 @@ export class Match {
   }
   async gradeText(t: string | null) {
     const q = this.q; if (t === null) return this.grade(null)
-    const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = !q.choices && rejectsBareNumber(q.tu, t) ? false : (q.choices ? null : gradeList(q.tu, t, accepts, q.nx)) ?? quickGrade(t, accepts, q.choices || null, q.ans, q.nx)
-    if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = await judge(q.tu, accepts, t, q.nx || []) }
+    const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = q.choices ? mcGrade(t, q.choices, q.ans) : rejectsBareNumber(q.tu, t) ? false : gradeList(q.tu, t, accepts, q.nx) ?? quickGrade(t, accepts, null, q.ans, q.nx)
+    if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = q.choices ? await soundsSame(t, q.choices[q.ans]) : await judge(q.tu, accepts, t, q.nx || []) }
     if (this.ph === 'ans') this.grade(t, ok)
   }
   botBuzz() {
@@ -240,11 +252,11 @@ export class Match {
         const botAt = early ? this.i : this.N; let e0 = r0, e1 = r0, loss = 0
         this.o.mutate(P => { if (!isRated(q)) return; e0 = P.r[q.sub] ?? 5; const k = .6 / (1 + (P.n[q.sub] || 0) / 18), f = this.simBot == null ? 0 : clamp(1 - Math.max(0, this.simBot - botAt) / Math.max(1, .25 * this.N), 0, 1); loss = +(f * .12 * k * expected(e0, q.d)).toFixed(3); P.r[q.sub] = +clamp(e0 - loss, 0, 10).toFixed(3); e1 = P.r[q.sub] })
         this.outLoss = loss; this.record({ ok: false, neg: false, given: null, e0, e1, pts: 0, rated: isRated(q), botWon: true })
-        this.award('bot', 'tu', 4); const bn = !!q.bn && Math.random() < p; if (bn) this.award('bot', 'bonus', 10) // the bot's bonus is just decided by chance, from its strength against the difficulty
+        this.award('bot', 'tu', 4); const bn = !!q.bn && ((this.plan as any).bonusOk ?? Math.random() < p); if (bn) this.award('bot', 'bonus', 10)
         this.fin('Bot answered correctly' + (bn ? ' and got the bonus' : '') + '. Answer: ' + ansText(q) + '.' + (this.outLoss > 0 ? ` You were outbuzzed on a question someone rated like you should have beaten it on: rating −${this.outLoss.toFixed(3)}.` : ''))
       } else {
         if (early) { this.award('bot', 'neg', 0); this.award('me', 'pen', 4) } // the bot's wrong interrupt is a neg on the bot's row
-        const g = botGuess(q).text // what the bot said, so a miss is never just "wrong"
+        const pg = this.plan.guess, g = pg ? (q.choices ? `${pg}) ${q.choices[pg]}` : pg) : botGuess(q).text // what the bot said, so a miss is never just "wrong"
         this.rereadForPlayer(early ? `The bot interrupted and was wrong, answering “${g}”! You get 4 points, and the question is reread for you.` : `The bot was wrong, answering “${g}”. You get 5 seconds to buzz.`, early)
       }
     })
@@ -261,10 +273,10 @@ export class Match {
   }
   /** After YOU get it wrong the bot gets its turn (reread after an interrupt neg, otherwise a fresh 5 seconds). */
   botSecond(neg: boolean, base: string) {
-    const q = this.q, p = botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), knows = Math.random() < p; this.second = true
+    const q = this.q, p = botAcc(this.bot, q.dr || q.ai ? Number(q.d) : 5), knows = (this.plan as any).bonusOk !== undefined ? this.plan.correct : Math.random() < p; this.second = true
     this.set({ msg: base, canBuzz: false, typing: null, sa: false })
     const answer = () => {
-      if (knows) { this.award('bot', 'tu', 4); const bn = !!q.bn && Math.random() < p; if (bn) this.award('bot', 'bonus', 10); this.fin(`${base}The bot got it${bn ? ' and the bonus' : ''}. Answer: ${ansText(q)}.`) }
+      if (knows) { this.award('bot', 'tu', 4); const bn = !!q.bn && ((this.plan as any).bonusOk ?? Math.random() < p); if (bn) this.award('bot', 'bonus', 10); this.fin(`${base}The bot got it${bn ? ' and the bonus' : ''}. Answer: ${ansText(q)}.`) }
       else this.fin(`${base}The bot didn’t get it either (it guessed “${botGuess(q).text}”). Answer: ${ansText(q)}.`)
     }
     const window = () => { this.ph = 'win'; this.set({ phase: 'win', status: '🤖 5 seconds for the bot to buzz…' }); const winT = .4 + Math.random() * 2.6 * (1 - this.bot / 14); this.timer(5, t => { if (knows && t >= winT) { clearInterval(this.tm); answer() } }, answer) }
@@ -331,7 +343,7 @@ export class Match {
       if (!answering) return
       if (ch) this.ask(ch, 20, k => { this.lastBonusPick = k; this.set({ correct: q.ba!, pick: k }); done(k === q.ba) })
       else this.startSA(q, done)
-    })
+    }, rt.starts)
   }
   startSA(q: Question, done: (ok: boolean) => void) {
     const accepts = [q.ba!, ...(q.bx || [])]

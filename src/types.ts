@@ -36,9 +36,9 @@ export interface Profile {
   rs?: Record<string, number>   // when the player last reset each subject themselves
   mr?: Record<string, number>   // when a moderator last reset each subject (so a stale copy can't undo it)
   st: { tu: number; ok: number; neg: number; en: number; tm: number }
-  p: { wpm: number; subjs: string[]; src: 'ai' | 'bank' | 'both'; bot: string; botElo: Record<string, number> }
+  p: { wpm: number; subjs: string[]; src: 'ai' | 'bank' | 'both'; srcSet?: boolean; bot: string; botElo: Record<string, number> }
 }
-export const newProfile = (): Profile => ({ name: '', r: { math: 5, physics: 5 }, n: { math: 0, physics: 0 }, diag: {}, t: {}, st: { tu: 0, ok: 0, neg: 0, en: 0, tm: 0 }, confidence: {}, p: { wpm: 160, subjs: [], src: 'ai', bot: 'medium', botElo: {} } })
+export const newProfile = (): Profile => ({ name: '', r: { math: 5, physics: 5 }, n: { math: 0, physics: 0 }, diag: {}, t: {}, st: { tu: 0, ok: 0, neg: 0, en: 0, tm: 0 }, confidence: {}, p: { wpm: 160, subjs: [], src: 'bank', srcSet: true, bot: 'medium', botElo: {} } })
 
 /** Miscellaneous questions (General Science, or fitting no subject) have no rating and appear only in the question database. */
 export const isMisc = (q: { misc?: boolean; gs?: boolean }) => !!(q.misc || q.gs)

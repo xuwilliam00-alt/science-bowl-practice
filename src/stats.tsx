@@ -20,10 +20,10 @@ const BIN = .5, NB = 20
 /** Horizontal bars: one per label. */
 function Bars({ rows, fmt }: { rows: { label: string; v: number; color: string; note?: string }[]; fmt: (v: number) => string }) {
   const max = Math.max(...rows.map(r => r.v), 1e-9)
-  return <div>{rows.map(r => <div key={r.label} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '5px 0' }}>
-    <span style={{ width: 110, flex: 'none' }}>{r.label}</span>
-    <svg width="100%" height="18" style={{ flex: 1, minWidth: 80 }} role="img" aria-label={`${r.label} ${fmt(r.v)}`}><rect x="0" y="2" rx="3" height="14" width={Math.max(2, r.v / max * 100) + '%'} fill={r.color} /></svg>
-    <span style={{ width: 150, flex: 'none', textAlign: 'right' }}>{fmt(r.v)}{r.note && <span className="mu"> {r.note}</span>}</span></div>)}</div>
+  return <div className="hbars">{rows.map(r => <div key={r.label}>
+    <span>{r.label}</span>
+    <svg width="100%" height="14" role="img" aria-label={`${r.label} ${fmt(r.v)}`}><rect rx="3" height="14" width={Math.max(2, r.v / max * 100) + '%'} fill={r.color} /></svg>
+    <b>{fmt(r.v)}</b><span className="mu">{r.note}</span></div>)}</div>
 }
 
 /** Histogram of difficulty (0-10, half-point bins). `stack` = one colored segment per subject. */

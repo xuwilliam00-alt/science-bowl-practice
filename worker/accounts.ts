@@ -37,19 +37,60 @@ function keepHistory(old: any, p: any): boolean {
 }
 /** Just what the friends screen needs from a profile. */
 const brief = (p: any) => ({ ov: overall(p), r: p?.r || {}, d: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, true])), c: Object.fromEntries(Object.keys(p?.n || {}).filter(k => confO(p.n[k] || 0) > 0).map(k => [k, +confO(p.n[k]).toFixed(2)])), st: { tu: p?.st?.tu || 0, ok: p?.st?.ok || 0, neg: p?.st?.neg || 0 } })
+/** What is remembered about one live connection. `at` = when it connected (0 = dropped). */
+interface Sock { at: number; until?: number; gk?: string; me?: string; role?: 'play' | 'watch'; them?: string; kind?: string; label?: string; code?: string }
 export class Accounts {
   sql: any
-  /** Who is playing right now and who is watching them. Held in memory only: players re-send it every few seconds. */
-  lives = new Map<string, { at: number; kind: string; label: string; code: string; snap: any; w: Map<string, number> }>()
-  watchersOf(l: { w: Map<string, number> }) { const now = Date.now(); for (const [n, t] of l.w) if (now - t > 6000) l.w.delete(n); return [...l.w.keys()] }
-  doing(n: string) { const l = this.lives.get(n); return l && Date.now() - l.at < 15000 ? { kind: l.kind, label: l.label, code: l.code } : null }
+  // ---- live: who is playing and who is watching. The sockets and their attachments are the only state, so the object can hibernate between messages. ----
+  socks(): { ws: any; a: Sock }[] {
+    const now = Date.now()
+    return (this.state.getWebSockets?.() || []).map((ws: any) => ({ ws, a: (ws.deserializeAttachment() || { at: 0 }) as Sock }))
+      .filter(({ ws, a }: any) => a.at && now - Math.max(a.at, this.state.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() || 0) < 150000)
+  }
+  /** The newest game connection of a player (an older tab is ignored). */
+  playing(n: string) { return this.socks().filter(x => x.a.role === 'play' && x.a.me === n).sort((x, y) => y.a.at - x.a.at)[0] }
+  watching(n: string) { return this.socks().filter(x => x.a.role === 'watch' && x.a.them === n) }
+  doing(n: string) { const p = this.playing(n); return p ? { kind: p.a.kind!, label: p.a.label!, code: p.a.code! } : null }
+  send(ws: any, m: unknown) { try { ws.send(JSON.stringify(m)) } catch { /* already closed */ } }
+  /** Tells the player who is watching (which also asks for a fresh copy of the game), and the watchers what the player is doing. */
+  sync(n: string) {
+    const p = this.playing(n), w = this.watching(n), names = [...new Set(w.map(x => x.a.me!))]
+    if (p) this.send(p.ws, { t: 'w', names })
+    for (const x of w) this.send(x.ws, { t: 'live', live: this.doing(n), watchers: names })
+  }
+  drop(ws: any, code: number) { const a: Sock = ws.deserializeAttachment() || { at: 0 }; ws.serializeAttachment({ at: 0 }); try { ws.close(code) } catch { /* gone */ } const n = a.role === 'play' ? a.me : a.them; if (n) this.sync(n) }
+  async webSocketMessage(ws: any, raw: unknown) {
+    if (typeof raw !== 'string' || raw.length > 24000) return this.drop(ws, 1009)
+    let m: any; try { m = JSON.parse(raw) } catch { return this.drop(ws, 1003) }
+    const a: Sock = ws.deserializeAttachment() || { at: 0 }
+    if (a.at && a.until && Date.now() > a.until) { a.until = this.guestCheck(a.gk || '') || 0; if (!a.until) return this.drop(ws, 4001); ws.serializeAttachment(a) }
+    if (!a.at) return this.drop(ws, 4001)
+    const meta = () => ({ kind: ['place', 'bot', 'prac', 'room'].includes(m.kind) ? m.kind : 'prac', label: String(m.label ?? '').slice(0, 80), code: String(m.code ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8) })
+    if (m.t === 'hello' && !a.me) {
+      let me: string; try { me = await this.who('Bearer ' + String(m.tok || '')) } catch { return this.drop(ws, 4001) }
+      if (m.role === 'watch') {
+        const them = uname(m.user)
+        if (!this.one("SELECT 1 AS x FROM friends WHERE status = 'accepted' AND ((a = ? AND b = ?) OR (a = ? AND b = ?))", me, them, them, me)) return this.drop(ws, 4003)
+        ws.serializeAttachment({ ...a, me, role: 'watch', them }); this.send(ws, { t: 'ok' }); this.sync(them)
+      } else { ws.serializeAttachment({ ...a, me, role: 'play', ...meta() }); this.send(ws, { t: 'ok' }); this.sync(me) }
+      return
+    }
+    if (a.role !== 'play') return
+    if (m.t === 'meta') { ws.serializeAttachment({ ...a, ...meta() }); this.sync(a.me!) }
+    else if (m.t === 's' && this.playing(a.me!)?.a.at === a.at) for (const x of this.watching(a.me!)) this.send(x.ws, { t: 'snap', snap: m.snap })
+  }
+  webSocketClose(ws: any) { this.drop(ws, 1000) }
+  webSocketError(ws: any) { this.drop(ws, 1011) }
   constructor(public state: any, public env: any) {
     this.sql = state.storage.sql
+    const Pair = (globalThis as any).WebSocketRequestResponsePair
+    if (Pair) state.setWebSocketAutoResponse(new Pair('ping', 'pong')) // keep-alives are answered without waking the object
     for (const q of [
       `CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT, hash TEXT, created INTEGER, seen INTEGER DEFAULT 0, profile TEXT, fails INTEGER DEFAULT 0, lock INTEGER DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS sessions(th TEXT PRIMARY KEY, name TEXT, exp INTEGER)`,
       `CREATE TABLE IF NOT EXISTS friends(a TEXT, b TEXT, status TEXT, PRIMARY KEY(a, b))`,
       `CREATE TABLE IF NOT EXISTS access(name TEXT PRIMARY KEY, data TEXT)`,
+      `CREATE TABLE IF NOT EXISTS refunds(by TEXT, question TEXT)`,
       `CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, ts INTEGER, data TEXT)`,
       `CREATE TABLE IF NOT EXISTS hiddenq(qkey TEXT PRIMARY KEY, by TEXT, ts INTEGER)`,
       `CREATE TABLE IF NOT EXISTS guestcodes(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT UNIQUE, code TEXT, hours REAL, label TEXT, by TEXT, created INTEGER, first INTEGER DEFAULT 0, exp INTEGER DEFAULT 0, off INTEGER DEFAULT 0)`,
@@ -69,6 +110,11 @@ export class Accounts {
   run(q: string, ...b: any[]) { this.sql.exec(q, ...b) }
 
   async fetch(req: Request): Promise<Response> {
+    if (req.headers.get('upgrade') === 'websocket') {
+      const pair = new (globalThis as any).WebSocketPair(), server = pair[1]
+      this.state.acceptWebSocket(server); server.serializeAttachment({ at: Date.now(), until: +(req.headers.get('x-guest-until') || 0), gk: new URL(req.url).searchParams.get('c') || '' })
+      return new Response(null, { status: 101, webSocket: pair[0] } as any)
+    }
     const path = new URL(req.url).pathname.replace(/^\/api\//, '')
     try {
       let b: any = {}; try { b = await req.json() } catch { /* no body */ }
@@ -180,6 +226,23 @@ export class Accounts {
       case 'reports/list': { await this.needMod(auth); return { reports: this.rows('SELECT id, by, ts, data FROM reports ORDER BY id DESC LIMIT 500').map((r: any) => ({ id: r.id, by: r.by, ts: r.ts, ...JSON.parse(r.data || '{}') })) } }
       case 'hidden/list': return { keys: this.rows('SELECT qkey FROM hiddenq LIMIT 5000').map((r: any) => r.qkey) }
       case 'hidden/approve': { await this.needMod(auth); this.run('DELETE FROM hiddenq WHERE qkey = ?', String(b.key || '')); return { ok: true } }
+      case 'reports/uphold': {
+        await this.needMod(auth)
+        const r = this.one('SELECT by, data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report no longer exists.')
+        const d = JSON.parse(r.data || '{}')
+        if (!d.upheld && !d.rejected && r.by !== 'guest') this.run('INSERT INTO refunds(by, question) VALUES(?,?)', r.by, String(d.question || ''))
+        this.run('UPDATE reports SET data = ? WHERE id = ?', JSON.stringify({ ...d, upheld: true }), +b.id)
+        return { ok: true }
+      }
+      case 'reports/reject': {
+        await this.needMod(auth)
+        const r = this.one('SELECT data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report no longer exists.')
+        this.run('UPDATE reports SET data = ? WHERE id = ?', JSON.stringify({ ...JSON.parse(r.data || '{}'), rejected: true }), +b.id); return { ok: true }
+      }
+      case 'refunds/take': {
+        const me = await this.who(auth), items = this.rows('SELECT question FROM refunds WHERE by = ?', me).map((x: any) => x.question)
+        this.run('DELETE FROM refunds WHERE by = ?', me); return { items }
+      }
       case 'reports/delete': { await this.needMod(auth); this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true } }
       case 'access/mine': { // which subjects a moderator turned on / off for this account
         const me = await this.who(auth), r = this.one('SELECT data FROM access WHERE name = ?', me); return r?.data ? JSON.parse(r.data) : { on: [], off: [] }
@@ -263,6 +326,18 @@ export class Accounts {
         this.run('INSERT INTO guestcodes(k, code, hours, label, by, created, first, exp) VALUES(?,?,?,?,?,?,?,?)', k, code, h, label, me, at, started ? at : 0, started ? at + Math.round(h * HOUR) : 0); return { ok: true, started }
       }
       case 'guest/list': { await this.needMod(auth); const now = Date.now(); return { now, codes: this.rows('SELECT id, code, hours, label, by, created, first, exp, off FROM guestcodes ORDER BY id DESC').map((g: any) => ({ id: g.id, code: g.code, hours: g.hours, label: g.label, by: g.by, created: g.created, first: g.first, exp: g.exp, status: this.guestStatus(g, now) })) } }
+      case 'guest/extend': {
+        await this.needMod(auth)
+        const g = this.one('SELECT id, hours, first, exp, off, created FROM guestcodes WHERE id = ?', +b.id || 0), add = Math.round(Number(b.minutes)) * 60000, now = Date.now()
+        if (!g) throw new Fail(404, 'That guest code no longer exists.')
+        if (g.off) throw new Fail(409, 'A revoked code can’t be extended. Make a new one.')
+        if (!(add >= 60000)) throw new Fail(400, 'Add at least 1 min.')
+        const left = g.first ? Math.max(0, g.exp - now) : Math.round(g.hours * HOUR), total = left + add
+        if (total > MAX_GUEST_HOURS * HOUR + 60000) throw new Fail(400, `A code can have at most ${MAX_GUEST_HOURS} hrs left.`)
+        if (!g.first) this.run('UPDATE guestcodes SET hours = ?, created = ? WHERE id = ?', total / HOUR, now, g.id) // not used yet: a longer pass, and a fresh 30 days to use it
+        else { const exp = now + total; this.run('UPDATE guestcodes SET exp = ?, hours = ? WHERE id = ?', exp, g.hours + add / HOUR, g.id) } // running or ended: the time is added to what is left
+        return { ok: true }
+      }
       case 'guest/revoke': { await this.needMod(auth); this.run('UPDATE guestcodes SET off = 1 WHERE id = ?', +b.id || 0); return { ok: true } } // takes effect on the very next request
       case 'guest/delete': { await this.needMod(auth); this.run('DELETE FROM guestcodes WHERE id = ?', +b.id || 0); return { ok: true } }
       case 'register': {
@@ -302,7 +377,7 @@ export class Accounts {
         if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
         if (on && n === me) throw new Fail(400, 'You can’t deactivate your own account.')
         if (on && this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deactivated.')
-        this.run('UPDATE users SET off = ? WHERE name = ?', on ? 1 : 0, n); if (on) this.run('DELETE FROM sessions WHERE name = ?', n); return { ok: true }
+        this.run('UPDATE users SET off = ? WHERE name = ?', on ? 1 : 0, n); if (on) { this.run('DELETE FROM sessions WHERE name = ?', n); for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001) } return { ok: true }
       }
       case 'mod/account/delete': { // permanently removes an account and everything attached to it
         const me = await this.needMod(auth), n = uname(b.user)
@@ -310,6 +385,7 @@ export class Accounts {
         if (n === me) throw new Fail(400, 'You can’t delete your own account here.')
         if (this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deleted.')
         for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
+        for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001)
         return { ok: true }
       }
       case 'mod/grant': {
@@ -332,19 +408,6 @@ export class Accounts {
         this.run('UPDATE users SET profile = ? WHERE name = ?', changed || merged ? JSON.stringify(prof) : s, me); return changed ? { ok: true, profile: prof } : { ok: true }
       }
       case 'friends': return this.social(await this.who(auth))
-      case 'live/put': {
-        const me = await this.who(auth)
-        if (JSON.stringify(b.snap ?? null).length > 20000) throw new Fail(413, 'Too large.')
-        const l = { at: Date.now(), kind: ['place', 'bot', 'prac', 'room'].includes(b.kind) ? b.kind : 'prac', label: String(b.label ?? '').slice(0, 80), code: String(b.code ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8), snap: b.snap ?? null, w: this.lives.get(me)?.w || new Map<string, number>() }
-        this.lives.set(me, l); return { watchers: this.watchersOf(l) }
-      }
-      case 'live/stop': { this.lives.delete(await this.who(auth)); return { ok: true } }
-      case 'live/get': {
-        const me = await this.who(auth), them = uname(b.user)
-        if (!this.one("SELECT 1 AS x FROM friends WHERE status = 'accepted' AND ((a = ? AND b = ?) OR (a = ? AND b = ?))", me, them, them, me)) throw new Fail(403, 'You can only watch friends.')
-        const l = this.lives.get(them); if (!l || Date.now() - l.at > 15000) return { live: null, watchers: [] }
-        l.w.set(me, Date.now()); return { live: { kind: l.kind, label: l.label, code: l.code, snap: l.snap }, watchers: this.watchersOf(l) }
-      }
       case 'friends/request': {
         const me = await this.who(auth), to = uname(b.to)
         if (to === me) throw new Fail(400, 'That’s you!')
@@ -362,7 +425,7 @@ export class Accounts {
         this.run('UPDATE friends SET status = ? WHERE a = ? AND b = ? AND status = ?', 'accepted', from, me, 'pending'); return { ok: true }
       }
       case 'friends/decline': { const me = await this.who(auth), from = uname(b.from); this.run('DELETE FROM friends WHERE a = ? AND b = ? AND status = ?', from, me, 'pending'); return { ok: true } }
-      case 'friends/remove': { const me = await this.who(auth), o = uname(b.user); this.run('DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)', me, o, o, me); return { ok: true } }
+      case 'friends/remove': { const me = await this.who(auth), o = uname(b.user); this.run('DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)', me, o, o, me); for (const x of this.socks()) if (x.a.role === 'watch' && ((x.a.me === me && x.a.them === o) || (x.a.me === o && x.a.them === me))) this.drop(x.ws, 4003); return { ok: true } }
       case 'invite': {
         const me = await this.who(auth), to = uname(b.to), room = String(b.room ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
         if (!room) throw new Fail(400, 'Bad room code.')
@@ -385,7 +448,7 @@ export class Accounts {
       const u = this.one('SELECT seen, profile FROM users WHERE name = ?', n); let p: any = {}; try { p = JSON.parse(u?.profile || '{}') || {} } catch { /* none */ }
       const b = brief(p); let base: any = null; try { const x = this.one('SELECT data FROM snap WHERE name = ? AND wk = ?', n, wk); base = x ? JSON.parse(x.data) : null } catch { /* none */ }
       const dr: Record<string, number> = {}; if (base) for (const k of Object.keys(b.r)) if (b.d[k] && base.r?.[k] != null && base.d?.[k]) dr[k] = +(b.r[k] - base.r[k]).toFixed(3)
-      return { name: n, online: !!u && now - u.seen < ONLINE, seen: u?.seen || 0, r: Object.fromEntries(Object.keys(b.r).filter(k => b.d[k]).map(k => [k, b.r[k]])), c: b.c, ov: b.ov, st: b.st, doing: n === me ? null : this.doing(n), wk: base ? { dov: b.ov != null && base.ov != null ? +(b.ov - base.ov).toFixed(3) : null, dr, tu: Math.max(0, b.st.tu - base.st.tu), ok: Math.max(0, b.st.ok - base.st.ok) } : null }
+      return { name: n, online: !!u && (now - u.seen < ONLINE || !!this.playing(n)), seen: u?.seen || 0, r: Object.fromEntries(Object.keys(b.r).filter(k => b.d[k]).map(k => [k, b.r[k]])), c: b.c, ov: b.ov, st: b.st, doing: n === me ? null : this.doing(n), wk: base ? { dov: b.ov != null && base.ov != null ? +(b.ov - base.ov).toFixed(3) : null, dr, tu: Math.max(0, b.st.tu - base.st.tu), ok: Math.max(0, b.st.ok - base.st.ok) } : null }
     }
     const all = this.rows('SELECT * FROM friends WHERE a = ? OR b = ?', me, me)
     return {

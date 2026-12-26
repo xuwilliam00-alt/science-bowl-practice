@@ -128,7 +128,7 @@ export async function loadShared() {
       const arr = Array.isArray(j) ? j : Array.isArray(j?.qs) ? j.qs : Array.isArray(j?.questions) ? j.questions : null
       if (!arr) throw new Error('no question list found (expected an array, {"qs":[…]} or {"questions":[…]})')
       const pk = f.replace(/^.*\//, '').replace(/\.json$/i, ''); let good = 0
-      for (const q of arr) { const s = sanitizeQ({ ...q, pk: q?.pk || pk }); if (s) { qs.push(s); good++ } }
+      for (const q of arr) { const s = sanitizeQ({ ...q, ans: unNote(q?.ans), ba: unNote(q?.ba), pk: q?.pk || pk }); if (s) { qs.push(s); good++ } }
       if (!good) throw new Error('0 usable questions out of ' + arr.length)
       if (Array.isArray(j?.subjects)) j.subjects.forEach((x: string) => subs.add(x))
       if (j?.notes && typeof j.notes === 'object') Object.assign(sharedNotes, j.notes)
@@ -137,7 +137,14 @@ export async function loadShared() {
       report.push({ file: f, ok: true, n: good, msg: `${good} of ${arr.length} questions usable` })
     } catch (e: any) { report.push({ file: f, ok: false, n: 0, msg: e.message || 'unreadable' }) }
   }))
+  evenOut(qs)
   report.sort((a, b) => a.file.localeCompare(b.file)); shared = { subjects: subs.size ? [...subs] : undefined, qs }; cache = fullC = null
+}
+/** Copies of the same question carried very different difficulty ratings: give every rated copy the median one. Nothing is removed. */
+function evenOut(qs: Question[]) {
+  const by = new Map<string, Question[]>()
+  for (const q of qs) if (q.dr) { const k = q.sub + '|' + q.tu.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + '|' + String(q.ans).toLowerCase(); const g = by.get(k); if (g) g.push(q); else by.set(k, [q]) }
+  for (const g of by.values()) if (g.length > 1) { const d = g.map(q => Number(q.d)).sort((a, b) => a - b), m = g.length >> 1, mid = g.length % 2 ? d[m] : Math.round((d[m - 1] + d[m]) * 5) / 10; for (const q of g) q.d = mid }
 }
 const dedupe = (a: Question[]) => { const s = new Set<string>(); return a.filter(q => !s.has(q.sub + q.tu) && s.add(q.sub + q.tu)) }
 type Rate = number | { d?: number; eb?: string; m?: boolean; t?: string; bt?: string }
@@ -159,6 +166,9 @@ const buildAll = (restrict: boolean): Question[] => dedupe([...(shared.qs || [])
     .filter(q => !restrict || isMod() || openList().includes(q.sub)).filter((g => (q: Question) => !g.has(qkey(q)))(gone()))
     .map(q => { const f = FX()[qkey(q)]; if (!f || !f.tu) return q; const o: any = { ...q, k: qkey(q), tu: f.tu }; for (const k of ['eb', 'ebi', 'ans', 'ba', 'ex', 'choices', 'bn', 'bc', 'ax', 'nx', 'bx', 'bnx']) if (f[k] !== undefined && f[k] !== null) o[k] = f[k]; if (!o.bn) { delete o.bn; delete o.bc; delete o.ba; delete o.bx; delete o.bnx } return o as Question }) // corrections made by moderators or the AI (notation, answers, accepted answers, earliest buzz point...)
     .map(q => { const o = R()[qkey(q)]; if (o === undefined) return q; const r = typeof o === 'number' ? { d: o } : o; return { ...q, ...(r.m || isMisc(q) ? { misc: true, dr: false } : r.d !== undefined ? { d: Math.round(Number(r.d) * 10) / 10, dr: true } : {}), ...(r.t ? { topic: r.t } : {}), ...(r.bt ? { bt: r.bt } : {}), ...(r.eb ? { eb: r.eb } : {}), ...(r.bd !== undefined && q.bn ? { bd: Math.round(Number(r.bd) * 10) / 10 } : {}) } }).map(withMeta).map(q => q.ai ? { ...q, src: 'AI Generated', year: '', set: '', rnd: '' } : q).map(q => longTopic(q.topic) ? { ...q, topic: shortTopic(q.topic), topic0: q.topic } as Question : q) // generated questions belong to the AI Generated source and nowhere else. AI difficulty ratings (and Miscellaneous flags) are layered on top of every question
+/** Drops writer and editor initials such as "[W: JW, E: EB; RR Math-A]" from a published answer. */
+function unNote<T>(a: T): T { return (typeof a === 'string' ? a.replace(/\s*\[\s*(?:W|E|RR)\b[^\]]*\]/g, '').trim() : a) as T }
+
 /** Profile + local bank live in this browser. Published bank.json is merged in for everyone. */
 export const store = {
   load: (): Profile | null => rd('bl-profile'), save: (p: Profile) => wr('bl-profile', p),

@@ -7,6 +7,13 @@ import { geminiX, aiStatus } from './gemini'
 const same = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0 }
 
 /** Is this the main access code, or a moderator-made guest code that is still open? `until` is when a guest code stops working. */
+/** Best-effort cap on AI requests per network address per minute (generous, because a whole school can share one). Counted in this Worker instance only. */
+const hits = new Map<string, { n: number; until: number }>()
+function tooMany(ip: string, max = 150) {
+  const now = Date.now(), h = hits.get(ip)
+  if (!h || now > h.until) { if (hits.size > 2000) hits.clear(); hits.set(ip, { n: 1, until: now + 60000 }); return false }
+  return ++h.n > max
+}
 async function checkAccess(env: Env, code: string): Promise<{ ok: boolean; until?: number }> {
   if (env.ACCESS_CODE && same(code, env.ACCESS_CODE)) return { ok: true }
   if (!code || code.length > 64) return { ok: false }
@@ -29,9 +36,17 @@ export default {
       const h = new Headers(req.headers); h.delete('x-guest-until'); if (acc.until) h.set('x-guest-until', String(acc.until)) // lets the room hang up on a guest when their time runs out
       return env.ROOM.get(env.ROOM.idFromName(code)).fetch(new Request(req, { headers: h }))
     }
+    if (url.pathname === '/live-ws') { // spectating and presence (WebSocket -> accounts Durable Object)
+      const o = req.headers.get('origin') || ''
+      if (!(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).includes(o)) return new Response('origin not allowed', { status: 403 })
+      const acc = await checkAccess(env, url.searchParams.get('c') || '')
+      if (!acc.ok) return new Response('bad access code', { status: 401 })
+      const h = new Headers(req.headers); h.delete('x-guest-until'); if (acc.until) h.set('x-guest-until', String(acc.until))
+      return env.ACCOUNTS.get(env.ACCOUNTS.idFromName('main')).fetch(new Request(req, { headers: h }))
+    }
     const origin = req.headers.get('origin') || '', allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
     const ok = allowed.includes(origin)
-    const cors: Record<string, string> = { 'access-control-allow-origin': ok ? origin : allowed[0] || '', 'access-control-allow-headers': 'content-type,x-access-code,authorization', 'access-control-allow-methods': 'POST,OPTIONS', vary: 'origin' }
+    const cors: Record<string, string> = { 'access-control-allow-origin': ok ? origin : allowed[0] || '', 'access-control-allow-headers': 'content-type,x-access-code,authorization', 'access-control-allow-methods': 'POST,OPTIONS', 'access-control-max-age': '86400', vary: 'origin' }
     const out = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'content-type': 'application/json' } })
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
     if (!ok) return out({ error: 'origin not allowed' }, 403)
@@ -48,6 +63,7 @@ export default {
     let body: any; try { body = await req.json() } catch { return out({ error: 'bad json' }, 400) }
     const prompt = String(body?.prompt || '')
     if (!prompt || prompt.length > 40000) return out({ error: 'prompt missing or too long' }, 400)
+    if (tooMany(req.headers.get('cf-connecting-ip') || 'local')) return out({ error: 'Too many AI requests. Wait a minute and try again.' }, 429)
     try {
       const r = await geminiX(env, prompt, { json: !!body.json, temp: typeof body.temp === 'number' ? Math.min(1.2, Math.max(0, body.temp)) : undefined, effort: body.effort === 'medium' ? 'medium' : 'low' })
       return out({ text: r.text, provider: r.provider, model: r.model, slot: r.slot })

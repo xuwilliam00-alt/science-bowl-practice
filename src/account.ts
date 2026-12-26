@@ -3,9 +3,8 @@ import { API, accessCode, getCode, loseCode, lsGet, lsSet, setAccess, setMod } f
 import type { Profile } from './types'
 export interface FriendWeek { dov: number | null; dr: Record<string, number>; tu: number; ok: number }
 export interface LiveState { kind: 'place' | 'bot' | 'prac' | 'room'; label: string; code?: string; snap?: unknown }
-export const livePut = (s: LiveState): Promise<{ watchers: string[] }> => call('live/put', s)
-export const liveStop = () => call('live/stop')
-export const liveGet = (user: string): Promise<{ live: LiveState | null; watchers: string[] }> => call('live/get', { user })
+/** Where the live (spectating) connection goes, and the session it signs in with. */
+export const liveAuth = () => API && tok ? { url: `${API.replace(/^http/, 'ws')}/live-ws?c=${encodeURIComponent(getCode() || '')}`, tok } : null
 export interface Friend { doing?: { kind: string; label: string; code: string } | null; name: string; online: boolean; seen?: number; r: Record<string, number>; c?: Record<string, number>; ov?: number | null; st?: { tu: number; ok: number; neg: number }; wk?: FriendWeek | null }
 export interface Social { me: string; self?: Friend; friends: Friend[]; incoming: string[]; outgoing: string[]; invites: { id: number; frm: string; room: string; kind?: string }[]; duels?: { id: number; too: string; room: string; ok: number }[] }
 /** Sign-in state. The session token lives in this browser (or just this tab if the browser blocks storage). */
@@ -99,6 +98,9 @@ export const putProfile = async (p: Profile) => {
 let onServerProfile: ((p: Profile) => void) | null = null
 export const setServerProfileHandler = (f: ((p: Profile) => void) | null) => { onServerProfile = f }
 // ---- reports and moderator actions (server side, so moderators see every player's reports) ----
+export const takeRefunds = (): Promise<{ items: string[] }> => call('refunds/take', {})
+export const rejectReport = (id: number) => call('reports/reject', { id })
+export const upholdReport = (id: number) => call('reports/uphold', { id })
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []
 export const deleteReport = (id: number) => call('reports/delete', { id })
@@ -148,6 +150,7 @@ export const deleteAccount = (user: string) => call('mod/account/delete', { user
 export interface GuestCode { id: number; code: string; hours: number; label: string; by: string; created: number; first: number; exp: number; status: 'unused' | 'active' | 'expired' | 'revoked' }
 export const listGuestCodes = async (): Promise<{ codes: GuestCode[]; now: number }> => { const j = await call('guest/list'); return { codes: j.codes || [], now: j.now || Date.now() } }
 export const createGuestCode = (code: string, hours: number, label: string, startNow = false): Promise<{ ok: boolean; started?: boolean }> => call('guest/create', { code, hours, label, startNow })
+export const extendGuestCode = (id: number, minutes: number) => call('guest/extend', { id, minutes })
 export const revokeGuestCode = (id: number) => call('guest/revoke', { id })
 export const deleteGuestCode = (id: number) => call('guest/delete', { id })
 
