@@ -42,14 +42,13 @@ Moderator tools > Rate question difficulty asks the AI to rate every question on
 ## v41 changes
 - **Bot-at-your-rating indicator:** after a toss-up, the blue marker shows where a bot rated like you would have buzzed, and a line states the chance that bot answers it correctly (from its rating versus the question's difficulty; multiple choice never goes below 25%). If the question is well above your rating the marker is where it would have buzzed *if it knew the answer*.
 - **Practice setup:** Subjects is a dropdown with check boxes, so several subjects can be practiced at once.
-- **Rating:** a miss now costs less as confidence grows, and less still when the question is harder than your rating (`missKeep` in `src/engine.ts`: at full confidence about 30% of the old loss at your level, about 10% for a question 2+ points above you). Gains are unchanged.
 - **Buzz-time scatterplot:** outliers (beyond 1.5 x IQR of the residuals) are drawn as x and left out of the regression line, r and r-squared.
 
 ## Bots
 A bot never buzzes before the earliest realistic point of a question (after the last number or formula, or after the choices for "which of the following"). The AI marks that point for each question (gray marker); without it a text rule is used. Stronger bots buzz closer to that point; knowledge decides whether they can answer at all.
 
 ## Moderator mode, database browsing and practice setup
-- **Moderator mode:** entering the code word under Moderator tools turns moderator mode on for the tab session (Home shows a button to exit it). Everyone else only sees Math and Physics: Biology, Chemistry and Earth & Space questions, ratings and filters are hidden. Moderators choose which subjects they use under Moderator tools.
+- **Moderator mode:** entering the code word under Moderator tools turns moderator mode on for the tab session (it ends when the tab is closed). Moderators choose which subjects they use under Moderator tools.
 - **Edit database titles:** Moderator tools > "Edit how the question database looks" changes the source, year, set and round shown for a packet, or renames a source on every packet. Edits work at once in this browser; **Download everything** includes them (`meta`) so a published `public/*.json` shows them to everyone.
 - **Question database:** "Browse questions" lists individual questions, 5 per page, sorted by difficulty (easiest or hardest first, or packet order) with subject, difficulty, source, year/set and round labels. Filter by source, year, round, subject, type and a difficulty range. The answer and bonus stay folded until opened.
 - **Practice setup:** Home > "Practice setup" practices (or plays the bot on) exactly the questions you filter to, in random or packet order.
@@ -345,3 +344,11 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Team lobby: "Fill open seats with bots".
 
 **Redeploy the Worker** (`cd worker && npx wrangler deploy`) for report upholding to work.
+
+## Also in v100
+- **Bots** have their own strong and weak topics, play the score and clock, and never repeat a choice the other side just missed.
+- **Training:** Today's set, spaced review of missed questions (1, 3 and 10 days), interrupt drill, math sprint, "why you miss" and a topic map under Progress, best-of-3 series.
+- **Behavior changes:** ending a match while holding the buzzer, or after the question was fully read, counts as a miss; moderator tools are also reachable from Settings.
+- **Offline practice:** Settings > Download for offline use (`public/sw.js`, network first).
+- **Answers:** editor notes and writer tags are removed when questions load; offline grading handles plurals, number words and small typos (`npx tsx tests/answers.test.ts`).
+- **Team server:** `worker/` changed, so redeploy it (`cd worker && npx wrangler deploy`).

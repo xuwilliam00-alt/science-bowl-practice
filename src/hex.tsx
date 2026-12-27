@@ -62,15 +62,15 @@ export function OverallCalc({ P }: { P: Profile }) {
   const ov = tw > 0 ? Math.cbrt(used.reduce((a, x) => a + x.c * x.c * x.r ** 3, 0) / tw) : null
   const abb = Object.fromEntries(HEX_ORDER), maxW = Math.max(1e-9, ...used.map(x => x.c * x.c / tw))
   return <div>
-    <div className="mu" style={{ display: 'grid', gridTemplateColumns: '34px minmax(60px,1fr) 52px 40px', gap: 8, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.04em', paddingBottom: 3, borderBottom: '1px solid color-mix(in srgb, var(--mu) 25%, transparent)' }}><span>Subj.</span><span>Rating bar</span><span style={{ textAlign: 'right' }}>Rating</span><span style={{ textAlign: 'right' }}>Wt</span></div>
-    {rows.map(x => { const w = x.has && tw ? x.c * x.c / tw : 0; return <div key={x.k} title={x.has ? `${subName(x.k as any)}: rating ${x.r.toFixed(2)}, confidence ${Math.round(x.c * 100)}%, weight ${Math.round(w * 100)}% (confidence²)` : `${subName(x.k as any)}: no rating yet, not counted`} style={{ display: 'grid', gridTemplateColumns: '34px minmax(60px,1fr) 52px 40px', gap: 8, alignItems: 'center', margin: '4px 0', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+    <div className="mu" style={{ display: 'grid', gridTemplateColumns: '42px minmax(60px,1fr) 56px 40px', gap: 8, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '.04em', paddingBottom: 3, borderBottom: '1px solid color-mix(in srgb, var(--mu) 25%, transparent)' }}><span>Subj.</span><span>Rating bar</span><span style={{ textAlign: 'right' }}>Rating</span><span style={{ textAlign: 'right' }}>Wt</span></div>
+    {rows.map(x => { const w = x.has && tw ? x.c * x.c / tw : 0; return <div key={x.k} title={x.has ? `${subName(x.k as any)}: rating ${x.r.toFixed(3)}, confidence ${Math.round(x.c * 100)}%, weight ${Math.round(w * 100)}% (confidence²)` : `${subName(x.k as any)}: no rating yet, not counted`} style={{ display: 'grid', gridTemplateColumns: '42px minmax(60px,1fr) 56px 40px', gap: 8, alignItems: 'center', margin: '4px 0', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
       <span className="mu">{abb[x.k]}</span>
       <div style={{ position: 'relative', height: 18 }}>
         <div style={{ position: 'absolute', left: 0, right: 0, top: 8, height: 2, background: 'var(--mu)', opacity: .2 }} />
         {x.has && (() => { const th = 4 + 12 * (w / maxW); return <div style={{ position: 'absolute', left: 0, width: `${x.r * 10}%`, top: 9 - th / 2, height: th, background: 'var(--ac)', borderRadius: 3, opacity: .85 }} /> })()}
         {ov !== null && <div style={{ position: 'absolute', left: `${ov * 10}%`, top: 0, bottom: 0, width: 2, background: 'var(--tx)', opacity: .7 }} />}
       </div>
-      <b style={{ textAlign: 'right', fontWeight: 600 }}>{x.has ? x.r.toFixed(2) : <span className="mu">n/a</span>}</b><span className="mu" style={{ textAlign: 'right' }}>{x.has ? Math.round(w * 100) + '%' : ''}</span></div> })}
+      <b style={{ textAlign: 'right', fontWeight: 600 }}>{x.has ? x.r.toFixed(3) : <span className="mu">n/a</span>}</b><span className="mu" style={{ textAlign: 'right' }}>{x.has ? Math.round(w * 100) + '%' : ''}</span></div> })}
     <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 10, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontSize: 13 }}>{ov === null ? <span className="mu">No subject has a rating yet.</span> : <>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><span>Overall rating</span><b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{ov.toFixed(3)}</b></div>
       <div style={{ overflowX: 'auto' }}><Tex s={'$$R=\\sqrt[3]{\\dfrac{\\sum_s w_s\\,r_s^{3}}{\\sum_s w_s}}\\qquad w_s=c_s^{2}$$'} /></div>

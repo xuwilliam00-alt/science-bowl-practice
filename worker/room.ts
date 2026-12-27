@@ -1,7 +1,7 @@
 import { answerSecs } from '../src/answertime'
 import { gradeList, LIST_RULE, bonusChoices, loose, mcGrade, qkey, quickGrade, readText, readTimes } from '../src/read'
 import { gemini } from './gemini'
-import { botGuess, earliestIndex, planBot, type BotPlan } from '../src/botsim'
+import { botGuess, botKnows, earliestIndex, planBot, topicEdge, type BotPlan } from '../src/botsim'
 import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, OT_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
 type T = 'A' | 'B'
 const other = (t: T): T => (t === 'A' ? 'B' : 'A')
@@ -14,7 +14,7 @@ interface Pl { id: string; name: string; seat: string | null; ws: any; elo: numb
 export class Room {
   pl = new Map<string, Pl>(); host = ''; cfg = { sizeA: 5, sizeB: 5, perMin: 8, np: 2, wpm: 160 }
   phase = 'lobby'; half = 1; clock = 0; st = 'idle'; score = { A: 0, B: 0 }; qn = 0; note = ''
-  q: any = null; ts = 0; rt: number[] = []; readEnd = 0; dl = 0; locked = new Set<T>(); buzzer = ''; turn: T | null = null; intr = false; cut = false; bi = 0; won: T | null = null
+  q: any = null; ts = 0; rt: number[] = []; readEnd = 0; dl = 0; locked = new Set<T>(); tried = new Set<string>(); buzzer = ''; turn: T | null = null; intr = false; cut = false; bi = 0; won: T | null = null
   paused = false; pauseAt = 0; req: Record<string, Set<T>> = { pause: new Set(), resume: new Set(), proceed: new Set(), start: new Set(), brk: new Set(), endsec: new Set(), endgame: new Set() }; endReq: 'sec' | 'game' | null = null
   chHold: { t: T; until: number } | null = null; bplan: Record<string, BotPlan & { ws?: number; wd?: number; wd0?: boolean }> = {}; botAt = 0; botBonusAt = 0; pauseMid = false; bRush = 0; botCh = new Set<string>(); gr = 0; ei = 0; nw = 0; nqw = 0
   last = Date.now(); iv: any = null; tickN = 0; dirty = true
@@ -281,7 +281,7 @@ export class Room {
   }
   begin() {
     this.clk0 = this.clock // a replacement toss-up puts the period clock back to where it stood when the flawed one began to be read
-    this.qn++; this.q0 = Date.now(); delete this.kb[this.qn]; this.kbCur = null; this.bnSeen = false; this.bRush = 0; this.botCh.clear(); this.reread = false; this.fmtDone.clear(); this.ev = []; this.tmo = []; this.tuD = { A: 0, B: 0 }; this.bnD = { A: 0, B: 0 }; this.rq = { A: null, B: null }; this.locked = new Set(); this.turn = null; this.buzzer = ''; this.won = null; this.note = ''; this.st = 'read'; this.ts = Date.now(); if (this.paused) this.pauseAt = this.ts // a question that starts while the game is paused must be frozen at its beginning, not at the old pause time (which put it before its own start)
+    this.qn++; this.q0 = Date.now(); delete this.kb[this.qn]; this.kbCur = null; this.bnSeen = false; this.bRush = 0; this.botCh.clear(); this.reread = false; this.fmtDone.clear(); this.tried.clear(); this.ev = []; this.tmo = []; this.tuD = { A: 0, B: 0 }; this.bnD = { A: 0, B: 0 }; this.rq = { A: null, B: null }; this.locked = new Set(); this.turn = null; this.buzzer = ''; this.won = null; this.note = ''; this.st = 'read'; this.ts = Date.now(); if (this.paused) this.pauseAt = this.ts // a question that starts while the game is paused must be frozen at its beginning, not at the old pause time (which put it before its own start)
     const rx = readText(this.q.tu, this.q.choices); this.nq = rx.nq; this.typed = false; this.bsa = false; this.btyping = false; this.judging = false
     this.rt = readTimes(rx.text, this.cfg.wpm); this.readEnd = this.ts + (this.rt[this.rt.length - 1] || 0) + 300 // the choices are read after the stem, at the same pace
     this.nw = rx.words.length; this.nqw = rx.nq; this.ei = 0; this.botAt = 0
@@ -323,7 +323,7 @@ export class Room {
     } else {
       // an interrupt neg gives the other team 4 points and counts as a neg for the player
       if (neg) { this.add('tu', other(t), 4); this.pstat(this.buzzer, 'neg', 0) }
-      this.locked.add(t); this.sys(`${who} (${this.tn(t)}) ${k === null ? (neg ? 'interrupted and gave no answer (neg)' : 'ran out of time') : (neg ? 'negged' : 'missed') + this.saidText(k, this.q.choices)}${neg ? `: ${this.tn(other(t))} +4` : ''}.`)
+      this.locked.add(t); if (typeof k === 'string') this.tried.add(k); this.sys(`${who} (${this.tn(t)}) ${k === null ? (neg ? 'interrupted and gave no answer (neg)' : 'ran out of time') : (neg ? 'negged' : 'missed') + this.saidText(k, this.q.choices)}${neg ? `: ${this.tn(other(t))} +4` : ''}.`)
       if (this.seated(other(t)) && !this.locked.has(other(t))) { if (neg) this.restartRead(); else { this.buzzer = ''; this.st = 'win'; this.dl = Date.now() + this.timing.win * 1000 } } else return this.endQ('No correct answer.')
     }
     this.dirty = true
@@ -519,9 +519,17 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     const rx = readText(this.q.tu, this.q.choices), d = this.q.dr || this.q.ai ? Number(this.q.d) : 5
     for (const b of this.bots()) {
       const t = this.team(b); if (!t || this.locked.has(t)) continue
-      const pk = 1 / (1 + Math.exp(-(botLvl(b.bot!, this.q.sub) - d) / 1.5)), acc = this.q.choices ? .25 + .75 * pk : pk
-      const pl = this.bplan[b.id] = planBot(this.q, botLvl(b.bot!, this.q.sub), acc, rx.words, rx.nq)
+      const lvl = botLvl(b.bot!, this.q.sub), pk = botKnows(lvl + topicEdge(b.id, this.q.sub, this.q.topic), d), acc = this.q.choices ? .25 + .75 * pk : pk
+      const pl = this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, { lead: this.score[t] - this.score[other(t)] })
       if (pl.mode !== 'none' && !pl.correct && !this.q.choices) void this.aiGuess(pl, this.q.tu, String(this.q.ans), this.q.ax || [])
+    }
+    this.botDiscipline()
+  }
+  /** Teammates don't neg over each other: if one bot on a side knows the answer, the others hold their guesses. */
+  botDiscipline() {
+    for (const T of ['A', 'B'] as T[]) {
+      const mine = this.bots().filter(b => this.team(b) === T)
+      if (mine.some(b => this.bplan[b.id]?.mode === 'know')) for (const b of mine) { const pl = this.bplan[b.id]; if (pl?.mode === 'gamble') Object.assign(pl, { mode: 'none', at: Infinity, winT: Infinity }) }
     }
   }
   /** Asks the AI for a believable wrong answer for a bot that will miss (short answer only); if it arrives in time the bot says that, otherwise a built-in near miss. */
@@ -544,6 +552,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       const read = this.rt.filter(x => x <= now - this.ts).length
       for (const b of this.bots()) {
         const pl = this.bplan[b.id]; if (!pl || pl.at === Infinity || read < pl.at) continue
+        const side = this.team(b); if (side && this.locked.has(other(side))) continue // the other side has missed: hear the whole question, then answer
         if (this.q.choices) { // a multiple-choice toss-up: no bot buzzes before the choices have been read, and 3 s longer if the other team has already negged
           if (read < this.nw) continue
           const t = this.team(b), lastW = this.rt[this.nw - 1] ?? 0, opp = t && this.locked.has(other(t))
@@ -561,10 +570,14 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     } else if (this.st === 'ans') {
       const b = this.pl.get(this.buzzer); if (!b?.bot || this.judging) return
       if (!this.botAt) this.botAt = now + (1200 + Math.random() * 1800) * (1 - .25 * Math.max(-1, Math.min(1, (botLvl(b.bot, this.q.sub) - (this.q.dr || this.q.ai ? Number(this.q.d) : 5)) / 3)))
-      else if (now >= this.botAt) { this.botAt = 0; const ok = !!this.bplan[b.id]?.correct, q = this.q, wrong = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans) : [], k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q).k); this.grade(k, ok) }
+      else if (now >= this.botAt) { this.botAt = 0; const q = this.q, out = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans && this.tried.has(x)).length : 0
+        // a guessing bot never repeats a choice the other side already got wrong, which also improves its odds from 1 in 4 to 1 in 3
+        const ok = !!this.bplan[b.id]?.correct || (out > 0 && this.bplan[b.id]?.mode === 'gamble' && Math.random() < 1 / 9), wrong = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans && !this.tried.has(x)) : [], k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q).k); this.grade(k, ok) }
     } else if (this.st === 'bonus' && this.botBonusAt && now >= this.botBonusAt && !this.judging) {
       const c = this.cap(this.won!); if (!c?.bot) return; this.botBonusAt = 0
-      const q = this.q, bc = bonusChoices(q), d = q.bd ?? q.d ?? 5, pk = 1 / (1 + Math.exp(-(botLvl(c.bot, q.sub) - d) / 1.5)), ok = Math.random() < (bc ? .25 + .75 * pk : pk), wrong = bc ? Object.keys(bc).filter(x => x !== q.ba) : []
+      const q = this.q, bc = bonusChoices(q), d = q.bd ?? q.d ?? 5
+      const team = this.bots().filter(b => this.team(b) === this.won) // a bonus is a team answer: whichever bot knows this topic best speaks up
+      const pk = botKnows(Math.max(...team.map(b => botLvl(b.bot!, q.sub) + topicEdge(b.id, q.sub, q.bt || q.topic))), d), ok = Math.random() < (bc ? .25 + .75 * pk : pk), wrong = bc ? Object.keys(bc).filter(x => x !== q.ba) : []
       this.bonusAns(ok ? String(q.ba) : bc ? wrong[Math.floor(Math.random() * wrong.length)] : botGuess({ tu: q.bn, ans: String(q.ba), ax: q.bx }).k, ok)
     }
   }

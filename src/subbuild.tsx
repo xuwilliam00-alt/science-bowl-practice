@@ -58,7 +58,7 @@ export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mu
     {lost.length > 0 && <div className="row" style={{ marginBottom: 8 }}><button onClick={restore} title="Rebuilt from the match history saved in this browser. Your rating does not change.">Bring back {lost.length} missing answer{lost.length === 1 ? '' : 's'}</button></div>}
     {!ev || !h ? <div className="mu">No stored answers for {subName(k as any)} yet. The rating was set by a placement test or a reset, so it acts as the starting point.</div> : <>
       <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-        <Stat k="Rating" v={r.toFixed(3)} /><Stat k="Starting point" v={h.r0.toFixed(2)} t="The rating before these answers: from the placement test or the last reset." />
+        <Stat k="Rating" v={r.toFixed(3)} /><Stat k="Starting point" v={h.r0.toFixed(3)} t="The rating before these answers: from the placement test or the last reset." />
         <Stat k="Confidence" v={pct(confOf(P.n[k] || 0))} /><Stat k="Answers kept" v={String(ev.n)} t="The newest 250 answers per subject are kept." />
         <Stat k="Correct" v={pct(ev.ok / ev.n)} /><Stat k="Last 10" v={pct(ev.p10)} /><Stat k="Streak" v={String(ev.streak)} />
         <Stat k="Avg difficulty" v={ev.avgD.toFixed(1)} /><Stat k="Hardest right" v={ev.hard === null ? '–' : ev.hard.toFixed(1)} /><Stat k="Multiple choice" v={pct(ev.mc / ev.n)} />
@@ -76,7 +76,7 @@ export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mu
       <b>Which answers move the rating</b>
       <svg viewBox={`0 0 ${W} 170`} style={{ width: '100%', maxWidth: W, display: 'block' }} role="img" aria-label="Answers by difficulty with the weight each one carries">
         {Array.from({ length: 41 }, (_, i) => i / 4).map((d, i, a) => i ? <line key={i} x1={X(a[i - 1])} x2={X(d)} y1={100 - Math.exp(-(((a[i - 1] - r) / H_SIGMA) ** 2)) * 70} y2={100 - Math.exp(-(((d - r) / H_SIGMA) ** 2)) * 70} stroke="var(--ac)" opacity=".55" strokeWidth="2" /> : null)}
-        <line x1={X(r)} x2={X(r)} y1={14} y2={152} stroke="var(--tx)" strokeWidth="1.5" /><text x={X(r) + 4} y={22} fontSize="10.5" fill="var(--tx)">rating {r.toFixed(2)}</text>
+        <line x1={X(r)} x2={X(r)} y1={14} y2={152} stroke="var(--tx)" strokeWidth="1.5" /><text x={X(r) + 4} y={22} fontSize="10.5" fill="var(--tx)">rating {r.toFixed(3)}</text>
         {ev.e.map((x, i) => { const w = Math.min(1, ev.eff[i] / Math.max(1e-9, x.w)); return <circle key={i} cx={X(x.d)} cy={x.s >= .5 ? 112 - (i % 5) * 4 : 134 + (i % 5) * 3} r={2 + 3.5 * w} fill={x.s >= .5 ? 'var(--ok)' : 'var(--bad)'} opacity={.25 + .6 * w}><title>{`Difficulty ${x.d.toFixed(1)} · ${x.s >= .5 ? 'right' : 'wrong'}${x.m ? ' · multiple choice' : ''} · counts ${pct(w)} of full weight`}</title></circle> })}
         {[0, 2, 4, 6, 8, 10].map(t => <text key={t} x={X(t)} y={166} fontSize="10" textAnchor="middle" fill="var(--mu)">{t}</text>)}
         <text x={30} y={12} fontSize="10" fill="var(--mu)">curve = how much an answer counts at each difficulty · green right (top) · red wrong (bottom)</text>
@@ -95,7 +95,7 @@ export function SubjectBuild({ P, user, mutate }: { P: Profile; user: string; mu
         <span className="mu">{b.a}–{b.b}</span>
         <div style={{ position: 'relative', height: 12, background: 'color-mix(in srgb, var(--mu) 18%, transparent)', borderRadius: 3 }}>{b.n > 0 && <><div style={{ width: pct(b.c / b.n), height: '100%', background: 'var(--ac)', borderRadius: 3 }} /><div style={{ position: 'absolute', left: pct(b.ex), top: -2, bottom: -2, width: 2, background: 'var(--tx)' }} /></>}</div>
         <span className="mu" style={{ textAlign: 'right' }}>{b.n ? `${pct(b.c / b.n)} of ${b.n}` : 'no answers'}</span></div>)}
-        <div className="mu" style={{ fontSize: 12.5, marginTop: 4 }}>Bar = how often you were right. Vertical line = what a player rated {r.toFixed(2)} would be expected to get.</div></div>
+        <div className="mu" style={{ fontSize: 12.5, marginTop: 4 }}>Bar = how often you were right. Vertical line = what a player rated {r.toFixed(3)} would be expected to get.</div></div>
     </>}
   </div>
 }

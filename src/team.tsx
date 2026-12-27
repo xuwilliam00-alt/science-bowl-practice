@@ -3,7 +3,7 @@ import { FitBox } from './fitbox'
 import { Eye, useRoomPresence } from './live'
 import { sourceGroup, hasRating } from './engine'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { listed, bonusChoices, bonusD, qtypeLabel, qtypeOf, readText, readTimes, showWords } from './read'
+import { stemOnly, listed, bonusChoices, bonusD, qtypeLabel, qtypeOf, readText, readTimes, showWords } from './read'
 import { TypedBox } from './typed'
 import { SaveRecording } from './replay'
 import { Tex } from './tex'
@@ -14,6 +14,7 @@ import { clamp, confOf, expected, gen, qMeta, takeHids, topic, unrate, upd } fro
 import { dRange, weightedSub, ruleSubs, sourceMatches, tpKey, cleanRules, clockRuleText, DEFAULT_RULES, DEFAULT_TIMING, gapStops, MODES, PERIOD_OPTS, periodLabel, periodName, picksPackets, remainingInBank, rulesText, selectFromBank, TIMING_FIELDS, timingText, ysOf, type Rules, type Timing } from './rules'
 import type { Question } from './types'
 import { autoFixReports } from './autofix'
+import { addToReview } from './home'
 import { askText, confirmBox, toast } from './dialog'
 import { saveNow, invite, loadMods, sendReport, social, useUser, type Friend } from './account'
 import { KindBanner, ModBadge } from './badge'
@@ -60,14 +61,14 @@ const tabsDef: [string, string][] = [['game', 'Game'], ['score', 'Scoreboard'], 
 const PERIOD_MIN = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30]
 const reportedKeys = (): string[] => { try { return JSON.parse(localStorage.getItem('bl-reported-question-keys') || '[]') } catch { return [] } }
 const ansLine = (q: any, k: any) => q.choices ? `${k}) ${q.choices[k] ?? ''}` : String(k)
-const qText = (tu: string, ch?: Record<string, string> | null) => (ch ? tu : listed(tu)) + (ch ? '\n' + Object.entries(ch).map(([k, v]) => `${k}) ${v}`).join('\n') : '')
+const qText = (tu: string, ch?: Record<string, string> | null) => (ch ? stemOnly(tu, ch) : listed(tu)) + (ch ? '\n' + Object.entries(ch).map(([k, v]) => `${k}) ${v}`).join('\n') : '')
 /** A player's average rating over the subjects they have a rating in (shown next to their name). */
 function EloTag({ v }: { v: number | null | undefined }) { return v == null ? null : <span className="elo" title="Overall rating (confidence-weighted across rated subjects). It updates after every question.">Rating {v.toFixed(3)}</span> }
 
 
 /** A player's overall rating: the cube root of the confidence²-weighted average of the cubed subject ratings. Subjects with no rating (0% confidence) are left out. Shown next to their name. */
 export const weightedElo = (P: Profile): number | null => { let a = 0, w = 0; for (const [s] of ALL_SUBJECTS) { const c = confOf(P.n[s] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, P.r[s] ?? 5); a += r * r * r * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
-const tierOf = (rel: number, intr: boolean) => !intr ? 'After the full read' : rel <= .25 ? '⚡ Lightning' : rel < .5 ? 'Fast' : rel < .75 ? 'Steady' : 'Late'
+const tierOf = (rel: number, intr: boolean, ok = true) => !intr ? 'After the full read' : !ok && rel < .5 ? 'Early buzz' : rel <= .25 ? '⚡ Lightning' : rel < .5 ? 'Fast' : rel < .75 ? 'Steady' : 'Late'
 const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 
 /** Hotkeys players can change (saved in this browser). A key can be one key or two quick presses (like "cc"). */
@@ -102,10 +103,10 @@ function QInfo({ e, qd, wpm, NM }: { e: any; qd?: any; wpm: number; NM: Record<s
     <div><b>Difficulty</b>: toss-up {dtxt(e.d)}{e.bn ? <> · bonus {dtxt(e.bd ?? e.d)}</> : ''}</div>
     {ei > 0 && <div className="mu">Earliest realistic buzz point: word {ei} of {e.nw || w.length}{near ? <> (after “…{near}”)</> : ''}</div>}
     {tus.map((x: any, i: number) => { const lag = x.intr && x.wi && ei && times[x.wi - 1] != null && times[ei - 1] != null ? (times[x.wi - 1] - times[ei - 1]) / 1000 : null
-      return <div key={i} className="mu">{x.name} ({NM[x.team]}) {x.ok ? '✅' : '❌'}{x.neg ? ' neg' : ''} · {x.intr ? `buzzed at word ${x.wi} of ${e.nw || w.length}` : 'buzzed after the full read'}{x.rel != null ? ` · ${tierOf(x.rel, !!x.intr)}` : ''}{lag != null ? ` · ${lag < 0 ? '−' : '+'}${Math.abs(lag).toFixed(1)} s vs the earliest point` : ''}</div> })}
+      return <div key={i} className="mu">{x.name} ({NM[x.team]}) {x.ok ? '✅' : '❌'}{x.neg ? ' neg' : ''} · {x.intr ? `buzzed at word ${x.wi} of ${e.nw || w.length}` : 'buzzed after the full read'}{x.rel != null ? ` · ${tierOf(x.rel, !!x.intr, !!x.ok)}` : ''}{lag != null ? ` · ${lag < 0 ? '−' : '+'}${Math.abs(lag).toFixed(1)} s vs the earliest point` : ''}</div> })}
     {qd ? <div style={{ marginTop: 6 }}><b>Your rating</b> ({subName(qd.sub)}): {qd.e0.toFixed(3)} → {qd.e1.toFixed(3)} <b style={{ color: qd.e1 - qd.e0 >= 0 ? 'var(--ok)' : 'var(--bad)' }}>({sg(qd.e1 - qd.e0)})</b>
       {qd.tu && <div className="mu">Toss-up {sg(qd.tu.e1 - qd.tu.e0)}{qd.tu.sb ? ` (of which speed ${sg(qd.tu.sb)})` : ''}</div>}{qd.bn && <div className="mu">Bonus {sg(qd.bn.e1 - qd.bn.e0)}</div>}
-      {qd.a0 != null && qd.a1 != null && <div className="mu">Overall (weighted by confidence): {qd.a0.toFixed(2)} → {qd.a1.toFixed(2)} ({sg(qd.a1 - qd.a0, 2)})</div>}</div>
+      {qd.a0 != null && qd.a1 != null && <div className="mu">Overall (weighted by confidence): {qd.a0.toFixed(3)} → {qd.a1.toFixed(3)} ({sg(qd.a1 - qd.a0, 3)})</div>}</div>
       : <div className="mu" style={{ marginTop: 6 }}>No rating change for you on this question{e.ai ? '' : rated ? '' : ' (unrated question)'}.</div>}</div>
 }
 
@@ -194,7 +195,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
     const times = le ? readTimes(readText(le.tu, le.choices || null).text, wpm) : [], lag = tu?.intr && tu.wi && ei && times[tu.wi - 1] != null && times[ei - 1] != null ? +((times[tu.wi - 1] - times[ei - 1]) / 1000).toFixed(2) : undefined
     const bcs = le ? le.bc : null
     recQ.current[m.qn] = { ex: exRef.current[m.qn], sub: q.sub, topic: q.topic, d: rated ? q.d : null, ai: q.ai, src: q.ai ? 'AI Generated' : undefined, tu: q.tu, choices: le?.choices || null, ans: String(le?.ans ?? ''), given: tu?.k ?? null, ok: !!tu?.ok, neg: !!tu?.neg, noBuzz: !tu || undefined,
-      at: 0, frac: tu?.wi && nw ? +Math.min(1, tu.wi / nw).toFixed(3) : 1, tier: tu ? tierOf(tu.rel, tu.intr) : 'No buzz', rel: tu?.rel ?? 1, e0: tu ? tu.e0 : (step.bn?.e0 ?? first ?? 5), e1: tu ? tu.e1 : (step.bn?.e1 ?? last), speed: tu ? +tu.sb.toFixed(3) : 0, pts: tu?.ok ? 4 : 0, rated, hid: tu?.hid, wi: tu?.wi, ei, nq: m.nq || le?.nq, nw, mc: !!le?.choices, lag,
+      at: 0, frac: tu?.wi && nw ? +Math.min(1, tu.wi / nw).toFixed(3) : 1, tier: tu ? tierOf(tu.rel, tu.intr, !!tu.ok) : 'No buzz', rel: tu?.rel ?? 1, e0: tu ? tu.e0 : (step.bn?.e0 ?? first ?? 5), e1: tu ? tu.e1 : (step.bn?.e1 ?? last), speed: tu ? +tu.sb.toFixed(3) : 0, pts: tu?.ok ? 4 : 0, rated, hid: tu?.hid, wi: tu?.wi, ei, nq: m.nq || le?.nq, nw, mc: !!le?.choices, lag,
       ...(step.bn && le?.bn ? { bonus: { ok: step.bn.ok, given: step.bn.k, ba: String(le.ba ?? ''), bn: le.bn, choices: bcs, e0: step.bn.e0, e1: step.bn.e1, rated, hid: step.bn.hid } } : {}) } as QRec
     saveRec()
   }
@@ -294,7 +295,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
   // the three-column game screen is as tall as what is left of the window under the header
   useEffect(() => { const e = fitRef.current; if (e) e.style.setProperty('--top', Math.round(e.getBoundingClientRect().top + scrollY) + 'px') })
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0 }, [S?.qn, S?.st === 'bonus'])
-  if (!S) return <><div className="row"><button onClick={exit}>← Leave</button></div><div className="card mu">{err || 'Connecting…'}</div></>
+  if (!S) return <><div className="row toprow"><button onClick={exit}>← Leave</button></div><div className="card mu">{err || 'Connecting…'}</div></>
   const pl: any[] = S.players, my = pl.find(p => p.id === me), seat: string | null = my?.seat || null, mt = seat?.[0], isCap = !!seat?.endsWith('-C'), isHost = S.host === me
   const NM: Record<string, string> = S.names || { A: 'Team A', B: 'Team B' }, np: number = S.np || 2, eloOf = (n: string) => pl.find(p => p.name === n)?.elo
   const running = ['read', 'win', 'ans', 'bgap', 'bonus'].includes(S.st) && !S.paused
@@ -446,6 +447,7 @@ function Room({ restore, code, name, duel, getP, mutate, exit, hidden = false, m
       {([['sizeA', `${NM.A} size`, [1, 2, 3, 4, 5].map(v => [v, '' + v])], ['sizeB', `${NM.B} size`, [1, 2, 3, 4, 5].map(v => [v, '' + v])], ['np', 'Game is played in', PERIOD_OPTS], ['perMin', 'Minutes per period', PERIOD_MIN.map(v => [v, '' + v])], ['wpm', 'Words/min', [100, 130, 160, 190, 220, 260].map(v => [v, '' + v])]] as [string, string, [number, string][]][]).map(([k, l, o]) => <label key={k} className="mu">{l}<select style={{ width: '100%' }} value={S.cfg[k]} onChange={e => cfg(k, +e.target.value)}>{o.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>)}</div></div>}
     {S.phase === 'lobby' && !isHost && <div className="card mu">{S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm (set by the host).</div>}
     {S.phase === 'lobby' && startCard}
+    {S.phase === 'lobby' && <button onClick={() => { const u = `${location.origin}${location.pathname}?room=${code.toUpperCase()}`; navigator.clipboard?.writeText(u).then(() => toast('Invite link copied.'), () => toast(u)) }}>Copy invite link</button>}
     {user && S.phase === 'lobby' && <Invite code={code} />}
     {over && questionArea}
   </div><div>
@@ -488,7 +490,7 @@ const perfRating = (rs: { d: number; s: number; w?: number }[]): number | null =
   if (!rs.length) return null
   const all: { d: number; s: number; w?: number }[] = [...rs, { d: 5, s: .5 }, { d: 5, s: .5 }], tot = all.reduce((a, x) => a + x.s * (x.w ?? 1), 0); let lo = 0, hi = 10
   for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (all.reduce((a, x) => a + expected(mid, x.d) * (x.w ?? 1), 0) < tot) lo = mid; else hi = mid }
-  return +((lo + hi) / 2).toFixed(2)
+  return +((lo + hi) / 2).toFixed(3)
 }
 /** What a team's silence says, used only for a subject it has not answered in: a dead toss-up counts as a partial miss (heard in full, nobody got it);
  *  one the other team took counts as a smaller miss, and less the earlier they buzzed, since this team got less of a chance. */
@@ -520,19 +522,22 @@ function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, 
   for (const p of S.players || []) if (p.seat && !by.has(p.id)) by.set(p.id, { name: p.name, team: p.seat[0], rs: [] })
   const subs = ALL_SUBJECTS.map(x => x[0] as string)
   /** Overall = the subjects' performance ratings averaged with each weighted by how confident it is (more answers = more weight). */
-  const overall = (rs: R[]): number | null => { let sw = 0, sv = 0; for (const x of subs) { const l = rs.filter(r => r.sub === x), v = perfRating(l); if (v != null) { const w = confW(l.length); sw += w; sv += w * v } } return sw ? +(sv / sw).toFixed(2) : null }
-  const cell = (rs: R[], sub?: string) => { const l = sub ? rs.filter(r => r.sub === sub) : rs, v = sub ? perfRating(l) : overall(rs); return <td title={l.length ? `${l.length} answered${sub ? '' : ' · weighted by how confident each subject’s rating is'}` : 'no answers yet'}>{v == null ? '—' : sub ? v.toFixed(1) : <b>{v.toFixed(2)}</b>}</td> }
+  const overall = (rs: R[]): number | null => { let sw = 0, sv = 0; for (const x of subs) { const l = rs.filter(r => r.sub === x), v = perfRating(l); if (v != null) { const w = confW(l.length); sw += w; sv += w * v } } return sw ? +(sv / sw).toFixed(3) : null }
+  const cell = (rs: R[], sub?: string) => { const l = sub ? rs.filter(r => r.sub === sub) : rs, v = sub ? perfRating(l) : overall(rs); return <td title={l.length ? `${l.length} answered${sub ? '' : ' · weighted by how confident each subject’s rating is'}` : 'no answers yet'}>{v == null ? '—' : sub ? v.toFixed(3) : <b>{v.toFixed(3)}</b>}</td> }
   const teamSubs = (rs: R[], T: string) => subs.map(x => ({ x, ...teamRating(rs.filter(r => r.sub === x), log, T, x) }))
   const teamCells = (rs: R[], T: string) => {
     const l = teamSubs(rs, T); let sw = 0, sv = 0
     for (const t of l) if (t.v != null) { const w = confW(t.n); sw += w; sv += w * t.v }
-    return <><td title="weighted by how much evidence each subject has">{sw ? <b>{(sv / sw).toFixed(2)}</b> : '—'}</td>{l.map(t => <td key={t.x} title={t.v == null ? 'no questions yet' : t.est ? '' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(1)}</td>)}</>
+    return <><td title="weighted by how much evidence each subject has">{sw ? <b>{(sv / sw).toFixed(3)}</b> : '—'}</td>{l.map(t => <td key={t.x} title={t.v == null ? 'no questions yet' : t.est ? '' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(3)}</td>)}</>
   }
+  /** Who should own each subject: the teammate with the best rating in it, counting only those with at least 3 answers there, and only where there is someone to compare with on the team. */
+  const lineup = (players: { name: string; rs: R[] }[]) => players.length < 2 ? [] : subs.flatMap(sub => { const best = players.map(p => { const l = p.rs.filter(r => r.sub === sub); return { name: p.name, v: l.length >= 3 ? perfRating(l) : null } }).filter(p => p.v != null).sort((a, b) => b.v! - a.v!)[0]; return best ? [{ sub, name: best.name }] : [] })
   if (!by.size) return <div className="card mu">Performance ratings appear after the first answers.</div>
   return <div className="card sbt2 perf"><table><thead><tr><th>Performance</th><th title="Overall">All</th>{subs.map(x => <th key={x} title={subName(x as any)}>{ab[x].slice(0, 3)}</th>)}</tr></thead>
     {(['A', 'B'] as const).map(T => { const rows = [...by.entries()].filter(([, v]) => v.team === T), all = rows.flatMap(([, v]) => v.rs); return <tbody key={T} className={'t' + T}><tr className="th"><td><b>{NM[T]}</b></td>{teamCells(all, T)}</tr>
       {rows.map(([id, v]) => <tr key={id} className={id === me ? 'me' : ''}><td>{v.name}{id === me ? <span className="mu"> (you)</span> : ''}</td>{cell(v.rs)}{subs.map(x => cell(v.rs, x))}</tr>)}</tbody> })}</table>
-    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale from this match only: how a player’s answers compare with the difficulty of the questions they answered. Updates after every question. For a subject a team hasn’t buzzed in yet, its value comes from dead questions and the other team’s buzzes.</div></div>
+    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale from this match only: how a player’s answers compare with the difficulty of the questions they answered. Updates after every question. For a subject a team hasn’t buzzed in yet, its value comes from dead questions and the other team’s buzzes.</div>
+    {(['A', 'B'] as const).map(T => { const l = lineup([...by.values()].filter(v => v.team === T)); return l.length ? <div key={T} style={{ padding: '0 10px 6px', fontSize: 12.5 }}><b>{NM[T]} suggested lineup:</b> {l.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}</div> : null })}</div>
 }
 /** Each team's performance rating per subject in this match so far, as a hexagon. */
 function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) {
@@ -557,6 +562,7 @@ export function SubjectTable({ log, NM }: { log: any[]; NM: Record<string, strin
   return <div className="card sbt2"><table><thead><tr><th>Subject</th><th title={`${NM.A} toss-ups`} style={{ color: 'var(--ta)' }}>A TU</th><th title={`${NM.B} toss-ups`} style={{ color: 'var(--tb)' }}>B TU</th><th title="Bonus points A / B">Bonus</th><th title={`${NM.A} negs`} style={{ color: 'var(--ta)' }}>A negs</th><th title={`${NM.B} negs`} style={{ color: 'var(--tb)' }}>B negs</th><th title="Toss-ups nobody got">Dead</th></tr></thead><tbody>{rows.map(([s, o]) => <tr key={s}><td>{subName(s)}</td><td>{o.A}</td><td>{o.B}</td><td>{o.bA}/{o.bB}</td><td>{o.nA}</td><td>{o.nB}</td><td>{o.dead}</td></tr>)}</tbody></table></div>
 }
 /** Every question played so far, with rulings, challenges, points and a report button. */
+function ReviewButton({ tu }: { tu: string }) { const [done, setDone] = useState(false); return <button disabled={done} onClick={() => { addToReview(tu); setDone(true) }}>{done ? '✓ On your review list' : 'Add to my review list'}</button> }
 function LogPage({ log, NM, np, S, reportQ, rptBusy, qd, wpm }: { log: any[]; NM: Record<string, string>; np: number; S: any; reportQ: (qn: number, w: 'tu' | 'bn', tu: string) => void; rptBusy: (qn: number, w: 'tu' | 'bn') => boolean; qd: Record<number, any>; wpm: number }) {
   if (!log.length) return <div className="card mu">No questions have finished yet. Each question appears here once its answer is revealed.</div>
   return <div>{[...log].reverse().map(e => { const w = e.ev.find((x: any) => x.kind === 'tu' && x.ok), tuPts = (e.tuD?.A || 0) + (e.tuD?.B || 0), bn = e.ev.find((x: any) => x.kind === 'bn')
@@ -567,7 +573,7 @@ function LogPage({ log, NM, np, S, reportQ, rptBusy, qd, wpm }: { log: any[]; NM
         <div className="mu">{bn ? <>{bn.ok ? '✅' : '❌'} {bn.name} answered {bn.k ? <Tex s={e.bc && e.bc[bn.k] ? `${bn.k}) ${e.bc[bn.k]}` : String(bn.k)} /> : null}{bn.ch ? ` · challenge ${bn.ch}` : ''}</> : e.bto ? '⏰ Time ran out' : ''} {e.bnD?.A || e.bnD?.B ? ` · +${e.bnD.A} / +${e.bnD.B}` : ''}</div></div>}
       {e.ex && <div className="card ex" style={{ marginTop: 8 }}><b>AI explanation</b><div style={{ marginTop: 4 }}><ExView text={e.ex} /></div></div>}
       <QInfo e={e} qd={qd[e.qn]} wpm={wpm} NM={NM} />
-      <div className="row" style={{ marginTop: 8 }}><button disabled={rptBusy(e.qn, 'tu')} onClick={() => reportQ(e.qn, 'tu', e.tu)}>{rptBusy(e.qn, 'tu') ? '🚩 Reported' : '🚩 Report toss-up'}</button>{e.bn && w && <button disabled={rptBusy(e.qn, 'bn')} onClick={() => reportQ(e.qn, 'bn', e.tu)}>{rptBusy(e.qn, 'bn') ? '🚩 Reported' : '🚩 Report bonus'}</button>}</div></details> })}</div>
+      <div className="row" style={{ marginTop: 8 }}><ReviewButton tu={e.tu} /><button disabled={rptBusy(e.qn, 'tu')} onClick={() => reportQ(e.qn, 'tu', e.tu)}>{rptBusy(e.qn, 'tu') ? '🚩 Reported' : '🚩 Report toss-up'}</button>{e.bn && w && <button disabled={rptBusy(e.qn, 'bn')} onClick={() => reportQ(e.qn, 'bn', e.tu)}>{rptBusy(e.qn, 'bn') ? '🚩 Reported' : '🚩 Report bonus'}</button>}</div></details> })}</div>
 }
 /** Everything about the finished match in one place. */
 function Recap({ chat, S, NM, np, log, rd, overall, isHost, send, exit, me }: { chat: any[]; me: string; S: any; NM: Record<string, string>; np: number; log: any[]; rd: Record<string, { from: number; to: number; n: number }>; overall: { from: number; to: number } | null; isHost: boolean; send: (m: any) => void; exit: () => void }) {
@@ -595,9 +601,18 @@ function Recap({ chat, S, NM, np, log, rd, overall, isHost, send, exit, me }: { 
       {playerRecap(S, NM, seated)}
       <SaveRecording S={S} NM={NM} np={np} log={log} chat={chat} />
       <div className="card"><b>Your rating changes</b>{rows.length ? <>{rows.map(([s, v]) => <div key={s} className="row" style={{ margin: '4px 0' }}><span>{subName(s)} <span className="mu">({v.n} Q)</span></span><span>{v.from.toFixed(3)} → <b>{v.to.toFixed(3)}</b> <span style={{ color: v.to - v.from >= 0 ? 'var(--ok)' : 'var(--no, #d64545)' }}>({v.to - v.from >= 0 ? '+' : ''}{(v.to - v.from).toFixed(3)})</span></span></div>)}<div className="mu">Overall rating (weighted by confidence): {(overall?.from ?? avg('from')).toFixed(2)} → <b>{(overall?.to ?? avg('to')).toFixed(2)}</b></div><div className="mu">This match was saved to your History and Statistics.</div></> : <div className="mu">You didn’t play any rated toss-ups or bonuses this game, so your ratings didn’t change.</div>}</div>
+      <WorkOnNext log={log} me={me} />
       {ch.length > 0 && <div className="card mu">⚖ {ch.length} challenge{ch.length > 1 ? 's' : ''}: initial ruling overturned {sus} time{sus === 1 ? '' : 's'}, upheld {den}.</div>}
       <div className="card"><div className="row">{isHost ? <button className="p" onClick={() => send({ t: 'again' })}>Play again (back to the lobby)</button> : <span className="mu">The host can start another game.</span>}<button onClick={exit}>Leave room</button></div></div>
     </div></div></div>
+}
+/** Your own misses from this match, ready to send to the review list. */
+function WorkOnNext({ log, me }: { log: any[]; me: string }) {
+  const [added, setAdded] = useState(false)
+  const mine = log.filter(e => e.ev.some((x: any) => x.kind === 'tu' && x.pid === me && !x.ok)), negs = log.filter(e => e.ev.some((x: any) => x.kind === 'tu' && x.pid === me && x.neg)).length
+  if (!mine.length) return null
+  return <div className="card"><b>Work on next</b><div style={{ margin: '6px 0' }}>{negs ? `${negs} of your ${mine.length} miss${mine.length > 1 ? 'es were negs' : ' was a neg'}. Wait for the clue that rules out the other answers.` : `You missed ${mine.length} toss-up${mine.length > 1 ? 's' : ''}: ${[...new Set(mine.map(e => subName(e.sub)))].join(', ')}.`}</div>
+    <button disabled={added} onClick={() => { mine.forEach(e => addToReview(e.tu)); setAdded(true) }}>{added ? '✓ Added. Find them under Review on Today.' : 'Add my misses to review'}</button></div>
 }
 function playerRecap(S: any, NM: Record<string, string>, seated: any[]) {
   return <div className="card sbt2"><table><thead><tr><th>Player</th><th>TU</th><th>Neg</th><th>Pts</th></tr></thead>{(['A', 'B'] as const).map(T => <tbody key={T} className={'t' + T}><tr className="th"><td colSpan={3}><b>{NM[T]}</b></td><td className="tot">{S.score[T]}</td></tr>{seated.filter(p => p.seat[0] === T).map(p => <tr key={p.id}><td><span className="seat">{p.seat.endsWith('-C') ? 'C' : p.seat.slice(2)}</span>{p.name} <EloTag v={p.elo} /></td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td><td>{S.ps[p.id]?.pts || 0}</td></tr>)}</tbody>)}</table></div>

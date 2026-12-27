@@ -127,7 +127,7 @@ export function ModUsers() {
     {err && <div className="card no">{err}</div>}
     <div className="scroll" style={{ maxHeight: 460 }}>{list.map(r => <div key={r.name} className="row" style={{ margin: '6px 0', alignItems: 'center' }}>
       <div style={{ flex: 3, minWidth: 160 }}><span style={{ color: r.online ? 'var(--ok)' : 'var(--mu)' }} title={r.online ? 'Active now' : 'Not active'}>●</span> <b>@{r.name}</b><ModBadge name={r.name} />{r.off && <span className="pill" style={{ marginLeft: 6 }}>deactivated</span>}
-        <div className="mu" style={{ fontSize: 12.5 }}>joined {ago(r.created)} · last seen {r.online ? 'now' : ago(r.seen)} · {r.rated} rated subject{r.rated === 1 ? '' : 's'}{r.avg != null ? ` (avg ${r.avg.toFixed(2)})` : ''} · {r.sessions} session{r.sessions === 1 ? '' : 's'}</div></div>
+        <div className="mu" style={{ fontSize: 12.5 }}>joined {ago(r.created)} · last seen {r.online ? 'now' : ago(r.seen)} · {r.rated} rated subject{r.rated === 1 ? '' : 's'}{r.avg != null ? ` (avg ${r.avg.toFixed(3)})` : ''} · {r.sessions} session{r.sessions === 1 ? '' : 's'}</div></div>
       <button disabled={busy === r.name || r.owner} title={r.owner ? 'Set in the server settings' : ''} onClick={() => off(r)}>{r.off ? 'Reactivate' : 'Deactivate'}</button>
       <button className="no" disabled={busy === r.name || r.owner} onClick={() => del(r)}>Delete</button></div>)}
       {rows && !list.length && <div className="mu">No accounts match.</div>}</div>

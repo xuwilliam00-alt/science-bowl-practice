@@ -7,7 +7,7 @@ const M: Record<MemeKind, [string, string][]> = {
   interrupt: [['🔔', 'Interrupted AND correct. Main character energy.'], ['🎯', 'Sniped it mid-sentence.'], ['🔥', 'Cooking! Interrupt secured.']],
 }
 let push: (m: { e: string; t: string }) => void = () => {}, tmr: any
-export const memesOn = () => lsGet('bl-memes') !== 'off'
+export const memesOn = () => lsGet('bl-memes') !== 'off' // on unless turned off
 export const setMemes = (on: boolean) => lsSet('bl-memes', on ? 'on' : 'off')
 /** Shows a short reaction pop-up (emoji + caption) if memes are enabled in Settings. */
 export function meme(kind: MemeKind, who?: string) { if (!memesOn()) return; const [e, t] = M[kind][Math.floor(Math.random() * M[kind].length)]; push({ e, t: (who ? who + ': ' : '') + t }) }

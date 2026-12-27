@@ -2,7 +2,7 @@ import { QuestionEditor } from './qedit'
 import { useEffect, useState } from 'react'
 import { metaFromName, qMeta, type Meta, sourceGroup, sourceMatches } from './engine'
 import { loadReport, store, isMod } from './platform'
-import { qkey, qtypeLabel, qtypeOf } from './read'
+import { stemOnly, qkey, qtypeLabel, qtypeOf } from './read'
 import { Tex } from './tex'
 import { isMisc, subName, type Question } from './types'
 
@@ -58,12 +58,12 @@ function QCard({ r, play }: { r: Row; play: (o: any) => void }) {
     <span className={'fmt ' + (qtypeOf(q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(q)}</span><span className="pill">{isMisc(q) ? 'Miscellaneous' : subName(q.sub)}</span>{isMisc(q) && <span className="pill" title="The category the packet gave this question">category: {(q as any).origSub ? String((q as any).origSub).toLowerCase().replace(/^./, c => c.toUpperCase()) : subName(q.sub)}</span>}<span className="pill">{q.bn ? 'toss-up difficulty' : 'difficulty'} {diffText(q)}</span>{q.bn && !isMisc(q) && (typeof q.bd === 'number' ? <span className="pill" title="Bonus difficulty">bonus difficulty {q.bd.toFixed(3)}</span> : <span className="pill" title="This bonus has no rating of its own yet (Moderator tools > Scan & rate > Rate bonuses)">bonus not rated</span>)}<span className="pill">{q.choices ? 'Multiple choice' : q.items ? 'Short answer · listed items' : 'Short answer'}</span>
     <span className="pill">{sourceGroup(m.src)}</span>{(m.year || m.set) && <span className="pill">{ys(m)}</span>}{m.rnd && <span className="pill">{m.rnd}</span>}
     {q.gs && <span className="pill">GS</span>}{q.ai && <span className="pill">🤖 AI</span>}<span className="pill" title="Topic">{q.topic}</span></div>
-    <div className="q" style={{ minHeight: 0 }}><Tex s={q.tu} /></div>
+    <div className="q" style={{ minHeight: 0 }}><Tex s={stemOnly(q.tu, q.choices)} /></div>
     {moderator && q.fl?.length ? <div className="mu" style={{ marginTop: 6 }}>{q.fl.map((f, i) => <div key={i}>{f.k === 'math' ? '⚠ Possible math error' : f.k === 'format' ? 'Formatting fixed' : f.k === 'transcription' ? 'Transcription' : 'Scan quality'}: {f.n}</div>)}</div> : null}
     {q.choices && <div style={{ marginTop: 4 }}>{Object.entries(q.choices).map(([k, v]) => <div key={k}>{k}) <Tex s={v} /></div>)}</div>}
     <details style={{ marginTop: 8 }}><summary style={{ cursor: 'pointer' }} className="mu">Show answer{q.bn ? ' and bonus' : ''}</summary>
       <div style={{ marginTop: 6 }}>Answer: <b><Tex s={q.choices ? `${q.ans}) ${q.choices[q.ans]}` : q.ans} /></b>{q.ax?.length ? <div className="mu">Also accept: <Tex s={q.ax.join('; ')} /></div> : null}{q.nx?.length ? <div className="mu">Do not accept: <Tex s={q.nx.join('; ')} /></div> : null}</div>
-      {q.bn && <div style={{ marginTop: 8 }}><div className="mu">Bonus</div><Tex s={q.bn} />{bch && <div>{Object.entries(bch).map(([k, v]) => <div key={k}>{k}) <Tex s={v} /></div>)}</div>}<div>Answer: <b><Tex s={bch ? `${q.ba}) ${bch[q.ba!]}` : String(q.ba)} /></b></div></div>}</details>{moderator && !isMisc(q) && <div style={{ marginTop: 8 }}>{edit ? <QuestionEditor q={q} onClose={() => setEdit(false)} onSaved={n => { Object.assign(q, n); setTick(t => t + 1) }} /> : <button onClick={() => setEdit(true)}>🛡 Edit question</button>}</div>}
+      {q.bn && <div style={{ marginTop: 8 }}><div className="mu">Bonus</div><Tex s={stemOnly(q.bn, bch)} />{bch && <div>{Object.entries(bch).map(([k, v]) => <div key={k}>{k}) <Tex s={v} /></div>)}</div>}<div>Answer: <b><Tex s={bch ? `${q.ba}) ${bch[q.ba!]}` : String(q.ba)} /></b></div></div>}</details>{moderator && !isMisc(q) && <div style={{ marginTop: 8 }}>{edit ? <QuestionEditor q={q} onClose={() => setEdit(false)} onSaved={n => { Object.assign(q, n); setTick(t => t + 1) }} /> : <button onClick={() => setEdit(true)}>🛡 Edit question</button>}</div>}
     {!isMisc(q) && <div className="row" style={{ marginTop: 8 }}><button onClick={() => play({ kind: 'prac', pool: [q] })}>Play just this question</button></div>}</div>
 }
 

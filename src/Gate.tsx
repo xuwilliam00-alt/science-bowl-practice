@@ -63,6 +63,9 @@ export default function Gate({ children }: { children: ReactNode }) {
     return () => { dead = true; if (t) clearTimeout(t); window.removeEventListener('bl-code-lost', lost) }
   }, [siteOk])
 
+  // A copy with no password and no server has nothing to check against, so it opens straight away.
+  if (!GATE.hash && !API) return <>{children}</>
+
   // Step 1: Always require the access code first before showing the sign-in screen
   if (!siteOk) {
     const submitSite = async (e: React.FormEvent) => {

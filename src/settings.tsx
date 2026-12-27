@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_SEEDS, GEMINI_MODELS, MAX_GEMINI, MAX_GROQ, MODEL, THEMES, aiGet, aiSub, contrast, customGet, deriveVars, keysGet, registerKey, resolveMode, saveCustom, saveSlot, saveTheme, setSlotModel, slotInfo, testAI, testSlot, themeGet, themeSub, usesProxy, type CustomTheme, type Mode, type Seed, type SlotId } from './platform'
 import { askText, confirmBox, tell } from './dialog'
 import { memesOn, setMemes } from './memes'
+import { OfflinePack } from './offline'
 import { subName, type Profile } from './types'
 
 const short = (s: string) => subName(s).replace('Chemistry', 'Chem').replace('Earth & Space', 'Earth')
@@ -95,7 +96,7 @@ function Editor({ start, done }: { start: CustomTheme | null; done: () => void }
 }
 
 /** The Settings sheet: practice, bot, appearance and AI connection in one place. */
-export function Settings({ P, mutate, placed, close }: { P: Profile; mutate: (f: (P: Profile) => void) => void; placed: string[]; close: () => void }) {
+export function Settings({ P, mutate, placed, close, moderator }: { P: Profile; mutate: (f: (P: Profile) => void) => void; placed: string[]; close: () => void; moderator?: () => void }) {
   const t = useTheme(), cs = useCustom(), [view, setView] = useState<'main' | 'themes'>('main'), [memes, setMemesS] = useState(memesOn())
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') view === 'themes' ? setView('main') : close() }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [view])
   const set = (k: string, v: any) => mutate(c => { (c.p as any)[k] = v })
@@ -120,5 +121,6 @@ export function Settings({ P, mutate, placed, close }: { P: Profile; mutate: (f:
           <div className="mu" style={{ margin: '6px 0 10px' }}>{t.mode === 'auto' ? 'Auto follows your device’s light or dark setting.' : `Always ${t.mode}.`}</div>
           <button className="rowbtn" onClick={() => setView('themes')}><Swatch id={t.pal} /><span className="grow"><b>Theme</b><span className="mu">{themeName}</span></span><span className="mu">Change or add</span><span className="chev" aria-hidden="true">›</span></button>
           <label className="chk" style={{ marginTop: 12 }}><input type="checkbox" checked={memes} onChange={e => { setMemesS(e.target.checked); setMemes(e.target.checked) }} />Show memes (neg and fast-buzz reactions)</label></div>
-        <div className="sec"><span className="mu lbl">AI connection</span><AiStatusCard /></div></>}</div></div></div>
+        <OfflinePack />
+        <div className="sec"><span className="mu lbl">AI connection</span><AiStatusCard /></div>{moderator && <div className="sec"><span className="mu lbl">Moderation</span><button onClick={moderator}>Moderator tools</button></div>}</>}</div></div></div>
 }

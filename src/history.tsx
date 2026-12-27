@@ -49,7 +49,7 @@ export function History({ user, exit }: { user: string; exit: () => void }) {
   if (g) return <GameDetail g={g} open={setQi} back={() => setGi(null)} />
   const all = games.flatMap(x => x.qs), filtered=all.filter(q=>filter==='all'||q.sub===filter), t = stats(filtered)
   const clear = async () => { if (await confirmBox('Delete all history?', 'This removes every saved game from this browser. Your ratings are not changed.', 'Delete history')) { clearHist(user); setGames([]); toast('History cleared.') } }
-  return <><div className="row"><button className="homeback" onClick={exit}>← Home</button><button onClick={clear} disabled={!games.length}>Clear history</button></div><h1>Your history</h1>
+  return <><div className="pagehead"><button className="homeback" onClick={exit}>← Home</button><h1>Your history</h1><button onClick={clear} disabled={!games.length}>Clear history</button></div>
     <div className="mu">Every game you’ve played in this browser, including placement tests. Click a game to see its questions, and a question to see exactly how it affected your rating.</div><div className="card"><label>Filter statistics by subject <select value={filter} onChange={e=>setFilter(e.target.value)}>{SUBJECTS.map(s=><option value={s} key={s}>{s==='all'?'All subjects':subName(s)}</option>)}</select></label></div>
     {games.length > 0 && <div className="rgrid" style={{ margin: '12px 0' }}><Stat k="Games" v={String(games.length)} /><Stat k="Questions" v={String(t.n)} /><Stat k="Accuracy" v={t.n ? pc(t.ok / t.n) : '–'} /><Stat k="Negs" v={String(t.neg)} /><Stat k="Average buzz point" v={t.avg === null ? '–' : pc(t.avg) + ' in'} /><Stat k="Fastest buzz" v={t.fast === null ? '–' : t.fast.toFixed(1) + ' s'} /><Stat k="Early buzzes (before 50%)" v={String(t.early)} /><Stat k="Bonus conversion" v={t.bonusN?pc(t.bonusOk/t.bonusN):'–'} /></div>}
     {filtered.length > 0 && <><LagTable qs={filtered} /></>}
@@ -64,7 +64,7 @@ export function History({ user, exit }: { user: string; exit: () => void }) {
 
 function GameDetail({ g, open, back }: { g: GameRec; open: (i: number) => void; back: () => void }) {
   const s = stats(g.qs), place = g.mode === 'place'
-  return <><div className="row"><button onClick={back}>← All games</button></div><h1>{g.label}</h1><div className="mu">{when(g.ts)} · {g.subs.map(subName).join(', ')}</div>
+  return <><div className="row toprow"><button onClick={back}>← All games</button></div><h1>{g.label}</h1><div className="mu">{when(g.ts)} · {g.subs.map(subName).join(', ')}</div>
     <div className="rgrid" style={{ margin: '12px 0' }}><Stat k="Correct" v={`${s.ok}/${s.n}`} /><Stat k="Negs" v={String(s.neg)} /><Stat k="“I don’t know”" v={String(s.idk)} /><Stat k="No buzz" v={String(s.none)} /><Stat k="Average buzz point" v={s.avg === null ? '–' : pc(s.avg) + ' in'} /><Stat k="Fastest buzz" v={s.fast === null ? '–' : s.fast.toFixed(1) + ' s'} />
       {place ? <Stat k="Final placement" v={g.end ? g.end.r.toFixed(3) : 'unfinished'} /> : <><Stat k="Points" v={String(s.pts)} /><Stat k="Rating change" v={sgn(s.net)} /></>}</div>
     {place && g.end && g.end.est !== undefined && Math.abs(g.end.est - g.end.r) > .0005 && <div className="mu">This test alone estimated {g.end.est.toFixed(3)}; blended with your earlier rating{g.end.start !== undefined ? ` (${g.end.start.toFixed(3)})` : ''} that makes {g.end.r.toFixed(3)}.</div>}{place && g.end && <div className="mu">{levelName(g.end.r)} · likely range {Math.max(0, g.end.r - g.end.sd * 1.5).toFixed(3)}–{Math.min(10, g.end.r + g.end.sd * 1.5).toFixed(3)}</div>}
@@ -80,7 +80,7 @@ function GameDetail({ g, open, back }: { g: GameRec; open: (i: number) => void; 
 function QDetail({ g, i, back }: { g: GameRec; i: number; back: () => void }) {
   const q = g.qs[i], d = q.e1 - q.e0, b = q.bonus, place = g.mode === 'place', rt = readText(q.tu, q.choices || null)
   const choice = (k: string, v: string, mine: string | null) => <div key={k} className={k === q.ans ? 'ok' : k === mine ? 'no' : ''} style={{ padding: '3px 0' }}>{k}) <Tex s={v} />{k === q.ans ? '  ✓ correct answer' : k === mine ? '  ← your answer' : ''}</div>
-  return <><div className="row"><button onClick={back}>← Back to game</button></div><h1>Question {i + 1}</h1>
+  return <><div className="row toprow"><button onClick={back}>← Back to game</button></div><h1>Question {i + 1}</h1>
     <div className="mu"><span className="pill">{subName(q.sub)}</span><span className="pill">{q.topic}</span><span className="pill">{q.d == null ? 'unrated' : 'difficulty ' + q.d.toFixed(3)}</span>{q.src && <span className="pill">{q.src}</span>}{q.ai && <span className="pill">🤖 AI-written</span>}</div>
     <div className="home" style={{ marginTop: 10 }}><div>
       <div className="card">{q.ei !== undefined ? <Marked mk={{ words: rt.words, starts: rt.starts, nq: q.nq ?? rt.nq, buzz: q.wi ?? null, ok: q.ok, early: q.ei }} /> : <div className="q"><Tex s={q.tu} /></div>}</div>

@@ -26,7 +26,10 @@ import { KindBanner, ModBadge } from './badge'
 import { invite, acceptDuel, accGet, listHidden, available, isModAccount, dismissInvite, friendAction, getProfile, putProfile, refreshAccess, scheduleSave, sendReport, setServerProfileHandler, signIn, signOut, social, useUser, verify, myUpheld, ackUpheld, type Friend, type Social } from './account'
 import { pdfText } from './pdf'
 import { TypedBox } from './typed'
-import { Today, PlaySetup, missed, mainsOf } from './home'
+import { MatchRecap } from './recap'
+import { Insights } from './progress'
+import { tossupsOnly } from './training'
+import { Today, PlaySetup, addToReview, mainsOf } from './home'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
 type Scr = { k: 'play' | 'progress' | 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
@@ -83,7 +86,7 @@ export default function App() {
   const home = () => setScr({ k: 'home' })
   // The online room stays connected in the background while you look at settings, stats and so on (see the Ongoing team match button).
   const [teamOn, setTeamOn] = useState(false), [roomCode, setRoomCode] = useState<string | null>(null), [teamKey, setTeamKey] = useState(0), autoRef = useRef<string | undefined>(), duelRef = useRef<'A' | 'B' | undefined>()
-  useEffect(() => { const r = activeRoom(); if (r) openTeam(r) }, []) // refreshed while in an online room: rejoin it (the server holds your seat)
+  useEffect(() => { const link = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); if (link) window.history.replaceState(null, '', location.pathname); const r = link || activeRoom(); if (r) openTeam(r) }, []) // refreshed while in an online room: rejoin it (the server holds your seat)
   const openTeam = (code?: string, duel?: 'A' | 'B') => { duelRef.current = duel; if (code) { autoRef.current = code; setTeamKey(k => k + 1) } setTeamOn(true); setScr({ k: 'team', code }) }
   const gk = useRef(0), bgMatch = useRef<Match | null>(null); const play = (o: Omit<Opts, 'getP' | 'mutate'>) => { gk.current++; bgMatch.current = (o.kind === 'bot' || o.kind === 'prac') ? new Match({ ...o, getP: () => ref.current, mutate, saveGame: g => addGame(user || '', g) }) : null; setScr({ k: 'game', o }) }
   const weak = () => { const t = tops(P); if (!t.length) return void tell('Not enough data yet', 'Play a few more questions first so I can find your weak spots.'); const [s, ...n] = t[0].k.split(':'); play({ kind: 'prac', fix: s as Sub, tp: n.join(':') }) }
@@ -101,7 +104,7 @@ export default function App() {
     social().then(setSoc).catch(() => {})
   }
   const teamEl = teamOn ? <div key="team" style={{ display: scr.k === 'team' ? 'block' : 'none' }}><TeamGame key={teamKey} P={P} user={user} auto={autoRef.current} duel={duelRef.current} getP={() => ref.current} mutate={mutate} exit={() => { setTeamOn(false); setRoomCode(null); home() }} hidden={scr.k !== 'team'} minimize={home} restore={() => setScr({ k: 'team' })} onRoom={setRoomCode} saveGame={g => addGame(user || '', g)} /></div> : null
-  if (scr.k === 'game') return <><Game key={gk.current} o={{ ...scr.o, getP: () => ref.current, mutate, saveGame: g => addGame(user || '', g) }} exit={home} existing={bgMatch.current} />{teamEl}</>
+  if (scr.k === 'game') return <><Game key={gk.current} o={{ ...scr.o, getP: () => ref.current, mutate, saveGame: g => addGame(user || '', g) }} exit={home} existing={bgMatch.current} again={play} />{teamEl}</>
   const pct = job.files ? Math.round(job.filesDone / job.files * 100) : 0, rc = (...s: string[]) => job.rows.filter(r => s.includes(r.state)).length
   const banner = job.running ? <div className="card"><div className="row"><div className="mu" style={{ flex: 4 }}>Scanning {job.files} file(s) in the background: <b>{rc('done', 'partial', 'failed', 'skipped')} finished</b> · {rc('reading', 'scanning')} in progress · {rc('queued')} waiting{job.failed ? ` · ⚠ ${job.failed} failed` : ''} · {job.added} questions found. Keep this tab open; you can keep using the app.</div><button onClick={cancelScan}>Stop</button></div>{job.pauseUntil > Date.now() && <div className="mu" style={{ margin: '6px 0' }}>⏸ Gemini’s rate limit was hit, so scanning is paused. It unpauses by itself in <b><Countdown until={job.pauseUntil} /></b>.</div>}<div className="bar" style={{ marginTop: 6 }}><i style={{ width: pct + '%' }} /></div></div>
     : job.finished ? <div className="card ok"><b>✓ {job.msg}</b> <button style={{ marginLeft: 8 }} onClick={dismissJob}>Dismiss</button></div> : null
@@ -119,21 +122,21 @@ export default function App() {
       {live && <button className="resume" onClick={() => { const bm = bgMatch.current!; gk.current++; setScr({ k: 'game', o: bm.o as any }) }}>▶ Resume match</button>}
       <div className="grow" />
       <GuestClock />
-      {nav('mod', 'Moderator tools', () => setScr({ k: 'upload' }))}
+      {mod && nav('mod', 'Moderator tools', () => setScr({ k: 'upload' }))}
       <button onClick={() => setShowSet(true)}><Icon n="gear" />Settings</button>
       {user ? <><span className="who mu">@{user}<ModBadge name={user} /></span><button onClick={() => signOut()}>Sign out</button></> : available ? <button onClick={() => setScr({ k: 'acct' })}>Sign in to sync</button> : null}
       <ModeToggle />
     </nav>
     <main>{banner}{rrBanner}{roomBar}{el}{teamEl}</main>
-    {showSet && <Settings P={P} mutate={mutate} placed={store.subjects().filter(s => P.diag[s])} close={() => setShowSet(false)} />}
+    {showSet && <Settings moderator={() => { setShowSet(false); setScr({ k: 'upload' }) }} P={P} mutate={mutate} placed={store.subjects().filter(s => P.diag[s])} close={() => setShowSet(false)} />}
   </div>
   const ptab = (k: 'progress' | 'topics' | 'hist' | 'stats') => <div className="ptabs" role="tablist">{([['progress', 'Overview'], ['topics', 'Topics'], ['hist', 'Sessions'], ['stats', 'Question stats']] as const).map(([v, t]) => <button key={v} role="tab" aria-selected={k === v} className={k === v ? 'on' : ''} onClick={() => setScr({ k: v })}>{t}</button>)}</div>
   const prog = (k: 'progress' | 'topics' | 'hist' | 'stats', el: JSX.Element) => wrap(<div className="progress">{ptab(k)}{el}</div>)
   if (scr.k === 'hist') return prog('hist', <History user={user || ''} exit={home} />)
-  if (scr.k === 'progress' || scr.k === 'profile') return prog('progress', <Profile_ user={user || ''} mutate={mutate} P={P} exit={home} />)
+  if (scr.k === 'progress' || scr.k === 'profile') return prog('progress', <><Insights P={P} user={user || ''} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} /><Profile_ user={user || ''} mutate={mutate} P={P} exit={home} /></>)
   if (scr.k === 'topics') return prog('topics', <Topics_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
   if (scr.k === 'stats') return prog('stats', <Statistics exit={home} user={user || ""} mine={P.r} wpm={P.p.wpm} P={P} />)
-  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={len => play({ kind: 'bot', len: len || undefined })} custom={() => setScr({ k: 'setup' })} />)
+  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={(len, series) => play({ kind: 'bot', len: len || undefined, series })} custom={() => setScr({ k: 'setup' })} />)
   if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} />)
   if (scr.k === 'db') return wrap(<Database play={play} exit={home} />)
   if (scr.k === 'setup') return wrap(<PracticeSetup play={play} exit={home} />)
@@ -142,9 +145,8 @@ export default function App() {
   if (scr.k === 'watch') return wrap(<Spectate user={scr.user} exit={() => setScr({ k: 'friends' })} joinRoom={code => openTeam(code)} />)
   if (scr.k === 'friends') return wrap(<Friends watch={(f: Friend) => f.doing?.kind === 'room' ? openTeam(f.doing.code) : setScr({ k: 'watch', user: f.name })} soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
   const skipPlace = (l: string[]) => mutate(c => { for (const x of l) if (!c.diag[x]) { c.diag[x] = true; c.r[x] = c.r[x] ?? 5; c.n[x] = c.n[x] || 0; c.confidence ||= {}; c.confidence[x] = 0 } })
-  return wrap(<Today P={P} user={user || ''} can={can} mutate={mutate} skip={skipPlace} place={(s, n) => play({ kind: 'place', fix: s, len: n })} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} review={qs => play({ kind: 'prac', pool: qs })} progress={() => setScr({ k: 'progress' })} nav={k => k === 'team' ? openTeam() : setScr({ k })}
-    extra={<>{soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}
-      {mod && <div className="mu" style={{ marginBottom: 8 }}>🛡 Moderator mode is on. <button onClick={() => setMod(false)}>Exit</button></div>}</>} />)
+  return wrap(<Today P={P} user={user || ''} can={can} mutate={mutate} skip={skipPlace} place={(s, n) => play({ kind: 'place', fix: s, len: n })} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} start={o => play({ kind: 'prac', len: o.pool.length, ...o })} progress={() => setScr({ k: 'progress' })} nav={k => k === 'team' ? openTeam() : setScr({ k })}
+    extra={<>{soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}</>} />)
 }
 
 /** Live seconds-remaining counter. */
@@ -157,9 +159,13 @@ function Scoreboard({ board, log }: { board: BoardRow[]; log: LogRow[] }) {
     <tbody>{board.map((r, i) => <tr key={r.name}><td>{r.name}</td>{log.map(l => <td key={l.n}>{l.cells[i]}</td>)}<td>{r.tu}</td><td>{r.neg}</td><td>{r.bonus}</td><td className="tot">{r.pts}</td></tr>)}</tbody></table></div>
 }
 
-function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Match | null }) {
+function Game({ o, exit, existing, again }: { o: Opts; exit: () => void; existing?: Match | null; again?: (o: Omit<Opts, 'getP' | 'mutate'>) => void }) {
   const m = useRef<Match>(); if (!m.current) m.current = existing || new Match(o); const M = m.current
   const v = useSyncExternalStore(M.sub, M.get)
+  useEffect(() => { // closing or reloading the page while holding the buzzer (or after the whole question) counts as a miss, like ending the match
+    const leave = (e: PageTransitionEvent) => { if (!e.persisted && !M.mp && M.o.kind !== 'place') M.abandon() }
+    addEventListener('pagehide', leave, true); return () => removeEventListener('pagehide', leave, true) // capture: recorded before the account sync sends the profile
+  }, [M])
   useEffect(() => {
     M.start(); follow(M)
     const kd = (e: KeyboardEvent) => { const tg = e.target as HTMLElement; if (tg && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tg.tagName) || tg.isContentEditable)) return; const k = e.key.toUpperCase(); if (k === 'N' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && o.kind !== 'mp') { const c = M.get(); if (c.phase === 'done' && c.canNext) { e.preventDefault(); M.next() } return } if (e.code === 'Space') { e.preventDefault(); (document.activeElement as HTMLElement | null)?.blur?.(); M.buzz() } else if (k.length === 1 && 'WXYZ'.includes(k)) M.answer(k) }
@@ -169,29 +175,39 @@ function Game({ o, exit, existing }: { o: Opts; exit: () => void; existing?: Mat
   const mp = o.kind === 'mp', watching = useWatchers()
   const [editing, setEditing] = useState(false)
   const endMatch = async () => { if (await confirmBox('End this match?', 'Your answers so far are saved in History and your ratings are already updated.', 'End match')) M.end() }
-  if (v.phase === 'ended' && v.ended) { const e = v.ended; return <div className="card" style={{ maxWidth: 560, margin: '30px auto' }}><h2 style={{ marginTop: 0 }}>{o.kind === 'bot' ? 'Match over' : 'Practice over'}</h2>
-    {o.kind === 'bot' && <div className="big" style={{ textAlign: 'center' }}>You {v.sc[0]} – Bot {v.sc[1]}<div className="mu" style={{ fontSize: 15 }}>{v.sc[0] > v.sc[1] ? 'You win' : v.sc[0] < v.sc[1] ? 'The bot wins' : 'Tied'}</div></div>}
-    <div className="rgrid" style={{ margin: '10px 0' }}><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Questions</div><b>{e.n}</b></div><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Correct</div><b>{e.ok}</b></div><div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Negs</div><b>{e.neg}</b></div>{o.kind !== 'bot' && <div className="card" style={{ margin: 0, textAlign: 'center' }}><div className="mu">Points</div><b>{v.sc[0]}</b></div>}</div>
-    <b>Rating changes</b>{e.subs.length ? e.subs.map(s => <div key={s.sub} className="row" style={{ margin: '4px 0' }}><span>{subName(s.sub)}</span><span>{s.from.toFixed(3)} → <b>{s.to.toFixed(3)}</b> <span style={{ color: s.to - s.from >= 0 ? 'var(--ok)' : 'var(--bad)' }}>({s.to - s.from >= 0 ? '+' : ''}{(s.to - s.from).toFixed(3)})</span></span></div>) : <div className="mu">No rated questions were answered, so your ratings didn’t change.</div>}
-    {M.game.qs.some(q => !q.ok) && <div className="misses"><b>What you missed</b>{M.game.qs.filter(q => !q.ok).slice(0, 8).map((q, i) => <details key={i}><summary>{subName(q.sub)} · {q.topic || 'question'}{q.neg ? ' · neg' : q.botWon ? ' · outbuzzed' : q.noBuzz ? ' · no buzz' : ''}</summary><div><Tex s={q.tu} /></div><div className="mu">Answer: <Tex s={String(q.choices ? `${q.ans}) ${q.choices[q.ans]}` : q.ans)} /></div></details>)}</div>}
-    <div className="mu" style={{ margin: '8px 0' }}>The match is saved in History, question by question.</div><button className="p" onClick={exit}>Back to Today</button></div> }
+  if (v.phase === 'ended' && v.ended) {
+    const e = v.ended, missedTu = new Set(M.game.qs.filter(q => !q.ok).map(q => q.tu)), pool = store.bank().filter(q => missedTu.has(q.tu))
+    const series = o.series ? { ...o.series, you: o.series.you + +(v.sc[0] > v.sc[1]), bot: o.series.bot + +(v.sc[1] > v.sc[0]) } : undefined, done = !!series && (series.you > series.best / 2 || series.bot > series.best / 2)
+    return <MatchRecap kind={o.kind === 'bot' ? 'bot' : 'prac'} title={o.kind === 'bot' ? 'Match vs bot' : M.game.label} ended={e} sc={v.sc} log={v.log} qs={M.game.qs} P={o.getP()} ov0={M.ov0} drillPts={o.drill === 'interrupt' ? M.drillPts : undefined}
+      series={series} rematch={o.kind === 'bot' && again ? () => again({ kind: 'bot', len: o.len, series: series && !done ? series : o.series ? { you: 0, bot: 0, best: o.series.best } : undefined }) : undefined}
+      drill={again && pool.length ? () => again({ kind: 'prac', pool: tossupsOnly(pool), label: 'Drill your misses', len: pool.length }) : undefined} exit={exit} /> }
   if (v.phase === 'placed' && v.placed) return <><div className="card" style={{ textAlign: 'center', maxWidth: 560, margin: '30px auto' }}><div className="mu">{subName(o.fix || '')} placement complete</div><div className="big">{v.placed.r.toFixed(3)}</div><div><b>{levelName(v.placed.r)}</b></div>
     <div className="mu">{v.placed.ok}/{v.placed.n} correct · confidence {Math.round(v.placed.conf * 100)}%</div><div className="mu" style={{ marginTop: 6 }}>This test is saved in your History, question by question.</div><button className="p" style={{ marginTop: 10 }} onClick={exit}>Continue</button></div></>
+  // the result comes first, and the question appears once: the marked copy replaces the plain one
+  const verdict = v.msg ? <div className={'card' + (v.phase === 'done' ? ' verdict ' + (M.lastOk ? 'good' : 'bad') : '')}><b><Tex s={v.msg} /></b>{v.note && <div className="note mu">{v.note}</div>}{v.phase === 'done' && v.canNext && <div className="row" style={{ marginTop: 8 }}><button className="p" onClick={() => M.next()}>Next question →</button></div>}</div> : null
+  const once = v.phase === 'done' && !!v.mk && !M.game.qs[M.game.qs.length - 1]?.bonus
   return <>
     <div className="gbar"><div className="gl"><button onClick={exit}>← {mp || o.kind === 'place' ? 'Leave' : 'Minimize to home'}</button></div>
       <div className="mu gc">{mp ? v.scores.map(s => <span key={s.name}>{s.name} <b>{s.s}</b> · </span>) : o.kind === 'bot' ? <>You <b>{v.sc[0]}</b> – Bot <b>{v.sc[1]}</b> · </> : o.kind === 'place' ? <>Placement · {v.ss.ok}/{v.ss.tu} correct · </> : <>Score <b>{v.sc[0]}</b> · {v.ss.ok}/{v.ss.tu} correct · {v.ss.neg} neg · </>}Q{v.n}</div>
       <div className="gr"><Eye names={watching} />{(o.kind === 'prac' || o.kind === 'bot') && <button onClick={endMatch}>End match</button>}{!mp && ['read','win','ans','bonus'].includes(v.phase) && <button onClick={() => M.togglePause()}>{v.paused ? (o.kind === 'place' ? 'Unpause test' : 'Unpause') : (o.kind === 'place' ? 'Pause test' : 'Pause')}</button>}</div></div>
     {o.kind !== 'place' && o.kind !== 'mp' && <Scoreboard board={v.board} log={v.log} />}
-    <div className={'gplay' + (v.phase === 'done' ? ' done' : '') + (v.paused ? ' paused' : '')}><div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && <KindBanner bonus={v.phase === 'bonus'} mc={!!(v.phase === 'bonus' ? bonusChoices(M.q) : M.q.choices)} />}<div className="mu lbl">{M.q && o.kind !== 'place' && <span className={'fmt ' + (qtypeOf(M.q) === 'pair' ? 'pair' : 'tuonly')} title={qtypeOf(M.q) === 'pair' ? 'A toss-up with its bonus' : 'A toss-up with no bonus; it is still rated'}>{qtypeLabel(M.q)}</span>}{v.tag}{v.phase === 'done' && M.q?.topic ? ` · ${M.q.topic}` : ''}{M.q?.d!=null ? (v.phase === 'bonus' && M.q.bn ? ` · bonus difficulty ${Number(bonusD(M.q)).toFixed(3)}` : ` · difficulty ${Number(M.q.d).toFixed(3)}`) : ''}{isMod() && M.q?.ai ? ` · true ${Number(M.q.d).toFixed(3)} / placement ${Math.min(10, Number(M.q.d) + PLACE_SHIFT).toFixed(3)}` : ''}</div><div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
-    {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>BUZZ (space)</button>}
+    <div className="sr" aria-live="polite">{v.msg.replace(/\$/g, '')}</div>
+    <div className={'gplay' + (v.phase === 'done' ? ' done' : '') + (v.paused ? ' paused' : '') + (once ? ' once' : '')}>{v.phase === 'done' && verdict}<div><div className="card">{M.q && ['read', 'win', 'ans', 'bonus', 'done'].includes(v.phase) && (() => {
+      const q = M.q, bonus = v.phase === 'bonus', done = v.phase === 'done', mc = !!(bonus ? bonusChoices(q) : q.choices)
+      return <div className="qtags"><span className="tag">{subName(q.sub)}</span><span className="tag kind">{bonus ? 'Bonus' : 'Toss-up'} · {mc ? 'Multiple choice' : 'Short answer'}</span><span className="tag">{o.kind === 'place' ? 'Placement' : bonus ? '10 points' : '4 points'}</span>{q.ai && <span className="tag">🤖 AI-generated</span>}
+        {done && <>{q.topic && <span className="tag">{q.topic}</span>}{q.d != null && <span className="tag">Difficulty {Number(q.d).toFixed(3)}</span>}{isMod() && q.ai && <span className="tag">true {Number(q.d).toFixed(3)} / placement {Math.min(10, Number(q.d) + PLACE_SHIFT).toFixed(3)}</span>}</>}</div> })()}<div className="q"><Tex s={v.text} /></div><div className="track"><i style={{ width: v.pct + '%' }} /></div><div className="mu">{v.status}</div></div>
+    {v.canBuzz && <button className="p buzz" onClick={() => M.buzz()}>Buzz <kbd>Space</kbd></button>}
+    {o.kind !== 'place' && !mp && ['read', 'win'].includes(v.phase) && <div className="rules mu"><span>{v.phase === 'read' ? (o.kind === 'bot' ? 'Interrupting and missing gives the bot 4 points.' : 'Interrupting and missing costs 4 points.') : 'No neg after the full read.'}</span><span>Difficulty and topic are shown after you answer.</span></div>}
+    {o.drill === 'math' && ['read', 'win', 'ans'].includes(v.phase) && <textarea key={v.n} className="scratch" aria-label="Scratch pad" placeholder="Scratch pad" rows={5} />}
     {o.kind === 'place' && ['read', 'win', 'ans'].includes(v.phase) && <button className="idk" onClick={() => M.dontKnow()}>I don’t know</button>}
+    {once && <div className="card" style={{ marginTop: 10 }}><b>Where you buzzed</b><Marked mk={v.mk!} /></div>}
     {v.ex && <div className="card ex" style={{ marginTop: 10 }}><Tex s={v.ex} auto /></div>}
     </div><div><div className="ch">{v.choices && Object.entries(v.choices).map(([k, t]) => <button key={k} disabled={v.correct !== null} className={v.correct === k ? 'ok' : v.pick === k ? 'no' : ''} onClick={() => M.answer(k)}>{k}) <Tex s={t as string} /></button>)}</div>
     {v.typing && <TypedBox key={v.typing} label={v.typing} onChange={t => M.setDraft(t)} onSubmit={t => M.answerText(t)} />}
     {v.sa && <button className="p buzz" onClick={() => M.submitSA()}>Submit answer (space)</button>}
-    {v.mk && v.phase === 'done' && <div className="card"><b>Where you buzzed</b><Marked mk={v.mk} /></div>}
+    {v.mk && v.phase === 'done' && !once && <div className="card"><b>Where you buzzed</b><Marked mk={v.mk} /></div>}
     {v.phase === 'done' && !mp && isMod() && M.q && (editing ? <QuestionEditor q={M.q} onClose={() => setEditing(false)} onSaved={n => { Object.assign(M.q, n); M.set({}) }} /> : <button onClick={() => setEditing(true)}>✏️ Edit question{M.q.ai ? ' / upload to database' : ''}</button>)}
-    {v.msg && <div className="card"><b><Tex s={v.msg} /></b>{v.note && <div className="note mu">{v.note}</div>}{v.phase === 'done' && v.canNext && <div className="row" style={{ marginTop: 8 }}><button className="p" onClick={() => M.next()}>Next question →</button></div>}</div>}
+    {v.phase !== 'done' && verdict}
     {v.phase === 'error' && v.canNext && <button className="p" onClick={() => M.next()}>Retry</button>}
     {v.phase === 'done' && (o.kind === 'prac' || o.kind === 'bot') && (() => {
       const rec = M.game.qs[M.game.qs.length - 1], can = !!rec && rec.tu === M.q.tu && !rec.reported && !(rec as any).challenged && !(M.q as any).ai
@@ -287,7 +303,7 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   /** Which tab each tool card lives on: only the open tab's cards are shown, so the page stays short. */
   const TAB: Record<string, string> = { '↻': 'scan', '!': 'scan', '03': 'scan', '04': 'scan', '12': 'dupes', '13': 'dupes', '05': 'data', '07': 'data', '09': 'data', '08': 'reports', '17': 'reports', '18': 'ai', '19': 'ai', '01': 'players', '10': 'players', '11': 'players', '14': 'accounts', '15': 'accounts', '16': 'guests', '02': 'publish', '06': 'publish' }
   const setTab = (k: string) => { setTabS(k); try { sessionStorage.setItem('bl-mod-tab', k) } catch { /* private mode */ } window.scrollTo?.({ top: 0 }) }
-  const TABS: [string, string][] = [['overview', 'Overview'], ['scan', 'Scan & rate'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['players', 'Players'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI'], ['publish', 'Publish']]
+  const TABS: [string, string][] = [['overview', 'Overview'], ['scan', 'Scan & rate'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI']]
   /** One collapsible tool card. Cards are grouped by CSS order into Reports / Players / Questions / Publishing. */
   const M = (n: string, title: string, sub: ReactNode, body: ReactNode, foot?: ReactNode, wide = false) => (TAB[n] ?? 'overview') !== tab ? null : <details key={n} className={'card mcard' + (wide ? ' wide' : '')} style={{ order: ORDER[n] ?? 50 }} open><summary className="mhead"><span className="mnum">{ICONS[n] || n}</span><div><h3>{title}</h3><span className="mu">{sub}</span></div></summary>{body}{foot ? <div className="mfoot">{foot}</div> : null}</details>
   const progress = job.rows.length > 0 && M('↻', 'Scan progress', `${job.rows.length} file(s) · ${job.added} questions found${job.running ? '' : ' · scan finished'}`, <>
@@ -314,11 +330,12 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
   const mean = rated ? bank.filter(q => q.dr).reduce((a, q) => a + q.d, 0) / rated : null
   const stat = (k: string, v: string, note: string) => <div className="card modstat"><span className="lbl">{k}</span><div className="big">{v}</div><div className="mu">{note}</div></div>
   return <><div><button className="homeback" onClick={exit} style={{ flex: 'none' }}>← Home</button></div>
-    <div className="modhero"><div><h1>Moderator tools</h1><div className="mu">Choose subjects, scan packets, rate difficulty and publish the question bank for everyone.</div></div>
-      <span className="modbadge">Moderator mode on<button onClick={() => { setMod(false); exit() }}>Exit</button></span></div>
-    <nav className="modtabs" role="tablist" aria-label="Moderator tools sections">{TABS.map(([k, n]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}{k === 'scan' && (job.running || rr.running) ? <i className="mtdot" title="Running" /> : null}{k === 'publish' && unpub > 0 ? <span className="mtcount">{unpub.toLocaleString()}</span> : null}</button>)}</nav>
+    <div className="modhero"><div><h1>Moderator tools</h1><div className="mu">Choose subjects, scan packets, rate difficulty and publish the question bank for everyone.</div></div></div>
+    <nav className="modtabs" role="tablist" aria-label="Moderator tools sections">{TABS.map(([k, n]) => [({ overview: 'Start', scan: 'Questions', players: 'People', ai: 'System' } as Record<string, string>)[k] && <span key={k + 'g'} className="mtabs-g" aria-hidden="true">{({ overview: 'Start', scan: 'Questions', players: 'People', ai: 'System' } as Record<string, string>)[k]}</span>, <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{n}{k === 'scan' && (job.running || rr.running) ? <i className="mtdot" title="Running" /> : null}{k === 'publish' && unpub > 0 ? <span className="mtcount">{unpub.toLocaleString()}</span> : null}</button>])}</nav>
     {tab === 'overview' && <><div className="modstats">{stat('Questions', bank.length.toLocaleString(), `${subs.length} of ${ALL_SUBJECTS.length} subjects on · ${(store.all().length - bank.length).toLocaleString()} miscellaneous (unrated)`)}{stat('Rated', rated.toLocaleString(), `${bank.length ? Math.round(rated / bank.length * 100) : 0}% of the bank`)}{stat('Unpublished', unpub.toLocaleString(), 'saved only in this browser')}{stat('Mean difficulty', mean === null ? '–' : mean.toFixed(3), 'across rated questions')}</div>
       {(job.running || rr.running) && <div className="card" style={{ margin: '0 0 14px', padding: 12 }}>{job.running ? `Scanning packets: ${job.done} of ${job.total} files done` : `Rating questions: ${rr.done.toLocaleString()} of ${rr.total.toLocaleString()}`} <button style={{ marginLeft: 8, padding: '4px 10px', fontSize: 13 }} onClick={() => setTab('scan')}>Open</button></div>}
+      {(bank.length > rated || unpub > 0 || job.failed > 0) && <div className="card" style={{ margin: '0 0 14px' }}><b>Needs attention</b>
+        {([[bank.length - rated, `${(bank.length - rated).toLocaleString()} questions are not rated`, 'They never move anyone’s rating.', 'scan', 'Rate'], [unpub, `${unpub.toLocaleString()} questions are not published`, 'Only this browser can see them.', 'publish', 'Publish'], [job.failed, `${job.failed} scanned file(s) failed`, 'Pick them again to retry.', 'scan', 'Open']] as [number, string, string, string, string][]).filter(x => x[0] > 0).map(([, t, d, k, act]) => <div key={t} className="rrow" style={{ borderTop: '1px solid var(--bd)', padding: '8px 0', margin: 0, alignItems: 'center' }}><span><b>{t}</b><div className="mu">{d}</div></span><button onClick={() => setTab(k)}>{act}</button></div>)}</div>}
       <div className="modnav">{([['scan', 'Scan & rate', `${rated.toLocaleString()} of ${bank.length.toLocaleString()} questions are rated. Scan new packets and rate difficulty.`], ['dupes', 'Duplicates', `Find nearly identical questions and merge them${store.merges().length ? ` · ${store.merges().length.toLocaleString()} merged so far` : ''}.`], ['data', 'Database', 'Packet titles, packet notes and the published files list.'], ['reports', 'Reports', 'Questions that players reported.'], ['players', 'Players', 'Subjects, subject access and rating resets.'], ['accounts', 'Accounts', 'Every account and the moderator accounts.'], ['guests', 'Guest codes', 'Time-limited access codes for visitors.'], ['ai', 'AI', 'The AI key queue and whether each key works.'], ['publish', 'Publish', unpub ? `${unpub.toLocaleString()} unpublished questions waiting to be downloaded.` : 'Download the bank to publish it.']] as [string, string, string][]).map(([k, n, d]) => <button key={k} className="card" onClick={() => setTab(k)}><b>{n}</b><span className="mu">{d}</span></button>)}</div></>}
     <div className="modgrid">
       {M('01', 'Subjects you can use', 'Other players get the subjects switched on for their account. Each enabled subject gets its own rating and placement test.',
@@ -480,8 +497,8 @@ function Compare({ me, them }: { me: Friend; them: Friend }) {
   return <div style={{ marginTop: 8 }}>
     {subs.length > 0 && <Hex size={220} subjects={subs} series={[{ name: 'You', color: 'var(--ac)', vals: me.r }, { name: '@' + them.name, color: '#c026d3', vals: them.r }]} />}
     <div className="mu" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 62px 62px 62px', gap: 6, fontSize: 11.5, textTransform: 'uppercase' }}><span /><span style={{ textAlign: 'right', color: 'var(--ac)' }}>You</span><span style={{ textAlign: 'right', color: '#c026d3' }}>Them</span><span style={{ textAlign: 'right' }}>Diff</span></div>
-    {line('Overall', me.ov != null ? me.ov.toFixed(2) : '–', them.ov != null ? them.ov.toFixed(2) : '–', diff(me.ov, them.ov))}
-    {subs.map(k => line(subName(k as any), me.r[k] != null ? (+me.r[k]).toFixed(2) : '–', them.r[k] != null ? (+them.r[k]).toFixed(2) : '–', diff(me.r[k], them.r[k])))}
+    {line('Overall', me.ov != null ? me.ov.toFixed(3) : '–', them.ov != null ? them.ov.toFixed(3) : '–', diff(me.ov, them.ov))}
+    {subs.map(k => line(subName(k as any), me.r[k] != null ? (+me.r[k]).toFixed(3) : '–', them.r[k] != null ? (+them.r[k]).toFixed(3) : '–', diff(me.r[k], them.r[k])))}
     {line('Toss-ups correct', acc(me), acc(them))}
     {line('Neg rate', negs(me), negs(them))}
   </div>

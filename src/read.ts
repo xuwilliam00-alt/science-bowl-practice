@@ -12,12 +12,12 @@ export function readTimes(text: string, wpm: number): number[] {
 }
 
 export type Choices = Record<string, string>
+/** Older packet imports also carry the W/X/Y/Z choices inside the stem; this drops that copy so they are shown and read once. */
+export const stemOnly = (stem: string, choices?: Choices | null) => { if (!choices) return String(stem); const k0 = Object.keys(choices)[0] || 'W'; return String(stem).replace(/\u200b/g, ' ').replace(new RegExp('\\s+' + k0 + '\\)\\s[\\s\\S]*$', 'i'), '').trim() }
 /** What is read aloud: the stem, then each choice as "W) ...", all at the same pace. `nq` = words in the stem; `starts` = where each choice begins. */
 export function readText(stem: string, choices?: Choices | null) {
   choices = choices || splitList(stem) // numbered statements are read and shown one per line, like options
-  // Older packet imports embed W/X/Y/Z choices in the stem as well as in the choices object.
-  // Strip that embedded tail so the choices are read exactly once from the structured choices.
-  const k0 = choices ? Object.keys(choices)[0] : '', cleanStem = choices ? String(stem).replace(/\u200b/g, ' ').replace(new RegExp('\\s+' + (k0 || 'W') + '\\)\\s[\\s\\S]*$', 'i'), '').trim() : stem
+  const cleanStem = stemOnly(stem, choices)
   const w = tokenize(cleanStem), words = [...w], starts: number[] = []
   if (choices) for (const [k, v] of Object.entries(choices)) { starts.push(words.length); words.push(k + ')', ...tokenize(String(v))) }
   return { words, nq: w.length, starts, text: words.join(' ') }
@@ -35,8 +35,13 @@ const singular = (w: string) => w.replace(/ria$/, 'rion').replace(/(s|x|ch|sh)es
 const canon = (s: string) => norm(s).replace(/\b(one half|half)\b/g, '1/2').replace(/\b[a-z]+\b/g, w => WORDNUM[w] ?? singular(w))
 const value = (s: string) => { const m = s.replace(/\s/g, '').match(/^(-?\d*\.?\d+)(?:\/(\d*\.?\d+))?$/); return m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : null }
 const negated = (s: string) => /\b(not|no|isn t|never)\b/.test(norm(s))
+const TENS = ['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+const tens = (s: string) => s.replace(new RegExp(`\\b(${TENS.join('|')})(?:[ -](one|two|three|four|five|six|seven|eight|nine))?\\b`, 'gi'), (_, t, o) => String((TENS.indexOf(t.toLowerCase()) + 2) * 10 + (o ? Number(WORDNUM[o.toLowerCase()]) : 0)))
+/** Latin plurals: nuclei = nucleus, bacteria = bacterium, larvae = larva. */
+const latin = (a: string, b: string) => [['i', 'us'], ['a', 'um'], ['ae', 'a']].some(([p, q]) => [[a, b], [b, a]].some(([x, y]) => x.length > 4 && x.endsWith(p) && y === x.slice(0, -p.length) + q))
 /** Forgiving comparison used when the AI judge is unavailable. */
-export const loose = (typed: string, accepts: string[]) => { const t = canon(typed); return !!t && accepts.some(a => { const n = canon(a), x = value(t), y = value(n); if (negated(typed) !== negated(a)) return false; if (x !== null || y !== null) return x !== null && y !== null && Math.abs(x - y) < 1e-9; return n === t || (t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
+export const loose = (typed: string, accepts: string[]) => { const t = canon(tens(typed)); return !!t && accepts.some(a => { const n = canon(tens(a)), x = value(t), y = value(n); if (negated(typed) !== negated(a)) return false; if (x !== null || y !== null) return x !== null && y !== null && Math.abs(x - y) < 1e-9; return n === t || latin(norm(typed), norm(a)) || (n.length >= 7 && smallTypo(t, n)) || (!['a', 'an', 'un', 'in', 'non'].some(p => t === p + n || n === p + t) && t.length >= 4 && n.length >= 4 && (n.includes(t) || t.includes(n)) && Math.min(n.length, t.length) / Math.max(n.length, t.length) > .6) }) }
+
 // ---- typed answers to multiple-choice questions: the letter or the choice's own words; only a small typo is forgiven. Never sent to the AI. ----
 /** Keeps what changes meaning (digits, decimal points, minus signs, + / ^ =); drops capitals, spaces, punctuation and a leading "the". */
 const exactForm = (s: string) => answerPlain(s).toLowerCase().replace(/[−–]/g, '-').trim().replace(/^the\s+/, '').replace(/(^|[\s(=])-(?=\.?\d)/g, '$1~').replace(/(\d)\.(?=\d)/g, '$1·').replace(/[\s.,;:!?'"`’“”‘()\[\]{}$\\*_-]+/g, '')
@@ -50,7 +55,7 @@ function edits(a: string, b: string) {
   return d[a.length][b.length]
 }
 /** Word parts that are a letter or two apart but mean different things. */
-const LOOKALIKE = [['ate', 'ite'], ['ate', 'ide'], ['ite', 'ide'], ['ane', 'ene'], ['ane', 'yne'], ['ene', 'yne'], ['ine', 'ene'], ['hyper', 'hypo'], ['endo', 'exo'], ['inter', 'intra'], ['mitosis', 'meiosis'], ['ileum', 'ilium'], ['molar', 'molal'], ['afferent', 'efferent'], ['abduct', 'adduct'], ['absorp', 'adsorp'], ['increas', 'decreas']]
+const LOOKALIKE = [['anol', 'anal'], ['ate', 'ite'], ['ate', 'ide'], ['ite', 'ide'], ['ane', 'ene'], ['ane', 'yne'], ['ene', 'yne'], ['ine', 'ene'], ['hyper', 'hypo'], ['endo', 'exo'], ['inter', 'intra'], ['mitosis', 'meiosis'], ['ileum', 'ilium'], ['molar', 'molal'], ['afferent', 'efferent'], ['abduct', 'adduct'], ['absorp', 'adsorp'], ['increas', 'decreas']]
 function smallTypo(t: string, r: string) {
   if (r.length < 5 || /[\d+=^/~·]/.test(r + t)) return false // short answers, numbers and formulas must be exact
   if (t === r + 's' || r === t + 's' || t === r + 'es' || r === t + 'es') return false // singular for plural
@@ -225,9 +230,22 @@ export const qtypeLabel = (q: { qtype?: string; bn?: string }) => qtypeOf(q) ===
 export const CAT_SUBJECT: Record<string, string> = { 'math': 'math', 'mathematics': 'math', 'maths': 'math', 'physics': 'physics', 'biology': 'biology', 'life science': 'biology', 'chemistry': 'chemistry', 'earth and space': 'earth-space', 'earth & space': 'earth-space', 'earth science': 'earth-space', 'earth and space science': 'earth-space', 'earth-space': 'earth-space', 'astronomy': 'earth-space', 'energy': 'energy' }
 export const catKey = (c: any) => String(c ?? '').trim().toLowerCase().replace(/[^a-z& -]+/g, ' ').replace(/\s+/g, ' ').trim()
 export const catIsMisc = (c: any) => { const k = catKey(c); return !!k && !CAT_SUBJECT[k] && !/^(none|n\/a|na|unknown|subject|tossup|toss-up|bonus)$/.test(k) }
-/** Takes packet-writer tags ("[Mech, ND]") and pronunciation guides ("[al-BEE-doh]") out of an official answer. */
+/** Packet writers and checkers who signed answers, and the topic labels they added. */
+const WRITERS = new Set('AC MW DL NS DC ML AS GW KO AKa LY BZ DJ RSS ND JH SL JY MS SS ZZ YN YL HJ AlX PA CL SO SH SP YC WC RG EB RE SF DS ChatGPT ChatGPT/AE BZ/DJ ThS JS KW AT RuA RoA AdM EdH AnA ss'.split(' ').concat(['Abhinav Senthil', 'Lishan Prado', 'Edwin He', 'Carl Liu', 'Adhrit']))
+const TOPIC_TAG = /^(?:\d,\s*)?(?:space|geo|meteo|thrm|thry|thermo|astrophys|stellar|hydro|quantum|mech|mechanics|fluids?|relativity|optics(?:\/waves)?|geometric optics|solar system|solid|particle|gases|algebra|alg|nuclear|periodic|cosmo|cosmology|calc(?: i{1,3})?|astro|geometry|number theory|statistics|combinatorics|orbitals|acid\/base|galatic|metaphysics|equilibrum|solutions|kinetics|stoich|stock|topology|e&m|electro|math|modern|wave\/part\. dual\.|kinetic theory|gravitation|rotat\. dynamics|momentum|energy|temperature|stress and strain|particle physics|linear algebra|bonding|r&m|\d [A-Z]{2}|idk topic|[A-Z]{2} MDE)(?:,\s*(?:\d|CT|GW))?$/i
+const isTag = (x: string) => /\bW:/.test(x) || /^[A-Z]{2};[^\]]*\b[A-Za-z]+-[A-Z]+$/.test(x) || TOPIC_TAG.test(x) || x.split(/[,;]/).some(p => WRITERS.has(p.trim()))
+/** Takes packet-writer tags ("[W: JW, E: EB; Finals]", "[LY, python]") and pronunciation guides ("[al-BEE-doh]") out of an official answer. Brackets that are part of the answer (intervals, matrices, concentrations, complex ions, electron configurations) stay. */
 export const cleanAnswer = (s: string) => {
-  const t = String(s ?? '').replace(/\s*\[(?:[^\[\]]*[,;]\s*)?(?:SS|JS|GW|ND|BZ|DJ|KW|MS|AT|RuA|RoA|AdM|RSS|RR [A-Za-z]+-[A-Z]+)\]\s*(?:\$[^$]*\$|[\d ]+|°)?\s*$/, '')
+  let t = String(s ?? '')
+  // a writer tag ends the answer: whatever follows it is the writer's name or a repeat of the answer
+  for (const m of t.matchAll(/\[([^\[\]]*(?:\$[^$]*\$[^\[\]]*)?)\]/g)) {
+    const before = t.slice(0, m.index)
+    if (!before.trim() || !/[\s$\]]$/.test(before) && !/^\s*W:|^(?:EB|RE);|^(?:AdM|RoA|RuA)$/.test(m[1])) continue
+    if ((before.split('$').length - 1) % 2) continue // inside maths
+    if (isTag(m[1].trim())) { t = before; break }
+  }
+  t = t.replace(/(?<=\S)\s*\$\\ce\{\[(?:KO|YN|ArK|NS|SP|YC|SO|WC|SS|KF|ThS)\][^$]*\}.*$/, '')
+    .replace(/\s*\[(?:read(?: as)?: )?[A-Za-z’']+(?:-[A-Za-z’']+)+(?: [A-Za-z’'-]+)*\]/gi, '')
     .replace(/\s*\[[A-Za-z’']+(?:-[A-Za-z’']+)*(?:[ -][A-Z]{2,}[A-Za-z’'-]*)+\]/g, '').replace(/\s*\[(?=[^\]]*[A-Z]{2})[A-Za-z’']+(?:[- ][A-Za-z’']+)+\]/g, '').trim()
   return t || String(s ?? '').trim()
 }

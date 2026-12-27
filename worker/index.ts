@@ -17,6 +17,15 @@ async function checkAccess(env: Env, code: string): Promise<{ ok: boolean; until
   } catch { return { ok: false } }
 }
 
+/** Stops one code from draining the AI quota. Counted per code and address, in this Worker instance's memory, so it is a brake rather than an exact meter. Generous enough for packet scanning. */
+const hits = new Map<string, number[]>()
+function overLimit(key: string, max = 120, windowMs = 60000): boolean {
+  const now = Date.now(), recent = (hits.get(key) || []).filter(t => now - t < windowMs)
+  if (hits.size > 5000) hits.clear()
+  if (recent.length >= max) { hits.set(key, recent); return true }
+  recent.push(now); hits.set(key, recent); return false
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
@@ -53,6 +62,7 @@ export default {
       return new Response(r.body, { status: r.status, headers: { ...cors, 'content-type': 'application/json' } })
     }
     if (url.pathname === '/ai-status') { let b: any = {}; try { b = await req.json() } catch { /* no body */ } return out(await aiStatus(env, !!b?.live)) }
+    if (overLimit(`${req.headers.get('x-access-code')}|${req.headers.get('cf-connecting-ip') || ''}`)) return out({ error: 'upstream 429: too many AI requests, wait a minute' }, 429)
     let body: any; try { body = await req.json() } catch { return out({ error: 'bad json' }, 400) }
     const prompt = String(body?.prompt || '')
     if (!prompt || prompt.length > 40000) return out({ error: 'prompt missing or too long' }, 400)
