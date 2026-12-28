@@ -1,3 +1,4 @@
+import { shortMiss, tempting } from './distractors'
 import { prefixCount } from './read'
 import type { Question } from './types'
 
@@ -39,7 +40,7 @@ export function earliestIndex(q: Pick<Question, 'tu' | 'd' | 'dr' | 'ai' | 'eb' 
 export interface BotPlan { mode: 'know' | 'gamble' | 'none'; at: number; winT: number; correct: boolean; earliest: number; guess?: string }
 export type BotStyle = 'balanced' | 'aggressive' | 'patient' | 'specialist'
 /** What the bot knows about the game when it decides. `lead` = its points minus the other side's; `left` = toss-ups still to come (undefined in an open match). */
-export interface BotCtx { style?: BotStyle; lead?: number; left?: number }
+export interface BotCtx { style?: BotStyle; lead?: number; left?: number; /** online play: bots take real interrupt risks and can neg */ live?: boolean; /** how many bots share this side, so a full team doesn't gamble five times as often as one bot */ mates?: number }
 const clamp1 = (x: number) => Math.max(-1, Math.min(1, x))
 /** A bot is not equally good at everything: every topic is a little stronger or weaker for it, and stays that way, so an opponent can learn where to attack. Between -0.8 and +0.8 rating points, averaging zero. */
 export function topicEdge(seed: string, sub: string, topic?: string): number {
@@ -69,7 +70,10 @@ export function planBot(q: Pick<Question, 'tu' | 'd' | 'dr' | 'ai' | 'eb' | 'ebi
   const knows = Math.random() < acc
   if (!knows) {
     // An interrupt that misses hands the other side 4 points and the whole question, so it is a rare, deliberate risk.
-    const risk = Math.max(0, (.03 + .03 * (1 - elo / 10)) * (style === 'aggressive' ? 2.5 : style === 'patient' ? .25 : 1) + (urge > 0 ? .12 * urge : .1 * urge))
+    const mood = style === 'aggressive' ? 2.5 : style === 'patient' ? .25 : 1, share = 2 / ((ctx.mates ?? 1) + 1)
+    const risk = ctx.live
+      ? Math.max(0, ((.07 + .07 * (1 - elo / 10)) * mood + (urge > 0 ? .35 * urge : .16 * urge)) * share)
+      : Math.max(0, (.03 + .03 * (1 - elo / 10)) * mood + (urge > 0 ? .12 * urge : .1 * urge))
     if (Math.random() < risk) {
       const at = Math.max(earliest, Math.round(earliest + (end - earliest) * (.55 + .45 * Math.random())))
       return { mode: 'gamble', at: at < end ? at : Infinity, winT: at < end ? Infinity : 1 + Math.random() * 2.5, correct: Math.random() < (q.choices ? .25 : .12), earliest }
@@ -81,7 +85,7 @@ export function planBot(q: Pick<Question, 'tu' | 'd' | 'dr' | 'ai' | 'eb' | 'ebi
   const calc = /^(math|physics|chemistry)$/.test(q.sub || '') && words.slice(0, nq).some(isQuant) && /\b(?:what is|find|calculate|compute|solve|evaluate|determine|how (?:many|much|far|long|fast))\b/i.test(words.slice(0, nq).join(' '))
   // 0 = right at the earliest point, 1 = only after everything has been read
   let u = Math.pow(Math.random(), 1.5 * Math.exp(1.1 * adv))
-  u += (style === 'patient' ? .3 : style === 'aggressive' ? -.25 : 0) - .2 * urge
+  u += (style === 'patient' ? .3 : style === 'aggressive' ? -.25 : 0) - (ctx.live ? .45 : .2) * urge
   if (calc) u += .45 * (1 - adv) // still working it out while the question is read
   u = Math.max(0, u)
   const reaction = Math.round(Math.random() * Math.max(0, 3 - elo / 4)) // weaker bots are slower on the buzzer even once they know
@@ -91,26 +95,22 @@ export function planBot(q: Pick<Question, 'tu' | 'd' | 'dr' | 'ai' | 'eb' | 'ebi
     const think = .4 + Math.random() * 2.6 * (.7 - .3 * adv) + (calc ? .8 * (1 - adv) : 0)
     return { mode: 'know', at: Infinity, winT: Math.min(4.6, think), correct: true, earliest }
   }
-  return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: true, earliest }
+  if (!ctx.live) return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: true, earliest }
+  // Online play: interrupting is a risk. A bot sometimes only thinks it knows, and one that is badly behind late in the game jumps before it safely can.
+  if (urge > .4 && Math.random() < .55 * urge) return { mode: 'know', at: Math.max(3, Math.round(earliest * (.65 + .3 * Math.random()))), winT: Infinity, correct: Math.random() < .5, earliest }
+  const slip = Math.max(.02, (.07 + .12 * (1 - elo / 10) - .05 * adv) * (style === 'aggressive' ? 1.6 : style === 'patient' ? .4 : 1) * (urge < 0 ? 1 + urge * .7 : 1))
+  return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: Math.random() >= slip, earliest }
 }
 /** The bot's turn after the other side has missed. It hears the whole question, so there is nothing to race and nothing to lose: it answers if it knows, and on multiple choice it rules out the choice just tried and guesses among the rest. */
 export function secondTry(q: { ans: string; choices?: Record<string, string> | null }, acc: number, theirs: string | null): { answers: boolean; correct: boolean; guess?: string } {
   if (Math.random() < acc) return { answers: true, correct: true }
   if (!q.choices) return { answers: false, correct: false }
-  const left = Object.keys(q.choices).filter(k => k !== theirs), k = left[Math.floor(Math.random() * left.length)]
+  const left = Object.keys(q.choices).filter(k => k !== theirs), k = left.includes(q.ans) && Math.random() < 1 / left.length ? q.ans : tempting(q.choices, q.ans, left.filter(x => x !== q.ans))
   return { answers: true, correct: k === q.ans, guess: `${k}) ${q.choices[k] ?? ''}`.trim() }
 }
 
-const STOP = new Set('the a an of and or to in on for with by from at as is are was were be been this that these those which what who whom whose when where why how it its into than then their there here will would can could may might must shall should have has had do does did not no yes if each any all both either neither one two following question answer give name identify describe given called known'.split(' '))
-const perturbNumber = (a: string): string | null => {
-  const m = /-?\d+(?:\.\d+)?/.exec(a); if (!m) return null; const v = parseFloat(m[0]), opts = [v * 2, v / 2, v + 1, v - 1, v * 10, -v].filter(x => Number.isFinite(x) && x !== v)
-  const x = opts[Math.floor(Math.random() * opts.length)], t = Number.isInteger(x) ? String(x) : String(+x.toFixed(2)); return a.replace(m[0], t)
-}
-/** What a bot says when it is wrong: for multiple choice a wrong letter (with its text); for short answer a near-miss, either the right number changed, or a term from the question itself (students often blurt out a word they just heard). The room later swaps in an AI-written plausible miss when one arrives in time. */
-export function botGuess(q: { tu: string; ans: string; ax?: string[]; choices?: Record<string, string> | null }, not: (string | null | undefined)[] = []): { k: string; text: string } {
-  if (q.choices) { const all = Object.keys(q.choices).filter(x => x !== q.ans), rest = all.filter(x => !not.includes(x)), w = rest.length ? rest : all; const k = w[Math.floor(Math.random() * w.length)] || 'W'; return { k, text: `${k}) ${q.choices[k] ?? ''}`.trim() } }
-  const ans = String(q.ans ?? ''), num = perturbNumber(ans); if (num && Math.random() < .8) return { k: num, text: num }
-  const have = new Set([ans, ...(q.ax || [])].join(' ').toLowerCase().split(/[^a-z0-9]+/)), seen = new Set<string>(), terms: string[] = []
-  for (const w0 of String(q.tu ?? '').replace(/\$[^$]*\$/g, ' ').split(/\s+/)) { const w = w0.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9-]+$/g, ''), l = w.toLowerCase(); if (w.length >= 5 && !STOP.has(l) && !have.has(l) && !/\d/.test(w) && !seen.has(l)) { seen.add(l); terms.push(w) } }
-  const g = terms.length ? terms[Math.floor(Math.random() * terms.length)] : 'I’m not sure'; return { k: g, text: g }
+/** What a bot says when it is wrong: for multiple choice a tempting wrong letter (with its text); for short answer a believable slip (see distractors.ts). The online room later swaps in an AI-written miss when one arrives in time. */
+export function botGuess(q: { tu: string; ans: string; ax?: string[]; choices?: Record<string, string> | null; sub?: string }, not: (string | null | undefined)[] = []): { k: string; text: string } {
+  if (q.choices) { const all = Object.keys(q.choices).filter(x => x !== q.ans), rest = all.filter(x => !not.includes(x)); const k = tempting(q.choices, q.ans, rest.length ? rest : all); return { k, text: `${k}) ${q.choices[k] ?? ''}`.trim() } }
+  const g = shortMiss(String(q.tu ?? ''), String(q.ans ?? ''), q.ax || [], q.sub || ''); return { k: g, text: g }
 }

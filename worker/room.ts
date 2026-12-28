@@ -4,6 +4,9 @@ import { gemini } from './gemini'
 import { botGuess, botKnows, earliestIndex, planBot, topicEdge, type BotPlan } from '../src/botsim'
 import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, OT_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
 type T = 'A' | 'B'
+const BOT_NAMES = ['Ada', 'Boyle', 'Curie', 'Darwin', 'Euler', 'Faraday', 'Gauss', 'Hopper', 'Ibn Sina', 'Joule', 'Kepler', 'Lovelace', 'Mendel', 'Noether', 'Pascal', 'Raman', 'Sagan', 'Tesla', 'Volta', 'Wu']
+/** A typed bot name, cleaned, with the robot that marks it as a computer player. */
+const botName = (v: any) => { const n = String(v ?? '').replace(/🤖/g, '').replace(/\s+/g, ' ').trim().slice(0, 18); return n ? '🤖 ' + n : '' }
 const other = (t: T): T => (t === 'A' ? 'B' : 'A')
 const RUN = ['read', 'win', 'ans', 'bgap', 'bonus']
 const cl = (v: any, a: number, b: number) => Math.min(b, Math.max(a, Math.round(+v || a)))
@@ -16,7 +19,7 @@ export class Room {
   phase = 'lobby'; half = 1; clock = 0; st = 'idle'; score = { A: 0, B: 0 }; qn = 0; note = ''
   q: any = null; ts = 0; rt: number[] = []; readEnd = 0; dl = 0; locked = new Set<T>(); tried = new Set<string>(); buzzer = ''; turn: T | null = null; intr = false; cut = false; bi = 0; won: T | null = null
   paused = false; pauseAt = 0; req: Record<string, Set<T>> = { pause: new Set(), resume: new Set(), proceed: new Set(), start: new Set(), brk: new Set(), endsec: new Set(), endgame: new Set() }; endReq: 'sec' | 'game' | null = null
-  chHold: { t: T; until: number } | null = null; bplan: Record<string, BotPlan & { ws?: number; wd?: number; wd0?: boolean }> = {}; botAt = 0; botBonusAt = 0; pauseMid = false; bRush = 0; botCh = new Set<string>(); gr = 0; ei = 0; nw = 0; nqw = 0
+  chHold: { t: T; until: number } | null = null; brkSeen = 0; bplan: Record<string, BotPlan & { ws?: number; wd?: number; wd0?: boolean }> = {}; botAt = 0; botBonusAt = 0; pauseMid = false; bRush = 0; botCh = new Set<string>(); gr = 0; ei = 0; nw = 0; nqw = 0
   last = Date.now(); iv: any = null; tickN = 0; dirty = true
   ev: any[] = []; tuD = { A: 0, B: 0 }; bnD = { A: 0, B: 0 }; chFail = { A: 0, B: 0 }; reviewing = false; sr = false; fmtDone = new Set<string>(); rq: Record<string, string | null> = { A: null, B: null }; repl: any = null; decide: any = null; usedTu = new Set<string>(); clk0 = 0; clkB = 0
   asec = 5; nq = 0; typed = false; bsa = false; btyping = false; judging = false; ps: Record<string, { tu: number; neg: number; pts: number }> = {}; bp = { A: 0, B: 0 }; reread = false
@@ -123,17 +126,24 @@ export class Room {
         p.seat = m.seat; this.req.start.clear(); this.dirty = true; return
       }
       case 'up': p.seat = null; this.req.start.clear(); this.dirty = true; return
-      case 'addbot': { // a captain (or the host) puts a computer player in an open seat, in the lobby
-        if (!(host || isCap) || this.phase !== 'lobby') return
-        const [tm, r] = String(m.seat).split('-'); if ((tm !== 'A' && tm !== 'B') || !/^[C1-4]$/.test(r)) return
-        if ((r === 'C' ? 0 : +r) >= this.size(tm as T) || [...this.pl.values()].some(x => x.seat === m.seat)) return this.send(p, { t: 'err', text: 'That seat is taken.' })
-        const level = Math.round(Math.min(10, Math.max(1, +m.level || 5)) * 2) / 2, id = 'bot' + crypto.randomUUID().slice(0, 5), main = (Array.isArray(m.main) ? m.main : []).map(String).filter((x: string) => ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy'].includes(x)).slice(0, 2), sr = botRatings(level, main)
-        this.pl.set(id, { id, name: `🤖 Bot ${level.toFixed(1)}`, seat: m.seat, ws: null, elo: level, bot: { level, main, sr } }); this.req.start.clear(); this.sys(`A level ${level.toFixed(1)} bot took seat ${m.seat.replace('-C', '-Captain')}.`); this.dirty = true; return
+      case 'addbot': { // a captain or the host puts a computer player in an open seat (or in every open seat)
+        if (!(host || isCap) || !(this.phase === 'lobby' || this.phase === 'break' || this.paused || this.st === 'wait')) return
+        const seats = m.seat === 'all' || m.seat === 'A' || m.seat === 'B' ? this.openSeats(m.seat === 'all' ? ['A', 'B'] : [m.seat]) : this.openSeats(['A', 'B']).filter(x => x === m.seat)
+        if (!seats.length) return this.send(p, { t: 'err', text: 'That seat is taken.' })
+        for (const seat of seats) this.addBot(seat, m.level, m.main, seats.length === 1 ? m.name : '')
+        this.req.start.clear(); this.dirty = true; if (this.st === 'wait' && this.cap('A') && this.cap('B')) this.next(); return
+      }
+      case 'botname': { // rename a computer player
+        if (!(host || isCap)) return
+        const b = this.bots().find(x => x.seat === m.seat), n = botName(m.name)
+        if (!b || !n) return
+        if ([...this.pl.values()].some(x => x !== b && x.name.toLowerCase() === n.toLowerCase())) return this.send(p, { t: 'err', text: 'Someone already has that name.' })
+        this.sys(`${b.name} is now called ${n}.`); b.name = n; this.dirty = true; return
       }
       case 'rmbot': {
         if (!(host || isCap) || this.phase !== 'lobby') return
-        const b = [...this.pl.values()].find(x => x.bot && x.seat === m.seat); if (!b) return
-        this.pl.delete(b.id); this.req.start.clear(); this.sys(`${b.name} left.`); this.dirty = true; return
+        const gone = this.bots().filter(x => m.seat === 'all' || x.seat === m.seat); if (!gone.length) return
+        for (const b of gone) { this.pl.delete(b.id); this.sys(`${b.name} left.`) } this.req.start.clear(); this.dirty = true; return
       }
       case 'cfg': {
         if (!host || this.phase !== 'lobby') return; const c = m.cfg || {}
@@ -260,6 +270,13 @@ export class Room {
       }
     }
   }
+  openSeats(teams: T[]) { const taken = new Set([...this.pl.values()].map(x => x.seat)); return teams.flatMap(t => Array.from({ length: this.size(t) }, (_, i) => `${t}-${i || 'C'}`)).filter(x => !taken.has(x)) }
+  addBot(seat: string, lv: any, mains: any, name?: any) {
+    const level = Math.round(Math.min(10, Math.max(1, +lv || 5)) * 2) / 2, id = 'bot' + crypto.randomUUID().slice(0, 5), main = (Array.isArray(mains) ? mains : []).map(String).filter((x: string) => ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy'].includes(x)).slice(0, 2)
+    const used = new Set([...this.pl.values()].map(x => x.name.toLowerCase())), pool = BOT_NAMES.map(n => '🤖 ' + n).filter(n => !used.has(n.toLowerCase()))
+    let n = botName(name); if (!n || used.has(n.toLowerCase())) n = pool[Math.floor(Math.random() * pool.length)] || `🤖 Bot ${id.slice(3)}`
+    this.pl.set(id, { id, name: n, seat, ws: null, elo: level, bot: { level, main, sr: botRatings(level, main) } }); this.sys(`${n} (level ${level.toFixed(1)}) took seat ${seat.replace('-C', '-Captain')}.`)
+  }
   /** A captain stopped preparing a challenge (closed it, or ran out of time): between questions, leave at least 5 seconds before the next one. */
   releaseHold() { this.chHold = null; this.dirty = true; if (this.st === 'gap' && !this.paused) this.dl = Math.max(this.dl, Date.now() + 5000) }
   /** The game begins once both captains (a bot captain counts as always ready) have said they are ready. */
@@ -294,7 +311,8 @@ export class Room {
     this.st = 'bonus'; this.bsa = !bc; this.btyping = false; this.judging = false; this.ts = Date.now(); if (this.paused) this.pauseAt = this.ts; this.rt = readTimes(rx.text, this.cfg.wpm); this.readEnd = this.ts + (this.rt[this.rt.length - 1] || 0) + 300
     this.dl = this.readEnd + this.timing.bonus * 1000 // the answer time starts only after the bonus and its choices have been read
     { const wc = this.cap(this.won!), adv = wc?.bot ? Math.max(-1, Math.min(1, (botLvl(wc.bot, this.q.sub) - (this.q.bd ?? this.q.d ?? 5)) / 3)) : 0, losing = !!wc?.bot && this.score[this.won!] < this.score[other(this.won!)]
-      this.botBonusAt = wc?.bot ? this.readEnd + (losing ? 250 + Math.random() * 600 : (2500 + Math.random() * 4500) * (1 - .3 * adv)) : 0 } // a bot that is behind rushes; a stronger bot answers faster
+      const milk = !!wc?.bot && this.behind(other(this.won!)) && this.half >= this.cfg.np && this.clock < 120000 // ahead late: use the time
+      this.botBonusAt = wc?.bot ? milk ? this.dl - 1500 - Math.random() * 1500 : this.readEnd + (losing ? 250 + Math.random() * 600 : (2500 + Math.random() * 4500) * (1 - .3 * adv)) : 0 } // a bot that is behind rushes; a stronger bot answers faster
     this.all({ t: 'read', kind: 'bonus', qn: this.qn, q: { tu: this.q.bn, choices: bc, sub: this.q.sub, topic: this.q.topic, ai: this.q.ai, qtype: 'pair' } }); this.dirty = true
   }
   buzz(p: Pl) {
@@ -513,6 +531,9 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     if (!moved) { this.sendFinal(); if (this.st === 'gap') this.dl = Math.max(this.dl, Date.now() + 5000) }
   }
   // ---- computer players ----
+  /** Rough number of toss-ups still to come, from the time left in the game (about 35 s each). */
+  tossupsLeft() { return Math.max(1, Math.ceil((this.clock + Math.max(0, this.cfg.np - this.half) * this.cfg.perMin * 60000) / 35000)) }
+  behind(T: T) { return this.score[T] < this.score[other(T)] }
   /** Decides, once per toss-up, what each bot does: when it buzzes (a word number in the stem, or a delay after the read) and whether it is right. Uses the same model as the solo bot. */
   planBots() {
     this.bplan = {}; if (!this.q) return
@@ -520,7 +541,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     for (const b of this.bots()) {
       const t = this.team(b); if (!t || this.locked.has(t)) continue
       const lvl = botLvl(b.bot!, this.q.sub), pk = botKnows(lvl + topicEdge(b.id, this.q.sub, this.q.topic), d), acc = this.q.choices ? .25 + .75 * pk : pk
-      const pl = this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, { lead: this.score[t] - this.score[other(t)] })
+      const pl = this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, { lead: this.score[t] - this.score[other(t)], left: this.tossupsLeft(), live: true, mates: this.bots().filter(x => this.team(x) === t).length })
       if (pl.mode !== 'none' && !pl.correct && !this.q.choices) void this.aiGuess(pl, this.q.tu, String(this.q.ans), this.q.ax || [])
     }
     this.botDiscipline()
@@ -542,22 +563,19 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     } catch { /* the built-in guess is used */ } finally { clearTimeout(to) }
   }
   botTick(now: number) {
-    if (this.reviewing || this.repl || this.phase !== 'play' || !this.bots().length) return
+    if (this.reviewing || this.repl || !(this.phase === 'play' || this.phase === 'break') || !this.bots().length) return
+    if (this.phase === 'break') return this.botCaptains(now)
     if (this.st === 'bgap' && this.won && !this.paused && !this.sr && !this.decide) { // a bot team that is behind doesn't wait out the pause before its bonus
       const wc = this.cap(this.won)
       if (wc?.bot && this.score[this.won] < this.score[other(this.won)]) { this.bRush ||= now + 500 + Math.random() * 700; if (now >= this.bRush) { this.bRush = 0; this.startBonus(); this.dirty = true; return } }
     }
     if (this.st === 'gap' && !this.paused && !this.chHold && !this.sr && !this.decide) this.botChallenge()
+    this.botCaptains(now)
     if (this.st === 'read') {
       const read = this.rt.filter(x => x <= now - this.ts).length
       for (const b of this.bots()) {
         const pl = this.bplan[b.id]; if (!pl || pl.at === Infinity || read < pl.at) continue
         const side = this.team(b); if (side && this.locked.has(other(side))) continue // the other side has missed: hear the whole question, then answer
-        if (this.q.choices) { // a multiple-choice toss-up: no bot buzzes before the choices have been read, and 3 s longer if the other team has already negged
-          if (read < this.nw) continue
-          const t = this.team(b), lastW = this.rt[this.nw - 1] ?? 0, opp = t && this.locked.has(other(t))
-          if (opp && now < this.ts + lastW + 3000) continue
-        }
         return void this.buzz(b)
       }
     } else if (this.st === 'win') {
@@ -570,15 +588,31 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     } else if (this.st === 'ans') {
       const b = this.pl.get(this.buzzer); if (!b?.bot || this.judging) return
       if (!this.botAt) this.botAt = now + (1200 + Math.random() * 1800) * (1 - .25 * Math.max(-1, Math.min(1, (botLvl(b.bot, this.q.sub) - (this.q.dr || this.q.ai ? Number(this.q.d) : 5)) / 3)))
-      else if (now >= this.botAt) { this.botAt = 0; const q = this.q, out = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans && this.tried.has(x)).length : 0
+      else if (now >= Math.min(this.botAt, this.dl - this.gr - 150)) { this.botAt = 0; const q = this.q, out = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans && this.tried.has(x)).length : 0
         // a guessing bot never repeats a choice the other side already got wrong, which also improves its odds from 1 in 4 to 1 in 3
-        const ok = !!this.bplan[b.id]?.correct || (out > 0 && this.bplan[b.id]?.mode === 'gamble' && Math.random() < 1 / 9), wrong = q.choices ? Object.keys(q.choices).filter(x => x !== q.ans && !this.tried.has(x)) : [], k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q).k); this.grade(k, ok) }
+        const ok = !!this.bplan[b.id]?.correct || (out > 0 && this.bplan[b.id]?.mode === 'gamble' && Math.random() < 1 / 9), k = ok ? (q.choices ? q.ans : String(q.ans)) : (this.bplan[b.id]?.guess ?? botGuess(q, [...this.tried]).k); this.grade(k, ok) }
     } else if (this.st === 'bonus' && this.botBonusAt && now >= this.botBonusAt && !this.judging) {
       const c = this.cap(this.won!); if (!c?.bot) return; this.botBonusAt = 0
       const q = this.q, bc = bonusChoices(q), d = q.bd ?? q.d ?? 5
       const team = this.bots().filter(b => this.team(b) === this.won) // a bonus is a team answer: whichever bot knows this topic best speaks up
-      const pk = botKnows(Math.max(...team.map(b => botLvl(b.bot!, q.sub) + topicEdge(b.id, q.sub, q.bt || q.topic))), d), ok = Math.random() < (bc ? .25 + .75 * pk : pk), wrong = bc ? Object.keys(bc).filter(x => x !== q.ba) : []
-      this.bonusAns(ok ? String(q.ba) : bc ? wrong[Math.floor(Math.random() * wrong.length)] : botGuess({ tu: q.bn, ans: String(q.ba), ax: q.bx }).k, ok)
+      const pk = botKnows(Math.max(...team.map(b => botLvl(b.bot!, q.sub) + topicEdge(b.id, q.sub, q.bt || q.topic))), d), ok = Math.random() < (bc ? .25 + .75 * pk : pk)
+      this.bonusAns(ok ? String(q.ba) : botGuess({ tu: q.bn, ans: String(q.ba), ax: q.bx, choices: bc, sub: q.sub }).k, ok)
+    }
+  }
+  /** What a bot captain does without being asked: it votes to skip the break, and when its team is behind with the clock running it moves on between questions. */
+  botCaptains(now: number) {
+    if (this.phase === 'break') {
+      this.brkSeen ||= now
+      for (const T of ['A', 'B'] as T[]) if (this.cap(T)?.bot && !this.req.brk.has(T) && now - this.brkSeen > 2500) { this.req.brk.add(T); this.sys(`${this.tn(T)} captain is ready to end the break.`); this.dirty = true }
+      if (this.req.brk.size === 2) { this.brkSeen = 0; this.startHalf() }
+      return
+    }
+    this.brkSeen = 0
+    if (this.st !== 'gap' || this.paused || this.reviewing || this.repl || this.chHold || this.decide || this.sr || this.clock < 60000 || !this.runs()) return
+    for (const T of ['A', 'B'] as T[]) if (this.cap(T)?.bot && this.behind(T) && !this.req.proceed.has(T) && now > this.dl - this.timing.gap * 1000 + 3500) {
+      this.req.proceed.add(T); this.dirty = true
+      if (this.req.proceed.size === 2) return this.afterGap()
+      this.sys(`${this.tn(T)} captain is ready to move on.`)
     }
   }
   /** A bot captain that is behind sometimes challenges: a ruling against its own team, or (rarely) a ruling for the other, or the question's format. At most one challenge per bot per question. */
@@ -603,7 +637,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       if (this.phase === 'break' && this.req.brk.has(o)) { this.req.brk.add(T); this.startHalf(); return }
       if (this.phase === 'play' && !this.paused && this.req.pause.has(o) && !this.req.pause.has(T)) { this.req.pause.add(T); this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.sys('Game paused. Both captains must agree to unpause.'); this.dirty = true }
       if (this.paused && this.req.resume.has(o) && !this.req.resume.has(T)) { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game unpaused.'); this.dirty = true }
-      if (this.phase === 'play') for (const k of ['sec', 'game'] as const) { const set = k === 'sec' ? this.req.endsec : this.req.endgame; if (set.has(o) && !set.has(T) && this.endReq !== k) { this.endVote(T, k); this.dirty = true; return } }
+      if (this.phase === 'play') for (const k of ['sec', 'game'] as const) { const set = k === 'sec' ? this.req.endsec : this.req.endgame; if (set.has(o) && !set.has(T) && this.endReq !== k && !(this.behind(T) && (k === 'game' || this.half >= this.cfg.np))) { this.endVote(T, k); this.dirty = true; return } } // a team that is behind doesn't give up the time it needs
       if (this.st === 'gap' && !(this.paused && this.pauseMid) && !this.reviewing && !this.repl && !this.chHold && this.req.proceed.has(o) && !this.req.proceed.has(T)) { this.req.proceed.add(T); this.afterGap(); return }
       if (this.st === 'gap' && !this.reviewing && !this.repl && this.rq[o] && !this.rq[T]) this.askReplace(T, this.rq[o] as any)
     }
@@ -638,6 +672,6 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     const now = Date.now()
     this.all({ t: 'state', phase: this.phase, half: this.half, np: this.cfg.np, names: this.names, timing: this.timing, tprop: this.tprop, psnap: this.psnap, gid: this.gid, clock: this.clock, run: this.runs(), score: this.score, st: this.st, cfg: this.cfg, host: this.host, pm: this.paused && this.pauseMid, paused: this.paused, note: this.note, qn: this.qn, items: ['gap', 'bgap', 'bonus'].includes(this.st) ? this.ev.filter(e => this.st === 'gap' || e.kind === 'tu').map(e => ({ id: e.id, kind: e.kind, team: e.team, name: e.name, ok: e.ok, ch: e.ch || null, ap: !!e.ap, sub: this.q?.sub })) : [], chFail: this.chFail, reviewing: this.reviewing, sr: this.sr, fmt: [...this.fmtDone], hasBn: !!this.q?.bn && !!this.won && (this.ev.some(x => x.kind === 'bn') || this.tmo.some(x => x.kind === 'bn')), rq: this.rq, repl: !!this.repl, hold: !!this.chHold, holdLeft: this.chHold ? Math.max(0, this.chHold.until - now) : 0, decide: this.decide ? { t: this.decide.t, kind: this.decide.kind, reason: this.decide.reason, left: Math.max(0, this.decide.until - Date.now()) } : null, holdBy: this.chHold?.t || null, ei: this.st === 'gap' || this.st === 'bgap' || this.st === 'bonus' ? this.ei : null, rules: this.rules, prop: this.prop,
       locked: [...this.locked], ps: this.ps, bp: this.bp, typed: this.typed, as: this.asec, gr: this.st === 'ans' || (this.st === 'bonus' && this.btyping) ? this.gr : 0, bsa: this.bsa, bt: this.btyping, judging: this.judging, rd: this.readEnd && this.ts ? this.readEnd - this.ts : 0, buzzer: this.buzzer, turn: this.turn, won: this.won, intr: this.intr, cut: this.cut, bi: this.bi, el: this.st === 'idle' || !this.ts ? 0 : this.elapsed(), rem: this.dl ? Math.max(0, (this.paused ? this.pauseAt : now) && this.dl - (this.paused ? this.pauseAt : now)) : 0,
-      req: { pause: [...this.req.pause], resume: [...this.req.resume], proceed: [...this.req.proceed], start: [...this.req.start], brk: [...this.req.brk], endsec: [...this.req.endsec], endgame: [...this.req.endgame] }, endReq: this.endReq, players: [...this.pl.values()].map(p => ({ id: p.id, name: p.name, seat: p.seat, elo: p.elo, sr: p.bot ? p.bot.sr : p.sr, bot: !!p.bot })) })
+      req: { pause: [...this.req.pause], resume: [...this.req.resume], proceed: [...this.req.proceed], start: [...this.req.start], brk: [...this.req.brk], endsec: [...this.req.endsec], endgame: [...this.req.endgame] }, endReq: this.endReq, players: [...this.pl.values()].map(p => ({ id: p.id, name: p.name, seat: p.seat, elo: p.elo, sr: p.bot ? p.bot.sr : p.sr, bot: p.bot ? { level: p.bot.level, main: p.bot.main || [] } : false })) })
   }
 }

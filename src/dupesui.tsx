@@ -57,8 +57,8 @@ function GroupView({ g, pos, total, onDone, onDismiss, onSkip, onPrev }: { g: Du
           <div style={{ lineHeight: 1.6, fontSize: 14.5 }}>{ws.map((w, j) => { const t = words(w); return <span key={j} style={!isK && t.length && !t.every(x => kw.has(x)) ? mark : undefined}><Tex s={w} />{' '}</span> })}</div>
           <div style={{ marginTop: 6, fontSize: 13.5 }}><b>Answer:</b> <Tex s={answerOf(q)} />{(q.ax || []).length > 0 && <span className="mu"> · also accepts {(q.ax || []).join(', ')}</span>}</div>
           {q.bn && <div className="mu" style={{ marginTop: 4, fontSize: 12.5 }}>Bonus: <Tex s={q.bn.length > 160 ? q.bn.slice(0, 160) + '…' : q.bn} /> → <Tex s={q.bc ? `${q.ba}) ${q.bc[q.ba || ''] ?? ''}` : q.ba || ''} /></div>}</div> })}</div>
-    <div className="card" style={{ margin: '12px 0 0', padding: 12 }}>
-      <b>Merged rating</b> <span className="mu">· ratings in this merge: {ratedList.length ? ratedList.map(f1).join(', ') : 'none (all unrated)'}</span>
+    <div className="mbox mmerge">
+      <b className="mbig">{b.res.d === null ? '–' : b.res.d.toFixed(1)}</b><b>Merged rating</b> <span className="mu">· ratings in this merge: {ratedList.length ? ratedList.map(f1).join(', ') : 'none (all unrated)'}</span>
       <div className="row" style={{ alignItems: 'center', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
         <label className="mu">How to combine <select value={method} onChange={e => setMethod(e.target.value as RateMethod)}>{METHODS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
         {method === 'custom' && <label className="mu">Rating (1–10) <input type="number" min={0} max={10} step={0.1} style={{ width: 90 }} value={custom} onChange={e => setCustom(e.target.value)} /></label>}
@@ -100,28 +100,27 @@ export function DuplicateFinder() {
     store.merge(items); bump(); const ids = new Set(bulk.map(g => g.id)); setGroups(gs => (gs || []).filter(g => !ids.has(g.id))); setPos(0)
     toast(`Merged ${items.length.toLocaleString()} groups (${bulkRemoved.toLocaleString()} questions removed).`)
   }
-  return <>
-    <div className="mu" style={{ marginBottom: 8 }}>Finds questions with almost the same wording. A pair only counts when the numbers match exactly, the answers agree, and both are the same kind (multiple choice or short answer) in the same subject. Copies that share the same text are included, so their separate ratings can be combined.</div>
-    <div className="row" style={{ alignItems: 'end', gap: 14, flexWrap: 'wrap' }}>
-      <label className="mu">Count as duplicates when at least <b>{thr}%</b> alike<input type="range" min={60} max={100} step={1} value={thr} onChange={e => setThr(+e.target.value)} style={{ width: '100%' }} /></label>
+  return <div className="mpage">
+    <section className="mc mbar"><label className="mu">Count as duplicates when at least <b>{thr}%</b> alike<input type="range" min={60} max={100} step={1} value={thr} onChange={e => setThr(+e.target.value)} style={{ width: '100%' }} /></label>
       <label className="mu"><input type="checkbox" checked={sameAns} onChange={e => setSameAns(e.target.checked)} /> Answers must match</label>
-      <button className="p" disabled={busy} onClick={scan}>{busy ? `Scanning… ${prog}%` : groups ? 'Scan again' : 'Find duplicates'}</button></div>
-    {nSkipped > 0 && <div className="mu" style={{ marginTop: 6, fontSize: 13 }}>{nSkipped} group{nSkipped === 1 ? '' : 's'} marked “not duplicates” are hidden. <button style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => { store.skipDupes(null); bump(); toast('Hidden groups will show again on the next scan.') }}>Show them again</button></div>}
-    {merges.length > 0 && <div className="mu" style={{ marginTop: 6, fontSize: 13 }}>⚠ {merges.length.toLocaleString()} merge{merges.length === 1 ? '' : 's'} saved in this browser only. To publish them for everyone, use <b>Download everything</b> under Publish and replace your published .json file.</div>}
-    {groups && <div style={{ marginTop: 12 }}>
-      {!groups.length ? <div className="card ok" style={{ padding: 12 }}>No duplicate groups at {thr}% — nothing to merge.</div> : <>
-        <div className="card" style={{ margin: '0 0 12px', padding: 12 }}>
-          <b>{groups.length.toLocaleString()} groups found</b> <span className="mu">· {groups.reduce((a, g) => a + g.members.length, 0).toLocaleString()} questions · {groups.filter(g => new Set(g.keys).size === 1).length.toLocaleString()} groups are identical copies</span>
-          <div className="row" style={{ alignItems: 'end', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
-            <label className="mu">Merge automatically every group at least <select value={bulkMin} onChange={e => setBulkMin(+e.target.value)}>{[100, 98, 95, 90, 85, thr].filter((v, i, a) => v >= thr && a.indexOf(v) === i).sort((a, b) => b - a).map(v => <option key={v} value={v}>{v}% alike{v === 100 ? ' (exact copies)' : ''}</option>)}</select></label>
-            <label className="mu">Rating <select value={bulkMethod} onChange={e => setBulkMethod(e.target.value as RateMethod)}>{METHODS.filter(m => m[0] !== 'custom').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-            <label className="mu"><input type="checkbox" checked={bulkCombine} onChange={e => setBulkCombine(e.target.checked)} /> combine accepted answers</label>
-            <button disabled={!bulk.length} onClick={runBulk}>Merge {bulk.length.toLocaleString()} group{bulk.length === 1 ? '' : 's'}…</button></div>
-          <div className="mu" style={{ fontSize: 12.5, marginTop: 4 }}>For each group the question that is rated, human-written and most complete is kept. Review the rest one by one below.</div></div>
-        <div key={groups[Math.min(pos, groups.length - 1)].id}><GroupView g={groups[Math.min(pos, groups.length - 1)]} pos={Math.min(pos, groups.length - 1)} total={groups.length}
+      {nSkipped > 0 && <span className="mu">{nSkipped} hidden as “not duplicates” · <button className="mlink" onClick={() => { store.skipDupes(null); bump(); toast('Hidden groups will show again on the next scan.') }}>show</button></span>}
+      <button className="p" disabled={busy} onClick={scan}>{busy ? `Scanning… ${prog}%` : groups ? 'Scan again' : 'Find duplicates'}</button></section>
+    {merges.length > 0 && <div className="mu msmall">⚠ {merges.length.toLocaleString()} merge{merges.length === 1 ? '' : 's'} saved in this browser only. Publish to share them with everyone.</div>}
+    <div className="mcols dupes">
+      <div>{!groups ? <section className="mc"><h3>Find duplicates</h3><div className="mu">Finds questions with almost the same wording. A pair only counts when the numbers match exactly, the answers agree, and both are the same kind in the same subject.</div></section>
+        : !groups.length ? <section className="mc">No duplicate groups at {thr}%. Nothing to merge.</section> : <section className="mc">
+          <div key={groups[Math.min(pos, groups.length - 1)].id}><GroupView g={groups[Math.min(pos, groups.length - 1)]} pos={Math.min(pos, groups.length - 1)} total={groups.length}
           onDone={() => drop(groups[Math.min(pos, groups.length - 1)].id)} onDismiss={() => { const g = groups[Math.min(pos, groups.length - 1)]; store.skipDupes(g.id); bump(); drop(g.id) }}
-          onSkip={() => setPos((p: number) => (p + 1) % groups.length)} onPrev={() => setPos((p: number) => Math.max(0, p - 1))} /></div></>}</div>}
-  </>
+          onSkip={() => setPos((p: number) => (p + 1) % groups.length)} onPrev={() => setPos((p: number) => Math.max(0, p - 1))} /></div></section>}</div>
+      <div className="mside">
+        <section className="mc"><h3>Merge clear cases together</h3><div className="mu">Keeps the most complete human-written copy of each group.</div>
+          {groups && groups.length > 0 ? <><div className="row"><label className="mu">At least <select value={bulkMin} onChange={e => setBulkMin(+e.target.value)}>{[100, 98, 95, 90, 85, thr].filter((v, i, a) => v >= thr && a.indexOf(v) === i).sort((a, b) => b - a).map(v => <option key={v} value={v}>{v}% alike</option>)}</select></label>
+            <label className="mu">Rating <select value={bulkMethod} onChange={e => setBulkMethod(e.target.value as RateMethod)}>{METHODS.filter(m => m[0] !== 'custom').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label></div>
+            <label className="mu"><input type="checkbox" checked={bulkCombine} onChange={e => setBulkCombine(e.target.checked)} /> Combine accepted answers</label>
+            <div><button disabled={!bulk.length} onClick={runBulk}>Preview {bulk.length.toLocaleString()} group{bulk.length === 1 ? '' : 's'}…</button></div></> : <div className="mu msmall">Run a scan first.</div>}</section>
+        <section className="mc"><h3>Merge history</h3><MergeHistory /></section>
+      </div>
+    </div></div>
 }
 
 /** Every merge made in this browser, newest first, each with Undo. */
@@ -131,11 +130,11 @@ export function MergeHistory() {
   const undo = (m: MergeRec[]) => { store.unmerge(m.map(x => x.id)); bump(); toast(m.length === 1 ? 'Merge undone.' : `${m.length.toLocaleString()} merges undone.`) }
   if (!ms.length) return <div className="mu">No merges made in this browser yet.{pub > 0 && <> {pub.toLocaleString()} question{pub === 1 ? ' was' : 's were'} already merged away in the published files.</>}</div>
   return <>
-    <div className="mu" style={{ marginBottom: 8 }}>{ms.length.toLocaleString()} merge{ms.length === 1 ? '' : 's'} in this browser{pub > 0 ? ` · ${pub.toLocaleString()} more are in the published files` : ''}. Undo brings the removed questions back and restores the kept question’s old text and rating.</div>
-    <div className="scroll" style={{ maxHeight: 380 }}>{shown.map(m => <div key={m.id} className="row" style={{ alignItems: 'center', gap: 8, margin: '6px 0', fontSize: 14 }}>
-      <div style={{ flex: 1, minWidth: 0 }}><b>{m.keeperLabel}</b> <span className="mu">· {m.removed.length ? `${m.removed.length} removed (${m.removed.map(r => r.label).join('; ').slice(0, 80)})` : 'identical copies combined'} · {m.rating}</span></div>
-      <button style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => undo([m])}>Undo</button></div>)}
+    <div className="scroll" style={{ maxHeight: 380 }}>{shown.map(m => <div key={m.id} className="mrow">
+      <div title={m.removed.map(r => r.label).join('; ')}><b>{m.removed.length ? `${m.removed.length + 1} copies → 1` : 'Identical copies combined'}</b><span className="mu">{m.keeperLabel} · {new Date(m.at).toLocaleDateString()} · {m.rating}</span></div>
+      <button onClick={() => undo([m])}>Undo</button></div>)}
       {!all && ms.length > shown.length && <button style={{ marginTop: 6 }} onClick={() => setAll(true)}>Show all {ms.length.toLocaleString()}</button>}</div>
+    <div className="mu msmall">Publish to share merges with everyone.{pub > 0 ? ` ${pub.toLocaleString()} more are in the published files.` : ''}</div>
     <div className="row" style={{ marginTop: 10 }}><button className="no" onClick={async () => { if (await confirmBox('Undo every merge?', `All ${ms.length.toLocaleString()} merges made in this browser will be undone.`, 'Undo all')) undo(ms) }}>Undo all merges…</button></div>
   </>
 }

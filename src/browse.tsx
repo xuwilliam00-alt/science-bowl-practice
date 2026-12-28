@@ -111,25 +111,4 @@ export function PracticeSetup({ play, exit }: { play: (o: any) => void; exit: ()
 }
 
 /** Moderators: rename how packets appear in the database for everyone (source, year, set, round). Download everything afterwards to publish the changes. */
-export function MetaEditor() {
-  const [, tick] = useState(0), [q, setQ] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState(''), [msg, setMsg] = useState('')
-  const bank = store.all(), over = store.meta()
-  const pk = new Map<string, { n: number; m: Meta }>(); bank.forEach(x => { const k = x.pk || 'Unknown', c = pk.get(k); if (c) c.n++; else pk.set(k, { n: 1, m: qMeta(x) }) })
-  const srcs = [...new Set([...pk.values()].map(v => v.m.src))].sort(), list = [...pk].filter(([k]) => !q || k.toLowerCase().includes(q.toLowerCase())).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
-  useEffect(() => { if (!from && srcs.length) setFrom(srcs[0]) }, [srcs.length])
-  const field = (k: string, name: keyof Meta, label: string, cur: string) => <label className="mu" style={{ fontSize: 12 }}>{label}<input key={k + name + cur} list={name === 'src' ? 'bl-srcs' : undefined} defaultValue={cur} style={{ width: '100%', boxSizing: 'border-box', padding: '6px 8px' }}
-    onBlur={e => { const v = e.target.value.trim(); if (v !== cur) { store.setMeta(k, { [name]: v }); tick(x => x + 1) } }} /></label>
-  return <>
-    <datalist id="bl-srcs">{srcs.map(s => <option key={s} value={s} />)}</datalist>
-    <div className="row" style={{ margin: '8px 0' }}><label className="mu">Rename a source everywhere<select style={{ width: '100%' }} value={from} onChange={e => setFrom(e.target.value)}>{srcs.map(s => <option key={s}>{s}</option>)}</select></label>
-      <label className="mu">New name<input style={{ width: '100%', boxSizing: 'border-box' }} value={to} onChange={e => setTo(e.target.value)} placeholder="e.g. NSB" /></label>
-      <button disabled={!from || !to.trim()} onClick={() => { const n = store.renameSource(from, to); setMsg(`Renamed the source on ${n} packet(s).`); setFrom(to.trim()); setTo(''); tick(x => x + 1) }}>Rename</button></div>
-    {msg && <div className="mu">{msg}</div>}
-    <input placeholder="Search packets" style={{ width: '100%', boxSizing: 'border-box', margin: '8px 0' }} value={q} onChange={e => setQ(e.target.value)} />
-    <div style={{ maxHeight: 420, overflow: 'auto' }}>{list.slice(0, 30).map(([k, v]) => <div key={k} style={{ margin: '10px 0', paddingBottom: 8, borderBottom: '1px solid var(--bd)' }}>
-      <div style={{ fontSize: 14 }}><b>{k}</b> <span className="mu">({v.n} Q){over[k] && Object.keys(over[k]).length ? ' · edited' : ''}</span></div>
-      <div className="row" style={{ marginTop: 4 }}>{field(k, 'src', 'Source', v.m.src)}{field(k, 'year', 'Year', v.m.year)}{field(k, 'set', 'Set', v.m.set)}{field(k, 'rnd', 'Round', v.m.rnd)}</div>
-      {over[k] && Object.keys(over[k]).length > 0 && <button style={{ marginTop: 4, padding: '4px 8px', fontSize: 12 }} onClick={() => { store.setMeta(k, null); tick(x => x + 1) }}>Undo edits</button>}</div>)}
-      {list.length > 30 && <div className="mu">Showing 30 of {list.length}. Search to narrow the list.</div>}{!list.length && <div className="mu">No packets found.</div>}</div></>
-}
 void metaFromName

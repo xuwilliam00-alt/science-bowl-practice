@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - run: npx --yes tsx tests/answers.test.ts
       - run: npm run build
         env:
           VITE_AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}

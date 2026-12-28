@@ -414,3 +414,10 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 .hbars svg{display:block}
 .hbars b,.hbars .mu{white-space:nowrap;text-align:right;margin:0}
 @media(max-width:520px){.hbars{grid-template-columns:max-content minmax(40px,1fr) max-content;column-gap:8px}.hbars .mu{grid-column:2/-1;margin-top:-8px}}
+
+.perf td.est{color:var(--mu);font-style:italic}
+
+/* how each subject's rating is built */
+.sbchips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.sbchips button{flex:0 0 auto;width:auto;white-space:nowrap;margin:0}
+.sbg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:8px 28px}.sbg>div{min-width:0;display:flex;flex-direction:column;gap:6px}
+.sbcap{font-size:12.5px;margin:0 0 10px}

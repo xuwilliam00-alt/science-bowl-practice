@@ -42,9 +42,11 @@ export function useSeries(S: any, log: any[]) {
 
 const tag = (np: number, p: number) => (np === 2 ? 'H' : np === 3 ? 'T' : np === 4 ? 'Q' : np === 5 ? 'F' : np === 6 ? 'S' : 'P') + p
 
-function Chart({ kind, ser, NM, S }: { kind: 'diff' | 'wp'; ser: ReturnType<typeof useSeries>; NM: Record<string, string>; S: any }) {
+/** `video` draws the graph at a video panel's own size so its text stays readable. */
+type Vid = { w: number; h: number }
+function Chart({ kind, ser, NM, S, video }: { kind: 'diff' | 'wp'; ser: ReturnType<typeof useSeries>; NM: Record<string, string>; S: any; video?: Vid }) {
   const { pts, wp, total, np, ots, len, start } = ser, id = useId().replace(/[^a-zA-Z0-9]/g, ''), svg = useRef<SVGSVGElement>(null), [hov, setHov] = useState<number | null>(null)
-  const W = 640, H = 175, L = 36, R = 14, T = 30, B = 22, w = W - L - R, h = H - T - B, X = (t: number) => L + (total ? t / total : 0) * w
+  const W = video?.w || 640, H = video?.h || 175, L = 36, R = 14, T = 30, B = 22, w = W - L - R, h = H - T - B, X = (t: number) => L + (total ? t / total : 0) * w
   const mx = Math.max(10, Math.ceil(Math.max(...pts.map(p => Math.abs(p.a - p.b))) / 10) * 10)
   const val = (k: number) => kind === 'wp' ? wp[k] : (pts[k].a - pts[k].b)
   const Y = (v: number) => kind === 'wp' ? T + (1 - v) * h : T + (mx - v) / (2 * mx) * h, mid = Y(kind === 'wp' ? .5 : 0)
@@ -83,13 +85,13 @@ function Chart({ kind, ser, NM, S }: { kind: 'diff' | 'wp'; ser: ReturnType<type
     <div className="mu greadout">{P.qn ? `Q${P.qn}${P.sub ? ' · ' + subName(P.sub) : ''}${P.part === 'tu' ? ' · toss-up' : P.part === 'bn' ? ' · bonus' : ''} · ` : P.live ? 'Now · ' : 'Start · '}{S.phase === 'over' && k === n ? 'final' : `${mmss(left(P.t))} left in ${per(P.t) > np ? periodLabel(np, per(P.t)) : periodLabel(np, per(P.t)).toLowerCase()}`} · {NM.A} {P.a} – {P.b} {NM.B}{kind === 'wp' ? ` · ${NM[pA >= .5 ? 'A' : 'B']} ${pct(pA >= .5 ? pA : 1 - pA)}%` : ''}</div>
   </div>
 }
-export const Momentum = ({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) => { const ser = useSeries(S, log); return log.length || S.phase === 'play' ? <Chart kind="diff" ser={ser} NM={NM} S={S} /> : <div className="card mu">The momentum graph appears after the first question.</div> }
-export const WinProb = ({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) => { const ser = useSeries(S, log); return S.phase === 'lobby' ? <div className="card mu">The win probability graph appears once the game starts.</div> : <Chart kind="wp" ser={ser} NM={NM} S={S} /> }
+export const Momentum = ({ S, log, NM, video }: { S: any; log: any[]; NM: Record<string, string>; video?: Vid }) => { const ser = useSeries(S, log); return log.length || S.phase === 'play' ? <Chart kind="diff" ser={ser} NM={NM} S={S} video={video} /> : <div className="card mu">The momentum graph appears after the first question.</div> }
+export const WinProb = ({ S, log, NM, video }: { S: any; log: any[]; NM: Record<string, string>; video?: Vid }) => { const ser = useSeries(S, log); return S.phase === 'lobby' ? <div className="card mu">The win probability graph appears once the game starts.</div> : <Chart kind="wp" ser={ser} NM={NM} S={S} video={video} /> }
 
 /** Both teams' scores plotted against question number (one line per team). */
-function ScoreChart({ ser, NM, S, log }: { ser: ReturnType<typeof useSeries>; NM: Record<string, string>; S: any; log: any[] }) {
+function ScoreChart({ ser, NM, S, log, video }: { ser: ReturnType<typeof useSeries>; NM: Record<string, string>; S: any; log: any[]; video?: Vid }) {
   const { pts } = ser, [hov, setHov] = useState<number | null>(null), svg = useRef<SVGSVGElement>(null)
-  const W = 1280, H0 = 175, SY = H0 + 6, H = H0 + 46, L = 36, R = 14, T = 16, B = 24, w = W - L - R, h = H0 - T - B // below the plot: a strip of markers, one column per question
+  const W = video?.w || 1280, H0 = video?.h || 175, SY = H0 + 6, H = video ? H0 : H0 + 46, L = 36, R = video ? 40 : 14, T = 16, B = 24, w = W - L - R, h = H0 - T - B // below the plot: a strip of markers, one column per question
   const xs = pts.map(p => p.part === 'tu' ? p.qn - .45 : p.qn), qmax = Math.max(1, ...xs), top = Math.max(10, Math.ceil(Math.max(...pts.map(p => Math.max(p.a, p.b))) / 20) * 20)
   const X = (q: number) => L + q / qmax * w, Y = (v: number) => T + (1 - v / top) * h, n = pts.length - 1, k = hov ?? n, P = pts[k]
   const path = (f: (p: typeof pts[number]) => number) => pts.map((p, i) => (i ? 'L' : 'M') + X(xs[i]).toFixed(1) + ',' + Y(f(p)).toFixed(1)).join(' ')
@@ -104,8 +106,9 @@ function ScoreChart({ ser, NM, S, log }: { ser: ReturnType<typeof useSeries>; NM
       <path d={path(p => p.a)} fill="none" stroke="var(--ta)" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />
       <path d={path(p => p.b)} fill="none" stroke="var(--tb)" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" strokeDasharray="1 0" />
       {n > 0 && <g><circle cx={X(xs[n])} cy={Y(pts[n].a)} r="3.4" fill="var(--ta)" /><circle cx={X(xs[n])} cy={Y(pts[n].b)} r="3.4" fill="var(--tb)" /></g>}
+      {video && n > 0 && (['a', 'b'] as const).map(t => { const o = t === 'a' ? 'b' : 'a', low = pts[n][t] < pts[n][o] || (pts[n].a === pts[n].b && t === 'b'); return <text key={t} x={X(xs[n]) + 7} y={Y(pts[n][t]) + (Math.abs(Y(pts[n].a) - Y(pts[n].b)) < 13 ? (low ? 11 : -3) : 4)} fontSize="13" fontWeight="800" fill={`var(--t${t})`}>{pts[n][t]}</text> })}
       {/* colored stripes along the bottom, like IsoBowl: one column per question. Row 1: who got the toss-up. Row 2: bonus correct. Row 3: negs. */}
-      {(() => { const cw = Math.max(4, Math.min(30, w / Math.max(1, qmax) * .62)), RH = 9, G = 3, row = (i: number) => SY + 3 + i * (RH + G)
+      {!video && (() => { const cw = Math.max(4, Math.min(30, w / Math.max(1, qmax) * .62)), RH = 9, G = 3, row = (i: number) => SY + 3 + i * (RH + G)
         return <g>
           {['TU', 'BN', 'NEG'].map((t, i) => <text key={t} x={L - 7} y={row(i) + RH - 1} textAnchor="end" fontSize="9" fill="var(--mu)">{t}</text>)}
           {Array.from({ length: 3 }, (_, i) => <rect key={i} x={L} y={row(i)} width={w} height={RH} fill="var(--sub2, #0001)" opacity=".5" rx="2" />)}
@@ -118,10 +121,10 @@ function ScoreChart({ ser, NM, S, log }: { ser: ReturnType<typeof useSeries>; NM
         </g> })()}
       {hov !== null && <line x1={X(xs[k])} x2={X(xs[k])} y1={T} y2={SY + 42} stroke="var(--tx)" strokeWidth="1" opacity=".5" />}
     </svg>
-    <div className="glegend"><span><i className="sw" style={{ background: 'var(--ta)' }} />{NM.A} won the toss-up</span><span><i className="sw" style={{ background: 'var(--tb)' }} />{NM.B} won the toss-up</span><span><i className="sw" style={{ background: 'var(--ok)' }} />Bonus correct</span><span><i className="sw" style={{ background: '#c026d3' }} />Neg</span></div>
-    <div className="mu greadout">{P.qn ? `Q${P.qn}${P.sub ? ' · ' + subName(P.sub) : ''}${P.part === 'tu' ? ' · toss-up' : P.part === 'bn' ? ' · bonus' : ''} · ` : 'Start · '}{NM.A} {P.a} – {P.b} {NM.B} · x axis: question number</div>
+    {!video && <><div className="glegend"><span><i className="sw" style={{ background: 'var(--ta)' }} />{NM.A} won the toss-up</span><span><i className="sw" style={{ background: 'var(--tb)' }} />{NM.B} won the toss-up</span><span><i className="sw" style={{ background: 'var(--ok)' }} />Bonus correct</span><span><i className="sw" style={{ background: '#c026d3' }} />Neg</span></div>
+    <div className="mu greadout">{P.qn ? `Q${P.qn}${P.sub ? ' · ' + subName(P.sub) : ''}${P.part === 'tu' ? ' · toss-up' : P.part === 'bn' ? ' · bonus' : ''} · ` : 'Start · '}{NM.A} {P.a} – {P.b} {NM.B} · x axis: question number</div></>}
   </div>
 }
-export const ScoreByQ = ({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) => { const ser = useSeries(S, log); return <ScoreChart ser={ser} NM={NM} S={S} log={log} /> }
+export const ScoreByQ = ({ S, log, NM, video }: { S: any; log: any[]; NM: Record<string, string>; video?: Vid }) => { const ser = useSeries(S, log); return <ScoreChart ser={ser} NM={NM} S={S} log={log} video={video} /> }
 /** Win probability and momentum side by side, with the score-by-question graph underneath. */
 export const GraphPanel = ({ S, log, NM, hex, noScore }: { S: any; log: any[]; NM: Record<string, string>; hex?: ReactNode; noScore?: boolean }) => <div className="gpanel"><div className={hex ? 'gtop' : 'gpair'}>{hex ? <><div className="gstack"><WinProb S={S} log={log} NM={NM} /><Momentum S={S} log={log} NM={NM} /></div><div className="card gcard ghex"><div style={{ textAlign: 'left' }}><b>Performance by subject</b><div className="mu" style={{ fontSize: 12.5, marginBottom: 4 }}>This match so far, 0–10</div></div><div className="ghexb">{hex}</div></div></> : <><WinProb S={S} log={log} NM={NM} /><Momentum S={S} log={log} NM={NM} /></>}</div>{!noScore && <ScoreByQ S={S} log={log} NM={NM} />}</div>

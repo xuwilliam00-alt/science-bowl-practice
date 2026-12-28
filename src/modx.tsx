@@ -2,7 +2,7 @@ import { unrate } from './engine'
 import { useEffect, useState } from 'react'
 import { API, GLOBAL_OPEN, aiQueue, aiSub, aiGet, store, type QueueRow } from './platform'
 import { QuestionEditor } from './qedit'
-import { qkey, qMeta } from './read'
+import { qkey, qMeta, stemOnly } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
 import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, upholdReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
@@ -11,38 +11,60 @@ import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
 import { ALL_SUBJECTS, subName, type Profile } from './types'
 
-/** Reports from every player (stored on the server) plus any made in this browser before the server was reachable. */
-export function ModReports({ mutate }: { mutate: (f: (P: Profile) => void) => void }) {
+/** Reports from every player (stored on the server) plus any made in this browser before the server was reachable: queue, question and log side by side. */
+export function ModReports({ mutate, onCount }: { mutate: (f: (P: Profile) => void) => void; onCount?: (n: number) => void }) {
   const [srv, setSrv] = useState<any[]>([]), [err, setErr] = useState(''), [, tick] = useState(0), [editing, setEditing] = useState<string | null>(null), [edited, setEdited] = useState<Record<string, boolean>>({}), [afOn, setAfOn] = useState(autoFixOn()), [revBusy, setRevBusy] = useState(''), [link, setLink] = useState(''), [savedLink, setSavedLink] = useState(''), [rb, setRb] = useState<Record<string, boolean>>({})
+  const [sel, setSel] = useState(''), [view, setView] = useState<'open' | 'done'>('open'), [log, setLog] = useState<RepLog[]>([]), [logV, setLogV] = useState(0)
   const local: any[] = (() => { try { return JSON.parse(localStorage.getItem('bl-question-reports') || '[]') } catch { return [] } })()
-  const load = () => { if (!API) return setErr('The server is not connected, so only reports made in this browser can be shown.'); listReports().then(r => { setSrv(r); setErr('') }).catch(e => setErr(e?.message || 'Could not load reports from the server.')) }
+  const loadLog = () => { setLogV(v => v + 1); if (API) listRepLog().then(setLog).catch(() => {}) }
+  const load = () => { loadLog(); if (!API) return setErr('The server is not connected, so only reports made in this browser can be shown.'); listReports().then(r => { setSrv(r); setErr('') }).catch(e => setErr(e?.message || 'Could not load reports from the server.')) }
   useEffect(load, []); useEffect(() => { getDriveLink().then(l => { setLink(l); setSavedLink(l) }).catch(() => {}) }, [])
+  useEffect(() => { onCount?.(srv.length + local.length) }, [srv.length, local.length])
+  const note_ = (kind: string, i: string, text: string) => { addRepLog(kind, i, text); setTimeout(loadLog, 600) }
   const saveLink = async () => { try { await setDriveLink(link.trim()); setSavedLink(link.trim()); toast(link.trim() ? 'Source folder saved: the AI will use it for every report.' : 'Source folder removed.') } catch (e: any) { toast(e?.message || 'Could not save the link.', false) } }
   /** The reported question as it is in the bank now (found by its key, or by its text). */
   const find = (r: any): Question | undefined => { const bank = store.all(); return (r.key && bank.find(q => qkey(q) === r.key)) || bank.find(q => q.tu === r.question) || bank.find(q => qkey({ sub: r.sub, tu: r.question }) === qkey(q)) }
-  const reviewAll = async () => { setRevBusy('Starting…'); try { const [f, l] = await reviewAllReports((d, t) => setRevBusy(`Reviewing ${d}/${t}…`)); toast(`AI review done: ${f} fixed now, ${l} still need a human (reasons are shown on each report).`) } catch (e: any) { toast(e?.message || 'The AI review failed.', false) } setRevBusy(''); tick(n => n + 1) }
-  const recover = async (i: string, q: Question, r: any) => { setRb(b => ({ ...b, [i]: true })); try { const n = await tryRecover(q, String(r.note || ''), i); if (n) { const d = afNotes(); d[i] = n; localStorage.setItem('bl-autofix-notes', JSON.stringify(d)); toast(n.fixed ? 'Recovered and applied from the source PDF.' : n.why, n.fixed) } else toast('Paste the Google Drive source link at the top of this list first.', false) } catch (e: any) { toast(e?.message || 'Could not read the source.', false) } setRb(b => ({ ...b, [i]: false })); tick(n => n + 1) }
-  const row = (r: any, i: string, del: () => void, where: string, uphold: () => Promise<void>) => {
-    const q = find(r), open = editing === i, note = afNotes()[i]
-    return <div className="card" key={i}><b>{subName(r.sub || '')} · {r.source}</b>
-      <div style={{ whiteSpace: 'pre-line' }}><Tex s={q ? q.tu : r.question || ''} /></div>
-      <div className="mu">Answer: {q ? (q.choices ? `${q.ans}) ${q.choices[q.ans] ?? ''}` : q.ans) : r.answer} · difficulty {(q ? q.d : r.difficulty) != null ? Number(q ? q.d : r.difficulty).toFixed(3) : '—'}</div>
-      <div style={{ margin: '6px 0' }}><b>Report:</b> {r.note || 'Player report'}</div>
-      {q && store.isHidden(q) && <div style={{ color: 'var(--bad)', margin: '4px 0' }}><b>Hidden from players</b> until you fix it and press “Approve and show again”.</div>}
-      <div className="mu">{where} · {new Date(r.at || r.ts || 0).toLocaleString()}{edited[i] ? ' · ✓ edited' : ''}</div>
-      {note && <div className="mu" style={{ margin: '4px 0' }}><b>AI review:</b> {note.fixed ? 'fixed. ' : 'not fixed. '}{note.why}</div>}
-      {open && q && <QuestionEditor q={q} onClose={() => setEditing(null)} onSaved={() => { setEdited(e => ({ ...e, [i]: true })); addRepLog('edited', i, 'Edited by hand'); tick(n => n + 1) }} />}
-      <div className="row" style={{ marginTop: 8 }}>
-        {q && <button disabled={!!rb[i] || !savedLink} title={savedLink ? 'Find this question in the source folder and apply it' : 'Set the source folder link first'} onClick={() => recover(i, q, r)}>{rb[i] ? 'Searching the source…' : 'Recover from source'}</button>}{q ? <button onClick={() => setEditing(open ? null : i)}>{open ? 'Close editor' : '✏️ Edit question'}</button> : <span className="mu">This question is no longer in the bank, so it can't be edited here.</span>}
-        {q && store.isHidden(q) && <button className="p" onClick={async () => { try { await approveQuestion(qkey(q)); addRepLog('approved', i, 'Approved and shown again'); const k = await listHidden(); store.setHidden(k); tick(n => n + 1); toast('Approved: players can be served this question again.') } catch (e: any) { toast(e?.message || 'Could not approve.', false) } }}>Approve and show again</button>}
-        <button className="p" title="The report is right: the reporter’s rating change from this question is taken back" onClick={async () => { try { await uphold(); addRepLog('upheld', i, 'Upheld: ' + String(r.note || '').slice(0, 120)); toast('Upheld. The reporter’s rating is corrected.') } catch (e: any) { toast(e?.message || 'Could not uphold.', false) } }}>Uphold report</button>
-        <button title="The question was fine: no rating changes" onClick={() => { addRepLog('rejected', i, (edited[i] ? 'Rejected after edit: ' : 'Rejected: ') + String(r.note || '').slice(0, 120)); del() }}>Reject report</button>
-      </div></div>
+  const reviewAll = async () => { setRevBusy('Starting…'); try { const [f, l] = await reviewAllReports((d, t) => setRevBusy(`Reviewing ${d}/${t}…`)); toast(`AI review done: ${f} fixed now, ${l} still need a human (reasons are shown on each report).`) } catch (e: any) { toast(e?.message || 'The AI review failed.', false) } setRevBusy(''); loadLog(); tick(n => n + 1) }
+  const recover = async (i: string, q: Question, r: any) => { setRb(b => ({ ...b, [i]: true })); try { const n = await tryRecover(q, String(r.note || ''), i); if (n) { const d = afNotes(); d[i] = n; localStorage.setItem('bl-autofix-notes', JSON.stringify(d)); toast(n.fixed ? 'Recovered and applied from the source PDF.' : n.why, n.fixed) } else toast('Paste the Google Drive source link at the top first.', false) } catch (e: any) { toast(e?.message || 'Could not read the source.', false) } setRb(b => ({ ...b, [i]: false })); loadLog(); tick(n => n + 1) }
+  const dropLocal = (n: number) => { const a = [...local]; a.splice(n, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }
+  const items = [
+    ...srv.map(r => ({ r, i: reportId(r, 0, true), who: '@' + (r.by || 'guest'), del: async () => { await deleteReport(r.id).catch(() => {}); load() }, uphold: async () => { await upholdReport(r.id); load() } })),
+    ...local.map((r, n) => ({ r, i: reportId(r, n, false), who: 'this browser', del: () => dropLocal(n), uphold: async () => { if (r.hids?.length) mutate(P => { unrate(P, r.sub, r.hids) }); dropLocal(n) } }))
+  ]
+  const approve = async (i: string, q: Question) => { await approveQuestion(qkey(q)); note_('approved', i, 'Approved and shown again'); store.setHidden(await listHidden()); tick(n => n + 1) }
+  const cur = items.find(x => x.i === sel) || items[0]
+  const done = log.filter(l => ['upheld', 'rejected', 'dismissed'].includes(l.kind))
+  const detail = () => {
+    if (!cur) return <section className="mc"><div className="mu">{view === 'open' ? 'No reports are waiting.' : 'Pick the Open tab to work on a report.'}</div></section>
+    const { r, i, who, del, uphold } = cur, q = find(r), note = afNotes()[i], text = String(r.note || 'Player report')
+    return <section className="mc"><h3>{subName(r.sub || '')} · {r.source || 'unknown packet'}</h3>
+      <div className="mchips"><span className="mchip">DIFFICULTY {(q ? q.d : r.difficulty) != null ? Number(q ? q.d : r.difficulty).toFixed(3) : '—'}</span>{q && store.isHidden(q) && <span className="mchip bad">HIDDEN FROM PLAYERS</span>}{edited[i] && <span className="mchip ok">EDITED</span>}</div>
+      <div className="mqtext"><Tex s={q ? stemOnly(q.tu, q.choices) : r.question || ''} />{q?.choices && Object.entries(q.choices).map(([k, v]) => <div key={k}>{k}) <Tex s={v as string} /></div>)}</div>
+      <div><b>Current answer:</b> <Tex s={q ? (q.choices ? `${q.ans}) ${q.choices[q.ans] ?? ''}` : q.ans) : String(r.answer ?? '')} /></div>
+      <div className="mbox warn"><b>Report:</b> {text} <span className="mu">({who}, {new Date(r.at || r.ts || 0).toLocaleString()})</span></div>
+      {note && <div className="mbox"><b>AI review:</b> {note.fixed ? 'fixed. ' : 'not fixed. '}{note.why}</div>}
+      {q ? <div className="mbtns"><button onClick={() => setEditing(editing === i ? null : i)}>{editing === i ? 'Close editor' : '✏️ Edit question'}</button><button disabled={!!rb[i] || !savedLink} title={savedLink ? 'Find this question in the source folder and apply it' : 'Set the source folder link first'} onClick={() => recover(i, q, r)}>{rb[i] ? 'Searching the source…' : 'Recover from source'}</button>{store.isHidden(q) && <button onClick={() => approve(i, q).then(() => toast('Approved: players can be served this question again.')).catch(e => toast(e?.message || 'Could not approve.', false))}>Approve and show again</button>}</div>
+        : <div className="mu">This question is no longer in the bank, so it can’t be edited here.</div>}
+      {editing === i && q && <QuestionEditor q={q} onClose={() => setEditing(null)} onSaved={() => { setEdited(e => ({ ...e, [i]: true })); note_('edited', i, 'Edited by hand'); tick(n => n + 1) }} />}
+      <div className="mdecide"><span className="mlbl">Decision</span><div className="mbtns">
+        <button className="p" title="The report is right: the reporter’s rating change from this question is taken back" onClick={async () => { try { const fixed = !!q && (edited[i] || !!note?.fixed); await uphold(); note_('upheld', i, 'Upheld: ' + text.slice(0, 120)); if (fixed && q && store.isHidden(q)) await approve(i, q).catch(() => {}); toast('Upheld. The reporter’s rating is corrected.') } catch (e: any) { toast(e?.message || 'Could not uphold.', false) } }}>Uphold · reverse the loss</button>
+        <button title="The question was fine: no rating changes" onClick={() => { note_('rejected', i, 'Rejected: ' + text.slice(0, 120)); del() }}>Reject · rating stands</button>
+        <button title="Remove it from the queue without a ruling" onClick={() => { note_('dismissed', i, 'Dismissed: ' + text.slice(0, 120)); del() }}>Dismiss</button></div>
+        <div className="mu msmall">Upholding a question you have edited, or the AI has fixed, also shows it to players again.</div></div>
+    </section>
   }
-  return <div><div className="row" style={{ alignItems: 'center' }}><input style={{ flex: 1, minWidth: 220 }} placeholder="Google Drive link to the folder (or PDF) of source question sets, shared with anyone with the link" value={link} onChange={e => setLink(e.target.value)} /><button className={link.trim() !== savedLink ? 'p' : ''} disabled={link.trim() === savedLink} onClick={saveLink}>Save source</button></div><div className="mu" style={{ margin: '2px 0 6px' }}>The AI uses this one link for everything report-related: it finds the right file by tournament, year and round, and tries to recover the original of any question it cannot fix itself.</div><div className="row" style={{ alignItems: 'center' }}><label style={{ display: 'flex', gap: 6, alignItems: 'center' }} title="When on, the AI checks new reports in the background on this device and fixes formatting or the answer key (it never rewrites the wording)."><input type="checkbox" checked={afOn} onChange={e => { setAutoFixOn(e.target.checked); setAfOn(e.target.checked) }} /> Automatic AI review of reports</label><button disabled={!!revBusy} onClick={reviewAll}>{revBusy || 'AI review all'}</button></div><div className="row"><button onClick={load}>Refresh</button><span className="mu">{srv.length} from players · {local.length} from this browser</span></div>{err && <div className="mu" style={{ color: 'var(--bad)' }}>{err}</div>}
-    {srv.map(r => row(r, reportId(r, 0, true), async () => { await deleteReport(r.id).catch(() => {}); load() }, 'reported by @' + (r.by || 'guest'), async () => { await upholdReport(r.id); load() }))}
-    {local.map((r, i) => row(r, reportId(r, i, false), () => { const a = [...local]; a.splice(i, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }, 'this browser', async () => { if (r.hids?.length) mutate(P => { unrate(P, r.sub, r.hids) }); const a = [...local]; a.splice(i, 1); localStorage.setItem('bl-question-reports', JSON.stringify(a)); tick(x => x + 1) }))}
-    {!srv.length && !local.length && <div className="mu" style={{ marginTop: 8 }}>No reports yet.</div>}</div>
+  return <div className="mpage">
+    <section className="mc mbar"><input placeholder="Source folder: Google Drive link to the original question sets (shared with anyone with the link)" value={link} onChange={e => setLink(e.target.value)} /><button className={link.trim() !== savedLink ? 'p' : ''} disabled={link.trim() === savedLink} onClick={saveLink}>Save source</button>
+      <label title="When on, the AI checks new reports in the background on this device and fixes formatting or the answer key (it never rewrites the wording)."><input type="checkbox" checked={afOn} onChange={e => { setAutoFixOn(e.target.checked); setAfOn(e.target.checked) }} /> AI checks new reports automatically</label><button disabled={!!revBusy} onClick={reviewAll}>{revBusy || 'AI review all'}</button><button onClick={load}>Refresh</button></section>
+    {err && <div className="mu" style={{ color: 'var(--bad)' }}>{err}</div>}
+    <div className="mcols reports">
+      <section className="mc"><h3>Waiting · {items.length}</h3><div className="seg2"><button className={view === 'open' ? 'on' : ''} onClick={() => setView('open')}>Open {items.length}</button><button className={view === 'done' ? 'on' : ''} onClick={() => setView('done')}>Resolved</button></div>
+        <div className="mqueue">{view === 'open' ? items.map(x => { const q = find(x.r); return <button key={x.i} className={'mqitem' + (cur?.i === x.i ? ' on' : '')} onClick={() => { setSel(x.i); setEditing(null) }}><b>{subName(x.r.sub || '')} · {String(x.r.note || 'player report').slice(0, 40)}</b><span className="mu">{x.who} · {ago(x.r.at || x.r.ts || 0)}{q && store.isHidden(q) ? ' · hidden from players' : ''}</span></button> })
+          : done.map(l => <div key={l.id} className="mrow"><div><b>{l.text.slice(0, 60)}</b><span className="mu">@{l.who} · {ago(l.ts)}</span></div></div>)}
+          {view === 'done' && !done.length && <div className="mu">Nothing resolved yet.</div>}</div></section>
+      {detail()}
+      <section className="mc"><h3>Report log</h3><ModReportLog key={logV} /></section>
+    </div></div>
 }
 
 /** Moderators reset a player's rating in one subject (and their confidence goes back to 0%; they place again). */
@@ -71,13 +93,13 @@ export function ModAccess() {
     const n = loaded; if (!n) return; const on = ALL_SUBJECTS.map(x => x[0]).filter(k => st[k] === 'on'), off = ALL_SUBJECTS.map(x => x[0]).filter(k => st[k] === 'off')
     setBusy(true); try { await setAccessFor(n, on, off); toast(`Saved for @${n}. They get it the next time they sign in or reload.`); refresh() } catch (e: any) { toast(e?.message || 'Could not save.', false) } setBusy(false)
   }
-  const btn = (k: string, v: St, label: string) => <button key={v} className={st[k] === v ? 'p' : ''} onClick={() => setSt({ ...st, [k]: v })}>{label}</button>
+  const btn = (k: string, v: St, label: string) => <button key={v} className={st[k] === v ? 'on' : ''} aria-pressed={st[k] === v} onClick={() => setSt({ ...st, [k]: v })}>{label}</button>
   return <div>
     <div className="row"><input placeholder="Player username" value={u} onChange={e => { setU(e.target.value); setLoaded('') }} style={{ flex: 2 }} /><button disabled={!API} onClick={() => load()}>Load</button></div>
     {!API && <div className="mu">Per-account access needs the Cloudflare server.</div>}
     {loaded && <div style={{ marginTop: 8 }}>
       <div className="mu">Subjects for <b>@{loaded}</b>. Site-wide, {GLOBAL_OPEN.length === ALL_SUBJECTS.length ? 'every subject is open.' : GLOBAL_OPEN.map(s => subName(s)).join(', ') + ' are open and the rest are closed.'}</div>
-      {ALL_SUBJECTS.map(([k, n]) => <div className="row" key={k} style={{ alignItems: 'center', margin: '4px 0' }}><div style={{ width: 120 }}>{n}</div>{btn(k, 'default', `Default (${GLOBAL_OPEN.includes(k) ? 'open' : 'closed'})`)}{btn(k, 'on', 'Turn on')}{btn(k, 'off', 'Restrict')}</div>)}
+      {ALL_SUBJECTS.map(([k, n]) => <div className="mrow" key={k}><b>{n}</b><div className="seg2" title={`Default is ${GLOBAL_OPEN.includes(k) ? 'open' : 'closed'}`}>{btn(k, 'default', 'Default')}{btn(k, 'on', 'Turn on')}{btn(k, 'off', 'Restrict')}</div></div>)}
       <div className="row" style={{ marginTop: 8 }}><button className="p" disabled={busy} onClick={save}>Save for @{loaded}</button></div></div>}
     {list.length > 0 && <div style={{ marginTop: 12 }}><div className="mu" style={{ fontWeight: 600 }}>Accounts with custom access</div>
       {list.map(r => <div className="row" key={r.name} style={{ alignItems: 'center', margin: '4px 0' }}><span style={{ flex: 1 }}><b>@{r.name}</b> <span className="mu">{r.on.length ? 'on: ' + r.on.map(subName).join(', ') : ''}{r.on.length && r.off.length ? ' · ' : ''}{r.off.length ? 'restricted: ' + r.off.map(subName).join(', ') : ''}</span></span><button onClick={() => { setU(r.name); setSt(fromLists(r.on, r.off)); setLoaded(r.name) }}>Edit</button></div>)}</div>}
@@ -122,7 +144,7 @@ export function ModUsers() {
   const online = (rows || []).filter(r => r.online).length, offN = (rows || []).filter(r => r.off).length
   return <div>
     <div className="row" style={{ marginBottom: 8 }}><input placeholder="Search usernames" value={q} onChange={e => setQ(e.target.value)} style={{ flex: 2 }} />
-      <select value={filter} onChange={e => setFilter(e.target.value as any)}><option value="all">All accounts</option><option value="online">Active now</option><option value="off">Deactivated</option></select><button onClick={load}>Refresh</button></div>
+      <div className="seg2">{([['all', 'All'], ['online', 'Active now'], ['off', 'Deactivated']] as const).map(([v, t]) => <button key={v} className={filter === v ? 'on' : ''} onClick={() => setFilter(v)}>{t}</button>)}</div><button onClick={load}>Refresh</button></div>
     <div className="mu" style={{ marginBottom: 6 }}>{rows ? `${rows.length.toLocaleString()} accounts · ${online} active in the last 2 minutes · ${offN} deactivated` : 'Loading…'}</div>
     {err && <div className="card no">{err}</div>}
     <div className="scroll" style={{ maxHeight: 460 }}>{list.map(r => <div key={r.name} className="row" style={{ margin: '6px 0', alignItems: 'center' }}>
@@ -168,23 +190,23 @@ export function ModGuestCodes() {
   const remove = async (g: GuestCode) => { try { await deleteGuestCode(g.id); load() } catch (e: any) { toast(e?.message || 'Could not remove it.', false) } }
   if (!API) return <div className="mu">Guest codes need the Cloudflare server.</div>
   const status = (g: GuestCode) => g.status === 'unused' ? <span className="pill">not used yet</span> : g.status === 'active' ? <span className="pill" style={{ color: 'var(--ok)' }}>active · {left(g.exp - now)} left</span> : g.status === 'revoked' ? <span className="pill">revoked</span> : <span className="pill">{g.first ? 'ended' : 'expired unused'}</span>
-  return <div>
-    <div className="mu">Make a code you can give to someone. They type it at the access screen (where the main access code goes) and get the app for the hrs and min you choose, up to 24 hrs. The time starts either right away or the first time the code is used (your choice below), and the person is locked out when it ends. Anyone who knows the code shares the same time, so make one code per person.</div>
-    <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
+  return <div className="mcols guests"><section className="mc"><h3>New guest code</h3>
+    <div className="mu">Gives access for up to 24 hours. They type it on the access screen. Anyone with the code shares the same time, so make one per person.</div>
+    <span className="mlbl">Code (8+ characters)</span><div className="row" style={{ alignItems: 'center' }}>
       <input placeholder="Guest code (8+ characters, no spaces)" autoCapitalize="none" autoComplete="off" spellCheck={false} maxLength={40} value={code} onChange={e => setCode(e.target.value.replace(/\s/g, ''))} style={{ flex: 3, minWidth: 180 }} />
       <button type="button" onClick={() => setCode(randomCode())}>Random</button>
     </div>
-    <div className="row" style={{ marginTop: 6, alignItems: 'center' }}>
+    <span className="mlbl">Duration and note</span><div className="row" style={{ alignItems: 'center' }}>
       <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Hrs <input type="number" min={0} max={24} step={1} value={hours} onChange={e => setHours(e.target.value)} style={{ width: 72 }} aria-label="Hours of access" /></label>
       <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Min <input type="number" min={0} max={59} step={1} value={mins} onChange={e => setMins(e.target.value)} style={{ width: 72 }} aria-label="Minutes of access" /></label>
       <input placeholder="Note, e.g. who it is for (optional)" maxLength={60} value={label} onChange={e => setLabel(e.target.value)} style={{ flex: 2, minWidth: 140 }} />
-      <button className="p" disabled={busy || code.trim().length < 8} onClick={create}>Create guest code</button>
     </div>
-    <div className="row" style={{ marginTop: 6, alignItems: 'center', gap: 6 }} role="group" aria-label="When the time starts"><span className="mu" style={{ flex: 'none' }}>Time starts</span>
-      {([[false, 'When first used'], [true, 'Immediately']] as const).map(([v, t]) => <button type="button" key={t} className={startNow === v ? 'p' : ''} aria-pressed={startNow === v} onClick={() => setStartNow(v)}>{t}</button>)}
+    <span className="mlbl">Time starts</span><div className="seg2" role="group" aria-label="When the time starts">
+      {([[false, 'When first used'], [true, 'Immediately']] as const).map(([v, t]) => <button type="button" key={t} className={startNow === v ? 'on' : ''} aria-pressed={startNow === v} onClick={() => setStartNow(v)}>{t}</button>)}
     </div>
+    <div><button className="p" style={{ marginTop: 12 }} disabled={busy || code.trim().length < 8} onClick={create}>Create guest code</button></div></section><section className="mc"><h3>Codes</h3>
     {err && <div className="card no" style={{ marginTop: 8 }}>{err}</div>}
-    <div className="scroll" style={{ maxHeight: 360, marginTop: 8 }}>{(rows || []).map(g => <div key={g.id} className="row" style={{ margin: '6px 0', alignItems: 'center' }}>
+    <div className="scroll" style={{ maxHeight: 520 }}>{(rows || []).map(g => <div key={g.id} className="row mline">
       <div style={{ flex: 3, minWidth: 180 }}><code style={{ fontSize: 14 }}>{g.code}</code> {status(g)}
         <div className="mu" style={{ fontSize: 12.5 }}>{hoursText(g.hours)}{g.label ? ` · ${g.label}` : ''} · made by @{g.by} {ago(g.created, now)}{g.first ? (g.first === g.created ? ' · started when made' : ` · first used ${ago(g.first, now)}`) : ''}</div></div>
       <button onClick={() => copy(g.code)}>Copy</button>
@@ -195,7 +217,7 @@ export function ModGuestCodes() {
         <label className="mu" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>Min <input type="number" min={0} max={59} value={ext.mn} onChange={e => setExt({ ...ext, mn: e.target.value })} style={{ width: 72 }} /></label>
         <button className="p" onClick={extend}>Add time</button>
       </div>}</div>)}
-      {rows && !rows.length && <div className="mu">No guest codes yet.</div>}</div>
+      {rows && !rows.length && <div className="mu">No guest codes yet.</div>}</div></section>
   </div>
 }
 
@@ -204,11 +226,11 @@ export function ModReportLog() {
   const [rows, setRows] = useState<RepLog[]>([]), [err, setErr] = useState(''), [f, setF] = useState('')
   const load = () => listRepLog().then(r => { setRows(r); setErr('') }).catch(e => setErr(e?.message || 'Could not load the log.'))
   useEffect(() => { load() }, [])
-  const kinds: Record<string, string> = { reported: '🚩 Reported', 'ai-fixed': '🤖 AI fixed', 'ai-no-fix': '🤖 AI did not fix', recovered: '📄 Recovered from source', 'not-found': '📄 Not in source', 'recover-error': '📄 Source error', dismissed: '🗑 Dismissed', edited: '✏️ Edited', approved: '✅ Approved', drive: '🔗 Source link' }
+  const kinds: Record<string, string> = { reported: '🚩 Reported', upheld: '✅ Upheld', rejected: '✖ Rejected', 'ai-fixed': '🤖 AI fixed', 'ai-no-fix': '🤖 AI did not fix', recovered: '📄 Recovered from source', 'not-found': '📄 Not in source', 'recover-error': '📄 Source error', dismissed: '🗑 Dismissed', edited: '✏️ Edited', approved: '✅ Approved', drive: '🔗 Source link' }
   const shown = rows.filter(r => !f || r.kind === f)
-  return <div><div className="row" style={{ alignItems: 'center' }}><button onClick={load}>Refresh</button><select value={f} onChange={e => setF(e.target.value)}><option value="">All events</option>{Object.entries(kinds).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><span className="mu">{shown.length} events (newest first, up to 400)</span></div>
+  return <div><div className="row" style={{ alignItems: 'center' }}><select value={f} onChange={e => setF(e.target.value)}><option value="">All events</option>{Object.entries(kinds).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><span className="mu msmall">{shown.length} events, newest first</span></div>
     {err && <div className="mu" style={{ color: 'var(--bad)' }}>{err}</div>}
-    <div className="scroll" style={{ maxHeight: 420 }}>{shown.map(r => <div key={r.id} style={{ fontSize: 13.5, margin: '5px 0' }}><span className="mu">{new Date(r.ts).toLocaleString()} · @{r.who}</span> · <b>{kinds[r.kind] || r.kind}</b> <span className="mu">{r.rid}</span><div style={{ whiteSpace: 'pre-line' }}>{r.text}</div></div>)}{!shown.length && <div className="mu">Nothing logged yet.</div>}</div></div>
+    <div className="scroll" style={{ maxHeight: 420 }}>{shown.map(r => <div key={r.id} className="mlog" title={r.rid}><b>{kinds[r.kind] || r.kind}</b><span className="mu">@{r.who} · {ago(r.ts)}</span>{r.text && <span>{r.text}</span>}</div>)}{!shown.length && <div className="mu">Nothing logged yet.</div>}</div></div>
 }
 
 /** Mod tool: the AI keys in the order they are used, and whether each one works. */
@@ -220,14 +242,15 @@ export function ModAI() {
   const lab = (s: QueueRow['state']) => s === 'ok' ? 'Working' : s === 'bad' ? 'Not working' : s === 'limited' ? 'Rate-limited' : 'Not tested'
   const st = aiGet()
   return <div>
-    <div className="row" style={{ alignItems: 'center', gap: 8 }}><button onClick={() => run(true)} disabled={busy}>{busy ? 'Testing…' : 'Test all keys'}</button><button onClick={() => run(false)} disabled={busy}>Refresh</button>{at ? <span className="mu">Updated {new Date(at).toLocaleTimeString()}</span> : null}</div>
+    <div className="row" style={{ alignItems: 'center', gap: 8 }}><button onClick={() => run(false)} disabled={busy}>Refresh</button><button className="p" onClick={() => run(true)} disabled={busy}>{busy ? 'Testing…' : 'Test all keys'}</button>{at ? <span className="mu">Updated {new Date(at).toLocaleTimeString()}</span> : null}</div>
     {err && <div className="mu" style={{ color: 'var(--bad)', marginTop: 6 }}>{err}</div>}
     {d && <div className="mu" style={{ margin: '8px 0' }}>{d.where === 'server' ? 'Keys stored on the server (Cloudflare Worker).' : 'Keys saved in this browser (Settings → AI).'} Requests go down this list in order; Gemini keys share the load in turn, and a rate-limited key rests for a minute. Groq is the backup.{d.note ? ' ' + d.note : ''}</div>}
     {d && !d.rows.length && <div className="mu">No AI keys are set.</div>}
-    <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>{d?.rows.map((r, n) => <div key={r.provider + r.slot} className="row" style={{ alignItems: 'center', gap: 10, padding: '8px 10px', border: '1px solid var(--line, #8883)', borderRadius: 10 }}>
+    <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>{d?.rows.map((r, n) => <div key={r.provider + r.slot} className="row mline" style={{ gap: 10 }}>
       <b style={{ width: 22, textAlign: 'center' }}>{n + 1}</b>
       <span title={lab(r.state)} style={{ width: 10, height: 10, borderRadius: 99, background: dot(r.state), flex: 'none' }} />
       <div style={{ flex: 1, minWidth: 0 }}><div><b>{r.provider === 'gemini' ? 'Gemini' : 'Groq'} key {r.slot}</b> <span className="mu">{r.hint} · {r.model}</span></div><div className="mu" style={{ fontSize: 12.5, overflowWrap: 'anywhere' }}>{lab(r.state)}{r.ms ? ` · ${r.ms} ms` : ''}{r.msg && r.msg !== lab(r.state) && r.msg !== 'Working' ? ' — ' + r.msg : ''}</div></div>
+      <span className={'mchip' + (r.state === 'ok' ? ' ok' : r.state === 'bad' ? ' bad' : r.state === 'limited' ? ' warn' : '')}>{lab(r.state).toUpperCase()}</span>
     </div>)}</div>
     {st.using && <div className="mu" style={{ marginTop: 8 }}>This browser last used: {st.using}.</div>}
   </div>
