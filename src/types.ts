@@ -13,6 +13,8 @@ export interface Question {
   bitems?: Record<string, string>
   bt?: string                              // subtopic of the BONUS (short name). Missing = the bonus is counted under the toss-up's `topic`
   bd?: number                              // difficulty of the BONUS (0-10). Missing = same as the toss-up's d
+  alts?: string[]                          // answers to other questions on the topic, added as it is played, for bots to guess wrongly with
+  balts?: string[]
   ebi?: number                             // moderator-set earliest realistic buzz point: number of words (stem, then choices) read before it
   eb?: string                              // the exact opening words of the toss-up, up to the earliest point a strong competitor could realistically buzz
   ai?: boolean; dr?: boolean              // AI-written / difficulty rated on the current scale
@@ -36,7 +38,7 @@ export interface Profile {
   rs?: Record<string, number>   // when the player last reset each subject themselves
   mr?: Record<string, number>   // when a moderator last reset each subject (so a stale copy can't undo it)
   st: { tu: number; ok: number; neg: number; en: number; tm: number }
-  p: { wpm: number; subjs: string[]; src: 'ai' | 'bank' | 'both'; bot: string; botElo: Record<string, number>; mains?: string[]; style?: 'balanced' | 'aggressive' | 'patient' | 'specialist' }
+  p: { wpm: number; subjs: string[]; src: 'ai' | 'bank' | 'both'; bot: string; botElo: Record<string, number>; mains?: string[]; style?: 'balanced' | 'aggressive' | 'patient' | 'specialist'; tuOnly?: boolean }
 }
 export const newProfile = (): Profile => ({ name: '', r: { math: 5, physics: 5 }, n: { math: 0, physics: 0 }, diag: {}, t: {}, st: { tu: 0, ok: 0, neg: 0, en: 0, tm: 0 }, confidence: {}, p: { wpm: 160, subjs: [], src: 'bank', bot: 'medium', botElo: {} } })
 

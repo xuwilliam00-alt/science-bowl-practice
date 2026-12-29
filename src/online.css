@@ -18,8 +18,9 @@ kbd.okbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;bo
 .rejoin{display:flex;gap:12px;align-items:center;justify-content:space-between}.rejoin h3{margin:0}
 
 /* top bar */
-.obar{display:grid;grid-template-columns:1fr auto 1fr;gap:8px 16px;align-items:center;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
-.obar .rtabs{margin:0;padding:0;border:0;gap:2px}
+.obar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 16px;align-items:center;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
+.obar .rtabs{margin:0;padding:0;border:0;gap:2px;flex-wrap:nowrap}
+.obar .rtabs{overflow-x:auto;max-width:100%}.obar .rtabs button{white-space:nowrap;flex:none}
 .obar .rtabs button{border-color:transparent;background:transparent;box-shadow:none;border-radius:0;border-bottom:2px solid transparent;padding:6px 8px;font-size:13.5px}
 .obar .rtabs button.on{border-bottom-color:currentColor;font-weight:700}
 .obar-score{display:flex;align-items:center;gap:20px;justify-content:center;white-space:nowrap}
@@ -105,6 +106,7 @@ kbd.okbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;bo
 .oinv{box-shadow:none}
 
 @media (max-width:1100px){.olobby-g{grid-template-columns:1fr 1fr}.olobby-s{grid-column:1/-1}}
+@media (max-width:1250px){.obar{grid-template-columns:minmax(0,1fr) auto}.obar-score{grid-column:1/-1;order:-1}}
 @media (max-width:900px){
   .obar{grid-template-columns:1fr}.obar-score{order:-1;gap:10px}.obar-r{justify-content:flex-start}
   .og{display:flex;flex-direction:column;height:auto}.og-l,.og-c,.og-r{overflow:visible}
@@ -138,3 +140,19 @@ kbd.okbd{font:600 11px/1 ui-monospace,monospace;border:1px solid currentColor;bo
 .recap .gpanel .gtop{grid-template-columns:minmax(0,1fr)}
 .recap .gpanel .gstack{display:grid;grid-template-rows:auto;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 @media (max-width:900px){.recap .gpanel .gstack{grid-template-columns:minmax(0,1fr)}}
+
+/* end-of-match awards */
+.awards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px}
+.awards .card{display:grid;gap:4px;margin:0;align-content:start}
+.awards .card>b{font:700 20px var(--serif)}
+.roster-h h3 .link{font-size:12px;font-weight:500;margin-left:8px}
+
+/* bot change waiting for approval, and @ suggestions in chat */
+.card.breq{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-color:var(--warn);margin:0 0 10px}
+.card.breq span{flex:1;min-width:200px}
+.atl{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 6px}.atl button{padding:3px 8px;font-size:12.5px}
+/* host controls and the bot chat switch */
+.card.cap .row button{flex:1 1 auto;white-space:nowrap}
+.card.cap .row{flex-wrap:wrap}
+.osetup label.olvl:has(input[type=checkbox]){justify-content:flex-start;gap:8px}
+.osetup label.olvl input[type=checkbox]{width:auto;flex:none}

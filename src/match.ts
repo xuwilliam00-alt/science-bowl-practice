@@ -5,6 +5,7 @@ import { interruptPoints, isCalc } from './training'
 import { weightedElo } from './team'
 import { botGuess, botKnows, earliestIndex, planBot, secondTry, topicEdge, type BotPlan } from './botsim'
 import type { Mk } from './marked'
+import { otherAnswers } from './distractors'
 import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
 import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, mcGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
@@ -161,6 +162,8 @@ export class Match {
   present(q: Question, winEnd: () => void) {
     const rt = readText(q.tu, q.choices || q.items) // the stem, then the choices, read at the same pace
     this.times = readTimes(rt.text, this.o.getP().p.wpm); this.ei = earliestIndex(q, rt.words, rt.nq).at
+    if (this.o.kind === 'bot' && this.o.getP().p.tuOnly) q = { ...q, bn: undefined, bc: undefined, ba: undefined, bx: undefined, bnx: undefined } // toss-ups only
+    if (this.o.kind === 'bot' && !q.choices && !q.alts) q = { ...q, alts: otherAnswers(store.bank(), q) }
     this.draft = ''; this.q = q; this.w = rt.words; this.nq = rt.nq; this.starts = rt.starts; this.N = rt.words.length; this.i = 0; this.who = ''; this.idk = false; this.buzzAt = 0; this.t0 = performance.now(); this.pausedMs = 0; this.paused = false; this.botAtIdx = null; this.simBot = this.mp ? null : this.simulateBot(q, rt.words, rt.nq); if (!this.game.subs.includes(q.sub)) this.game.subs.push(q.sub); this.ph = 'read'; this.outs = new Set(); this.lockedBy = ''; this.done1 = false; this.second = false; this.rereadMode = false; this.lastOk = null; this.cur = { me: [], bot: [] }
     this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? ' · 🤖 AI-generated' : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '' })
     const bot = this.o.kind === 'bot'

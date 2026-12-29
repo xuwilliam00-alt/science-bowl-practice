@@ -93,7 +93,7 @@ export function panels(D: Data, o: Opt, qi: number, ms: number, F: ReturnType<ty
     const size = Math.max(11, Math.min(big, (h - 32) / (players.length + 4.2) / 1.45))
     return { id: 'pl', x, y, w, h, key: `${seen.length}|${score.A}|${score.B}`, node: () => <div className="card vtb"><table style={{ fontSize: size, lineHeight: 1.45 }}><thead><tr><th>Player</th><th>TU</th><th>Neg</th><th>Pts</th></tr></thead><tbody>{(['A', 'B'] as const).flatMap(T => [
       <tr key={T} className="vteamrow"><td colSpan={4} style={{ color: tone(T), borderColor: tone(T), textAlign: 'left' }}>{NM[T]}</td></tr>,
-      ...players.filter((p: any) => p.seat[0] === T).map((p: any) => { const s = stats(p); return <tr key={p.id}><td>{botName(p)}{o.ratings && p.elo != null && <span className="mu" style={{ fontSize: '.75em' }}> {p.elo.toFixed(2)}</span>}</td><td>{s.tu}</td><td>{s.neg}</td><td><b>{s.tu * 4}</b></td></tr> })])}</tbody></table></div> }
+      ...players.filter((p: any) => p.seat[0] === T).map((p: any) => { const s = stats(p); return <tr key={p.id}><td>{botName(p)}{o.ratings && p.elo != null && <span className="mu" style={{ fontSize: '.75em' }}> {p.elo.toFixed(3)}</span>}</td><td>{s.tu}</td><td>{s.neg}</td><td><b>{s.tu * 4}</b></td></tr> })])}</tbody></table></div> }
   }
 
   const graph = (kind: 'wp' | 'sq' | 'mo', x: number, y: number, w: number, h: number, z: number, id: string = kind): Box => ({ id, x, y, w, h, key: `${kind}|${g}`, node: () => <Graph kind={kind} w={w} h={h} z={z} S={S} log={past} NM={NM} /> })
@@ -208,22 +208,30 @@ export async function exportVideo(D: Data, o: Opt, progress: (p: number) => void
   } finally { root.unmount(); host.remove(); if (enc.state !== 'closed') enc.close() }
 }
 
+/** The last choices made in the Save video box, so that the next video starts from them. */
+function videoOpts(): Opt {
+  const d: Opt = { portrait: false, small: false, speed: 1, chat: false, ratings: true }
+  try { const v = JSON.parse(localStorage.getItem('bl-video-opts') || '{}'); return { portrait: v.portrait === true, small: v.small === true, speed: v.speed === 2 ? 2 : 1, chat: v.chat === true, ratings: v.ratings !== false } } catch { return d }
+}
+
 export function SaveRecording({ S, NM, np, log, chat }: { S: any; NM: Record<string, string>; np: number; log: any[]; chat: any[] }) {
   const [open, setOpen] = useState(false), [some, setSome] = useState(false), [off, setOff] = useState<number[]>([])
-  const [o, setO] = useState<Opt>({ portrait: false, small: false, speed: 1, chat: false, ratings: true }), [pct, setPct] = useState<number | null>(null), [msg, setMsg] = useState(''), stop = useRef(false)
+  const [o, setOpt] = useState<Opt>(videoOpts), setO = (v: Opt) => { setOpt(v); try { localStorage.setItem('bl-video-opts', JSON.stringify(v)) } catch { /* private mode: the choice lasts for this page only */ } }
+  const [pct, setPct] = useState<number | null>(null), [msg, setMsg] = useState(''), stop = useRef(false)
   const toggle = (ids: number[], on: boolean) => setOff(v => on ? v.filter(x => !ids.includes(x)) : [...v.filter(x => !ids.includes(x)), ...ids])
   const sel = log.filter(e => !some || !off.includes(e.qn)).map(e => e.qn)
   const save = async () => {
     stop.current = false; setPct(0); setMsg('')
     try {
       const { blob, codec } = await exportVideo({ S, NM, np, log, sel, chat: o.chat ? chat.filter(c => c.scope === 'main' && keepChat(c)) : [] }, o, setPct, () => stop.current)
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `science-bowl-${o.portrait ? 'portrait' : 'landscape'}-${new Date().toISOString().slice(0, 10)}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `science-bowl-${o.portrait ? 'portrait' : 'landscape'}-${o.speed}x-${o.small ? '720p' : '1080p'}-${new Date().toISOString().slice(0, 10)}.mp4`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000)
       const size = o.small ? (o.portrait ? '720×1280' : '1280×720') : o.portrait ? '1080×1920' : '1920×1080'
-      setMsg(`${o.portrait ? 'Portrait' : 'Landscape'} video saved (${size}).` + (codec === 'vp9' ? ' This browser used VP9 instead of H.264, so some players may not open it.' : ''))
+      const got = await shownSize(blob), turned = !!got && (got.w > got.h) === o.portrait
+      setMsg(`${o.portrait ? 'Portrait' : 'Landscape'} video saved (${got ? `${got.w}×${got.h}` : size}) at ${o.speed}× speed.` + (turned ? ' Your browser reports it turned on its side; try saving it on a computer.' : '') + (codec === 'vp9' ? ' This browser used VP9 instead of H.264, so some players may not open it.' : ''))
     } catch (x: any) { setMsg(x.message === 'cancelled' ? 'Export cancelled.' : `The video couldn’t be made: ${x.message || x}`) }
     setPct(null)
   }
-  const pickB = (on: boolean, label: string, f: () => void) => <button className={on ? 'p' : ''} onClick={f}>{label}</button>
+  const pickB = (on: boolean, label: string, f: () => void) => <button type="button" aria-pressed={on} onClick={f}>{on ? '✓ ' : ''}{label}</button>
   if (!open) return <div className="card"><div className="row"><button className="p" onClick={() => setOpen(true)}>Save video</button></div></div>
   if (pct !== null) return <div className="card">Making your video: {Math.round(pct * 100)}%. Keep this tab open and visible.<progress value={pct} style={{ width: '100%' }} /><button onClick={() => { stop.current = true }}>Cancel</button></div>
   const seg = (label: string, x: any, y: any) => <div className="opt"><b>{label}</b><div className="seg">{x}{y}</div></div>
@@ -237,7 +245,7 @@ export function SaveRecording({ S, NM, np, log, chat }: { S: any; NM: Record<str
     {seg('Quality', pickB(!o.small, '1080p', () => setO({ ...o, small: false })), pickB(o.small, '720p', () => setO({ ...o, small: true })))}
     <label className="opt"><input type="checkbox" checked={o.chat} onChange={e => setO({ ...o, chat: e.target.checked })} /> Include main chat</label>
     <label className="opt"><input type="checkbox" checked={o.ratings} onChange={e => setO({ ...o, ratings: e.target.checked })} /> Show ratings</label>
-    <div className="acts"><button onClick={() => setOpen(false)}>Close</button><button className="p" disabled={!sel.length} onClick={save}>Make video</button></div>{msg && <div className="mu">{msg}</div>}</div>
+    <div className="acts"><button onClick={() => setOpen(false)}>Close</button><button className="p" disabled={!sel.length} onClick={save}>Make {o.portrait ? 'portrait' : 'landscape'} video · {o.speed}× · {o.small ? '720p' : '1080p'}</button></div>{msg && <div className="mu">{msg}</div>}</div>
 }
 
 /** Turns one logged question into timed frames. Reading comes from the reading speed and buzz words; typing is as recorded. */

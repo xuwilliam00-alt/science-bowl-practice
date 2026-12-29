@@ -67,17 +67,36 @@ function otherSubset(a: string): string | null {
   const w = pick(sets.filter(s => s !== mine && !(s.length === n && /all/i.test(a)))); if (!w) return null
   return w.length === n ? 'all' : w.length === 1 ? `${w} only` : w.split('').join(' and ')
 }
+const words = (s: string) => String(s).trim().split(/\s+/).length
+/** Two answers look like the same kind of thing: both numbers or both not, and about as long. */
+const alike = (a: string, b: string) => /\d/.test(a) === /\d/.test(b) && Math.abs(words(a) - words(b)) <= 1 && a.length <= 60
+/** Short answers to other questions on the same topic (then the same subject), for a computer player to guess wrongly with. */
+export function otherAnswers(bank: { sub: string; topic?: string; ans: string; tu: string; choices?: unknown }[], q: { sub: string; topic?: string; ans: string; tu: string; choices?: unknown }, n = 12): string[] {
+  if (q.choices) return []
+  const near: string[] = [], far: string[] = [], seen = new Set([String(q.ans).toLowerCase()]), topic = String(q.topic || '').toLowerCase()
+  const start = Math.floor(Math.random() * Math.max(1, bank.length))
+  for (let i = 0; i < bank.length && near.length < n; i++) {
+    const x = bank[(start + i) % bank.length]; if (x.sub !== q.sub || x.choices || x.tu === q.tu) continue
+    const a = String(x.ans || '').replace(/\s*[([].*$/, '').trim()
+    if (!a || a.includes('$') || !alike(a, String(q.ans)) || seen.has(a.toLowerCase())) continue
+    seen.add(a.toLowerCase())
+    if (topic && String(x.topic || '').toLowerCase() === topic) near.push(a); else if (far.length < n) far.push(a)
+  }
+  return [...near, ...far].slice(0, n)
+}
 /** A believable miss for a short-answer question. */
-export function shortMiss(stem: string, ans: string, ax: string[] = [], sub = ''): string {
+export function shortMiss(stem: string, ans: string, ax: string[] = [], sub = '', alts: string[] = []): string {
   const right = [ans, ...ax].map(x => norm(String(x))).filter(Boolean), ok = (g: string) => !right.some(r => same(r, norm(g)) || r.includes(norm(g)) || norm(g).includes(r))
   const list = otherSubset(ans); if (list) return list
   const plain = norm(ans), grp = GROUPS.filter(g => g.some(x => right.some(r => same(r, x))))
   if (grp.length) { const pool = pick(grp).filter(ok); if (pool.length) return pick(pool) }
-  if (/\d/.test(ans)) { const n = slipNumber(ans); if (n && ok(n)) return n }
+  if (/\d/.test(ans)) for (let i = 0; i < 12; i++) { const n = slipNumber(ans); if (n && !right.includes(norm(n))) return n } // a number is only ever missed with another number
   for (const [re, to] of PREFIXES) if (re.test(ans)) { const g = ans.replace(re, to); if (g !== ans && !right.includes(norm(g))) return g }
   // the answer is a longer phrase that contains a confusable term ("sedimentary rock"): swap just that term
   for (const g of GROUPS) for (const x of g) if (x.length > 3 && new RegExp(`\\b${x}\\b`).test(plain)) { const y = pick(g.filter(z => z !== x)); if (y) return plain.replace(x, y) }
   for (const [re, i] of KINDS) if (re.test(stem)) { const pool = GROUPS[i].filter(ok); if (pool.length) return pick(pool) }
+  // answers to other questions in the same topic, of the same shape: wrong here, but the right kind of thing
+  const near = alts.filter(a => alike(a, ans) && ok(a)); if (near.length) return pick(near)
   const pool = (COMMON[sub] || 'I’m not sure').split('|').filter(ok); return pick(pool) || 'I’m not sure'
 }
 /** Which wrong choice to take: people fall for the one that looks most like the right one far more often than for the others. */

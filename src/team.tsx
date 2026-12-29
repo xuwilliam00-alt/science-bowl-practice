@@ -1,4 +1,5 @@
 import { ExView } from './exview'
+import { otherAnswers } from './distractors'
 import { FitBox } from './fitbox'
 import { Eye, useRoomPresence } from './live'
 import { sourceGroup, hasRating } from './engine'
@@ -16,6 +17,7 @@ import { dRange, weightedSub, ruleSubs, sourceMatches, tpKey, cleanRules, clockR
 import type { Question } from './types'
 import { autoFixReports } from './autofix'
 import { addToReview } from './home'
+import { matchAwards } from './awards'
 import { askText, confirmBox, toast } from './dialog'
 import { saveNow, invite, loadMods, sendReport, social, useUser, type Friend } from './account'
 import { KindBanner, ModBadge } from './badge'
@@ -34,6 +36,11 @@ const SHORT: [RegExp, string][] = [[/:\)/g, '🙂'], [/:D(?![a-z])/g, '😄'], [
 /** Turns :) :D <3 :fire: and similar into emoji. */
 const emo = (t: string) => SHORT.reduce((a, [r, e]) => a.replace(r, e), t)
 const label = (s: string) => s.replace('-C', '-Captain')
+let AC: AudioContext | null = null
+/** Browsers only let a page make sound after the player has touched it, so one context is made and woken on the first tap or key press. */
+function audio() { try { const A = window.AudioContext || (window as any).webkitAudioContext; if (!A) return null; AC ||= new A(); if (AC!.state === 'suspended') void AC!.resume(); return AC } catch { return null } }
+/** The way a name is typed after @: no robot, no spaces. */
+const handle = (n: string) => String(n).replace(/🤖/g, '').replace(/\s+/g, '').trim()
 const mm = (ms: number) => { const s = Math.ceil(Math.max(0, ms) / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') }
 
 const ACTIVE = 'bl-active-room'
@@ -143,13 +150,15 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
   const hostNeed = async (rules?: any, rep?: any, sub?: string) => {
     setErr(''); let q: any = null
     try { q = await pickQ(cleanRules(rules || R.current.S?.rules), rep, sub) } catch { /* handled below */ }
-    if (q) { used.current.add(q.tu); send({ t: rep ? 'rq' : 'q', q }) } else setErr('Couldn’t get a question (check your connection / Gemini setup).')
+    if (q) { used.current.add(q.tu); if (!q.choices) q = { ...q, alts: otherAnswers(store.roomBank(), q) }
+      if (q.bn && !bonusChoices(q)) q = { ...q, balts: otherAnswers(store.roomBank().filter((x: Question) => x.bn && !bonusChoices(x)).map((x: Question) => ({ sub: x.sub, topic: x.topic, ans: String(x.ba ?? ''), tu: x.bn! })), { sub: q.sub, topic: q.topic, ans: String(q.ba ?? ''), tu: q.bn }) }
+      send({ t: rep ? 'rq' : 'q', q }) } else setErr('Couldn’t get a question (check your connection / Gemini setup).')
   }
   /** True when a chat message pings this player: @name, @first-name, @A-1 / @A-C / @A-Captain (your seat), or @all / @everyone / @here. */
-  const mine = (txt: string) => { const { S: s, me: id } = R.current, seat = s?.players.find((p: any) => p.id === id)?.seat, low = name.toLowerCase()
-    const tags = [low, low.split(/\s+/)[0], ...(seat ? [label(seat).toLowerCase(), String(seat).toLowerCase()] : []), 'all', 'everyone', 'here'].filter(Boolean)
-    return [...txt.toLowerCase().matchAll(/@([\w-]+)/g)].some(x => tags.includes(x[1])) }
-  const beep = () => { try { const A = new (window.AudioContext || (window as any).webkitAudioContext)(), o = A.createOscillator(), g = A.createGain(); o.type = 'sine'; o.frequency.value = 880; g.gain.value = .08; o.connect(g); g.connect(A.destination); o.start(); o.frequency.setValueAtTime(1175, A.currentTime + .09); o.stop(A.currentTime + .2); setTimeout(() => A.close(), 400) } catch { /* sound is optional */ } }
+  const mine = (txt: string) => { const { S: s, me: id } = R.current, seat = s?.players.find((p: any) => p.id === id)?.seat, low = name.toLowerCase(), team = seat ? handle(s.names?.[seat[0]] || 'Team' + seat[0]).toLowerCase() : ''
+    const tags = [low, low.split(/\s+/)[0], handle(low).toLowerCase(), ...(seat ? [label(seat).toLowerCase(), String(seat).toLowerCase(), team] : []), 'all', 'everyone', 'here'].filter(Boolean)
+    return [...txt.toLowerCase().matchAll(/@([\p{L}\p{N}_.\-]+)/gu)].some(x => tags.includes(x[1].replace(/\.+$/, ''))) }
+  const beep = () => { try { const c = audio(); if (!c) return; const o = c.createOscillator(), g = c.createGain(), at = c.currentTime; o.type = 'sine'; o.frequency.setValueAtTime(880, at); o.frequency.setValueAtTime(1175, at + .1); g.gain.setValueAtTime(.18, at); g.gain.exponentialRampToValueAtTime(.001, at + .32); o.connect(g); g.connect(c.destination); o.start(at); o.stop(at + .34); navigator.vibrate?.(120) } catch { /* sound is optional */ } }
   /** Takes back what one question did to this player's ratings (a challenge changed the ruling, the question was replaced, or it was reported). */
   const undoQ = (qn: number) => {
     const a = applied.current[qn]; delete applied.current[qn]; delete recQ.current[qn]
@@ -223,7 +232,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
       else if (m.t === 'state') { recv.current = performance.now(); setS(m); if (m.phase === 'over' && R.current.S?.phase !== 'over') { setPage('recap'); saveRec(`Online · ${m.names.A} ${m.score.A} – ${m.score.B} ${m.names.B} · room ${code.toUpperCase()}`) } }
       else if (m.t === 'read') { pvRef.current = m; setPv(m); setRv(null); setEx(''); if (m.kind === 'tu' && !m.reread) { setTuv(m); setTuAns(''); setBres(null) } }
       else if (m.t === 'reveal') { setRv(m); setTuAns(m.q.choices ? `${m.q.ans}) ${m.q.choices[m.q.ans]}` : String(m.q.ans)); const { S: s, me: id } = R.current
-        if (s?.host === id) { const qn0 = s.qn, q = m.q, bonus = !!(q.bn && m.bnRead), ch = (c: any) => c ? Object.entries(c).map(([k, v]) => `${k}) ${v}`).join(' ') : 'none', bc = q.bc || bonusChoices(q)
+        if (s?.feed === id) { const qn0 = s.qn, q = m.q, bonus = !!(q.bn && m.bnRead), ch = (c: any) => c ? Object.entries(c).map(([k, v]) => `${k}) ${v}`).join(' ') : 'none', bc = q.bc || bonusChoices(q)
           // the toss-up and the bonus are written by separate requests, so one long (or forgetful) reply can't lose the bonus. A newer ruling on the same question replaces an older request still in flight.
           const mine = ++exSeq.current; exLatest.current[qn0] = mine
           const write = async (what: string, stem: string, c: any, ans: any, ref: any) => {
@@ -256,7 +265,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
       else if (m.t === 'kb') setKbLive(m)
       else if (m.t === 'chat') {
         const ping = !m.sys && m.from !== name && mine(m.text), other = R.current.tab !== m.scope || R.current.page !== 'game'
-        setChat(c => [...c.slice(-1500), m]); if (ping) beep()
+        setChat(c => [...c.slice(-1500), m]); if (ping) { beep(); toast(`${m.from} pinged you: ${String(m.text).slice(0, 90)}`) }
         if (other) setUn(u => ({ ...u, [m.scope]: u[m.scope as 'main'] + 1, ...(ping ? { [m.scope === 'main' ? 'mm' : 'tm']: u[m.scope === 'main' ? 'mm' : 'tm'] + 1 } : {}) }))
       }
     }
@@ -279,7 +288,8 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
       if (hit) { e.preventDefault(); b.s = ''; act.current(hit[0]) }
       else if (/^[1-6]$/.test(k)) { e.preventDefault(); b.s = ''; act.current('tab' + k) } // number keys jump straight to a tab
     }
-    addEventListener('keydown', kd); return () => { clearInterval(a); clearInterval(b); removeEventListener('keydown', kd); dead = true; clearTimeout(retry); ws.current?.close() }
+    addEventListener('keydown', kd); addEventListener('keydown', audio); addEventListener('pointerdown', audio)
+    return () => { clearInterval(a); clearInterval(b); removeEventListener('keydown', kd); removeEventListener('keydown', audio); removeEventListener('pointerdown', audio); dead = true; clearTimeout(retry); ws.current?.close() }
   }, [])
   // average rating of every subject this player has a rating in, shared so it shows next to their name
   const myElo = weightedElo(getP()), mySr = Object.fromEntries(ALL_SUBJECTS.filter(([k]) => hasRating(getP(), k)).map(([k]) => [k, getP().r[k]]))
@@ -340,7 +350,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     if (a === 'chat') { setPage('game'); setTimeout(() => chatIn.current?.focus(), 30); return }
     if (a === 'return') return void (hidden ? restore?.() : minimize?.())
     if (a === 'leave') { if (!seat) return exit(); void confirmBox('Leave the room?', 'You will give up your seat and leave the room.', 'Leave').then(ok => { if (ok) { send({ t: 'up' }); exit() } }); return }
-    if (a.startsWith('tab')) { const i = pages.findIndex(p => p[0] === page), n = a === 'tabprev' ? (i - 1 + pages.length) % pages.length : a === 'tabnext' ? (i + 1) % pages.length : +a.slice(3) - 1; if (pages[n]) goPage(pages[n][0]); return }
+    if (a.startsWith('tab')) { (document.activeElement as HTMLElement | null)?.blur(); const i = pages.findIndex(p => p[0] === page), n = a === 'tabprev' ? (i - 1 + pages.length) % pages.length : a === 'tabnext' ? (i + 1) % pages.length : +a.slice(3) - 1; if (pages[n]) goPage(pages[n][0]); return }
     if (a === 'buzz') { if (isCap && capBonus && S.bsa && readDone && !S.bt) return void send({ t: 'bsub' }); return void (canBuzz && send({ t: 'buzz' })) } // space also submits the bonus answer
     if (['W', 'X', 'Y', 'Z'].includes(a)) { if (amAns && !S.typed && pv?.q.choices?.[a]) send({ t: 'ans', k: a }); else if (capBonus && !S.bsa && readDone && pv?.q.choices?.[a]) send({ t: 'bans', k: a }); return }
     if (!isCap) return
@@ -382,11 +392,15 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     </div>
     {popup && <div className="cappop">{popup}</div>}
   </div>
+  const atWord = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(text)?.[1]
+  const atList: string[] = atWord === undefined ? [] : [...new Set<string>([...pl.filter((p: any) => p.id !== me && (tab === 'main' || p.seat?.[0] === mt)).map((p: any) => handle(p.name)), 'all', ...(tab === 'main' ? [handle(NM.A), handle(NM.B)] : [])])].filter(x => x.toLowerCase().startsWith(atWord.toLowerCase()) && x.toLowerCase() !== atWord.toLowerCase()).slice(0, 8)
+  const complete = (x: string) => { setText(t => t.replace(/@[\p{L}\p{N}_-]*$/u, '@' + x + ' ')); chatIn.current?.focus() }
   const chatCard = <div className="card chatcard"><div className="seg" role="group" aria-label="Chat"><button aria-pressed={tab === 'main'} onClick={() => pick('main')}>All{bub(un.main, un.mm)}</button><button aria-pressed={tab === 'team'} disabled={!mt} onClick={() => pick('team')}>Team{bub(un.team, un.tm)}</button></div>
       <div className="chat" ref={chatBox}>{msgs.map((c, i) => <div key={i} className={'cm ' + (c.sys ? 'sys mu' : (c.team === 'A' ? 'ta' : c.team === 'B' ? 'tb' : 'tn') + (c.from === name ? ' own' : '') + (c.from !== name && mine(c.text) ? ' mention' : ''))}>{c.sys ? c.text : <><b style={{ color: c.team === 'A' ? 'var(--ta)' : c.team === 'B' ? 'var(--tb)' : 'inherit' }}>{c.seat ? label(c.seat) + ' ' : ''}{c.from}<ModBadge name={c.from} /><EloTag v={eloOf(c.from)} />:</b> {c.text}</>}</div>)}</div>
       <label className="mu" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '0 0 6px' }}><input type="checkbox" checked={auto} onChange={e => setAutoP(e.target.checked)} style={{ width: 'auto', flex: 'none' }} /> Auto-scroll to new messages</label>
+      {atList.length > 0 && <div className="atl">{atList.map(x => <button type="button" key={x} onClick={() => complete(x)}>@{x}</button>)}</div>}
       {emoOpen && <div className="emj">{EMOJIS.map(x => <button type="button" key={x} onClick={() => setText(t => t + x)} aria-label={x}>{x}</button>)}</div>}
-      <form className="row" onSubmit={e => { e.preventDefault(); const t = emo(text).trim(); if (t) { send({ t: 'chat', scope: tab, text: t }); setText('') } }}><button type="button" aria-label="Emoji" title="Emoji" onClick={() => setEmoOpen(o => !o)}>😊</button><input ref={chatIn} value={text} onChange={e => setText(e.target.value)} placeholder="Message…" title="Mention with @name, @A-1 or @all" style={{ flex: 3 }} /><button type="submit">Send</button></form></div>
+      <form className="row" onSubmit={e => { e.preventDefault(); const t = emo(text).trim(); if (t) { send({ t: 'chat', scope: tab, text: t }); setText('') } }}><button type="button" aria-label="Emoji" title="Emoji" onClick={() => setEmoOpen(o => !o)}>😊</button><input ref={chatIn} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Tab' && atList.length) { e.preventDefault(); complete(atList[0]) } }} placeholder="Message…" title="Mention with @name, @A-1 or @all" style={{ flex: 3 }} /><button type="submit">Send</button></form></div>
   const foe = mt === 'A' ? 'B' : 'A', qsub = pv ? subName(pv.q.sub) : ''
   const isBonus = pv?.kind === 'bonus', isMc = !!pv && !!(isBonus ? bonusChoices(pv.q) : pv.q.choices)
   const status = S.note || (S.st === 'read' ? (isBonus ? 'Reading the bonus…' : seat ? `Reading… Interrupting and missing gives ${NM[foe]} 4 points and the question again.` : 'Reading…')
@@ -430,17 +444,26 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     {gap && logE && <details className="card why"><summary>Buzzes and your rating on this question</summary><QInfo e={logE} qd={qd[S.qn]} wpm={S.cfg.wpm} NM={NM} /></details>}
     {gap && <div className="row orep"><button disabled={rptBusy(S.qn, 'tu')} onClick={() => reportQ(S.qn, 'tu', rv.q.tu)}>{rptBusy(S.qn, 'tu') ? '🚩 Toss-up reported' : 'Report toss-up'}</button>{rv.q.bn && <button disabled={rptBusy(S.qn, 'bn')} onClick={() => reportQ(S.qn, 'bn', rv.q.tu)}>{rptBusy(S.qn, 'bn') ? '🚩 Bonus reported' : 'Report bonus'}</button>}{isCap && <span className="mu">Challenge or replace from the captain panel.</span>}</div>}
   </>
+  const humanCap = pl.some((p: any) => p.seat?.endsWith('-C') && !p.bot), botCaps = ['A-C', 'B-C'].every(x => pl.some((p: any) => p.seat === x && p.bot)), direct = isHost && !humanCap
+  const anyBot = pl.some((p: any) => p.bot), hostName = pl.find((p: any) => p.id === S.host)?.name
+  const req = S.botReq, botBar = req && (req.need.includes(me) ? <div className="card breq"><span><b>{req.byName}</b> asks to {req.text}.</span><button className="p" onClick={() => send({ t: 'botok', id: req.id, ok: true })}>Approve</button><button onClick={() => send({ t: 'botok', id: req.id, ok: false })}>Decline</button></div>
+    : req.by === me && <div className="card breq"><span>Waiting for approval to {req.text}.</span><button onClick={() => send({ t: 'botcancel' })}>Withdraw</button></div>)
+  const botTools = isHost && anyBot && <><label className="mu olvl">Set every bot to <select aria-label="Set every bot to this level" value="" onChange={e => e.target.value && send({ t: 'botset', seat: 'all', level: +e.target.value })}><option value="">level…</option>{Array.from({ length: 19 }, (_, i) => 1 + i / 2).map(x => <option key={x} value={x}>{x.toFixed(1)}</option>)}</select></label>
+    <label className="mu olvl"><input type="checkbox" checked={S.talk !== false} onChange={e => send({ t: 'bottalk', on: e.target.checked })} /> Bots chat and trash talk</label></>
+  const hostCard = direct && !isCap && inGame && <div className="card cap"><div className="caph"><b>Host controls</b><span className="mu">both captains are bots</span></div><div className="row">
+    {S.phase === 'break' ? <button className="p" onClick={() => send({ t: 'brk' })}>End break</button> : <button className={S.paused ? 'p' : ''} onClick={() => send({ t: S.paused ? 'resume' : 'pause' })}>{S.paused ? 'Unpause' : 'Pause'}</button>}
+    <button onClick={() => setSeatsOpen(true)}>Change bots</button><button onClick={() => goPage('rules')}>Rules and timing</button></div></div>
   const rosterProps = { S, me, NM, send, isHost, isCap, level: botLevel, editBot: setBotSeat }
   const rosterCards = <><RosterCard T="A" {...rosterProps} /><RosterCard T="B" {...rosterProps} /></>
   const copyLink = () => { const u = `${location.origin}${location.pathname}?room=${code.toUpperCase()}`; navigator.clipboard?.writeText(u).then(() => toast('Invite link copied.'), () => toast(u)) }
   const leaveBtn = seat ? null : <button onClick={exit} title="Leave the room for good">Leave room <Kbd k={kn('leave')} /></button>
   const gamePage = inGame ? (S.phase === 'break'
     ? <><BreakScreen S={S} NM={NM} np={np} log={qlog} mt={mt} isCap={isCap} period={i => periodLabel(np, i)} endKey={kn('endbreak')} endBreak={() => send({ t: 'brk' })} secs={Math.ceil(Math.max(0, S.rem) / 1000)} onSeats={() => setSeatsOpen(true)} goPage={goPage} />
-      <div className="obreak-more">{captain}{chatCard}</div></>
+      <div className="obreak-more">{captain || hostCard}{chatCard}</div></>
     : <div className="og" ref={fitRef}>
       <div className="og-l">{S.ps && <Rosters S={S} NM={NM} me={me} onSeats={() => setSeatsOpen(true)} onLeave={exit} leaveKey={kn('leave')} seated={!!seat} />}{watching}</div>
       <div className="og-c" ref={mainRef}>{questionArea}</div>
-      <div className="og-r">{captain}{chatCard}</div>
+      <div className="og-r">{captain}{hostCard}{chatCard}</div>
     </div>) : <div className="olobby">
     <div className="olobby-h"><div><h1>{over ? 'Game over' : 'Lobby'}</h1><div className="mu">Room <b>{code.toUpperCase()}</b>{isHost ? ` · you are host${isCap ? ' and captain' : ''}` : isCap ? ' · you are a captain' : ''}</div></div>
       <div className="row">{S.phase === 'lobby' && <button onClick={copyLink}>Copy invite link</button>}{user && S.phase === 'lobby' && <button onClick={() => setPanel('inv')}>Invite friends</button>}{leaveBtn}</div></div>
@@ -451,9 +474,10 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
           {isHost ? ([['sizeA', `${NM.A} size`, [1, 2, 3, 4, 5].map(v => [v, '' + v])], ['sizeB', `${NM.B} size`, [1, 2, 3, 4, 5].map(v => [v, '' + v])], ['np', 'Played in', PERIOD_OPTS], ['perMin', 'Minutes per period', PERIOD_MIN.map(v => [v, '' + v])], ['wpm', 'Words per minute', [100, 130, 160, 190, 220, 260].map(v => [v, '' + v])]] as [string, string, [number, string][]][]).map(([k, l, o]) => <label key={k}><span>{l}</span><select value={S.cfg[k]} onChange={e => cfg(k, +e.target.value)}>{o.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>)
             : <div className="mu">{S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm (set by the host).</div>}
           {(isHost || isCap) && <label><span>New bot level</span><LevelSelect label="Level for bots you add" v={botLevel} on={setLv} /></label>}
-          <div className="mu">Question rules and timing are under <button className="link" onClick={() => goPage('rules')}>Rules</button>; captains agree changes.</div></div>}
-        {S.phase === 'lobby' && <div className="card oready">{(['A', 'B'] as const).map(T => <div key={T} className="olist"><span>{NM[T]} captain</span><span className={'obadge ' + (S.req.start.includes(T) ? 'ok' : '')}>{!pl.some(p => p.seat === T + '-C') ? 'NEEDED' : S.req.start.includes(T) ? 'READY' : 'NOT READY'}</span></div>)}
-          {isCap ? <button className="p" onClick={() => send({ t: 'start' })}>{S.req.start.includes(mt) ? 'Cancel ready' : 'Ready to start'} <Kbd k={kn('ready')} /></button> : <div className="mu">{seat ? 'Waiting for the captains…' : 'Sit down in a seat to play.'}</div>}</div>}
+          <div className="mu">Question rules and timing are under <button className="link" onClick={() => goPage('rules')}>Rules</button>; {direct ? 'you set them while both captains are bots' : 'captains agree changes'}.</div>{botTools}</div>}
+        {S.phase === 'lobby' && <div className="card oready">{(['A', 'B'] as const).map(T => <div key={T} className="olist"><span>{NM[T]} captain</span><span className={'obadge ' + (S.req.start.includes(T) ? 'ok' : '')}>{!pl.some(p => p.seat === T + '-C') ? 'NEEDED' : pl.some(p => p.seat === T + '-C' && p.bot) ? 'BOT' : S.req.start.includes(T) ? 'READY' : 'NOT READY'}</span></div>)}
+          {botCaps ? (isHost ? <button className="p" onClick={() => send({ t: 'start' })}>Start game</button> : <div className="mu">Both captains are bots: waiting for the host{hostName ? `, ${hostName},` : ''} to start.</div>)
+            : isCap ? <button className="p" onClick={() => send({ t: 'start' })}>{S.req.start.includes(mt) ? 'Cancel ready' : 'Ready to start'} <Kbd k={kn('ready')} /></button> : <div className="mu">{seat ? 'Waiting for the captains…' : 'Sit down in a seat to play.'}</div>}</div>}
         {over && questionArea}
         {watching}
         {chatCard}
@@ -473,8 +497,8 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
   const canEdit = S.phase === 'lobby' || S.phase === 'break' || S.paused
   const rulesPage = <div className="orules"><div>
     <div className="card"><b>Game format</b><div className="mu" style={{ marginTop: 4 }}>{np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} words per minute · {S.cfg.sizeA} v {S.cfg.sizeB}. {clockRuleText(np)} It also stops while a challenge is being prepared or reviewed.</div></div>
-    <RulesCard S={S} isCap={isCap} mt={mt} send={send} editable={canEdit} /></div>
-    <div><TimingCard S={S} isCap={isCap} mt={mt} send={send} editable={canEdit} NM={NM} /></div>
+    <RulesCard S={S} isCap={isCap || direct} direct={direct} mt={mt} send={send} editable={canEdit} /></div>
+    <div><TimingCard S={S} isCap={isCap || direct} direct={direct} mt={mt} send={send} editable={canEdit} NM={NM} /></div>
     <div><HotkeyCard keys={keys} setKeys={setKeys} /></div></div>
   const recapPage = <Recap openLog={() => goPage('log')} S={S} NM={NM} np={np} log={qlog} rd={rdD} overall={overall} isHost={isHost} send={send} exit={exit} me={me} chat={chat} />
 
@@ -482,14 +506,15 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     <div className="obar">
       <div className="rtabs">{pages.map(([k, l]) => <button key={k} className={page === k ? 'on' : ''} aria-current={page === k ? 'page' : undefined} onClick={() => goPage(k)}>{l}{k === 'game' && page !== 'game' && bub(un.main + un.team, un.mm + un.tm)}</button>)}</div>
       <div className="obar-score">{S.phase !== 'lobby' && <><span style={{ color: 'var(--ta)' }}><b>{S.score.A}</b> {NM.A}</span><span className="obar-clock"><b>{over ? 'Final' : mm(S.phase === 'break' ? S.rem : clock)}</b><small>{S.phase === 'play' ? `${periodLabel(np, S.half)} · question ${S.qn}` : S.phase === 'break' ? 'Break' : ''}{clockNote ? ` · ${clockNote}` : ''}</small></span><span style={{ color: 'var(--tb)' }}>{NM.B} <b>{S.score.B}</b></span></>}</div>
-      <div className="obar-r"><span className="mu">{code.toUpperCase()} · <span style={{ color: dot }}>●</span> {ping || '…'} ms</span>{S.phase !== 'lobby' && <Eye names={pl.filter((p: any) => !p.seat && p.id !== me).map((p: any) => p.name)} />}{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running">Return <Kbd k={kn('return')} /></button>}</div>
+      <div className="obar-r"><span className="mu">{code.toUpperCase()} · <span style={{ color: dot }}>●</span> {ping || '…'} ms</span>{(isHost || isCap) && anyBot && <button onClick={() => setSeatsOpen(true)}>Bots</button>}{S.phase !== 'lobby' && <Eye names={pl.filter((p: any) => !p.seat && p.id !== me).map((p: any) => p.name)} />}{minimize && <button onClick={minimize} title="Go to the rest of the app while the game keeps running">Return <Kbd k={kn('return')} /></button>}</div>
     </div>
+    {botBar}
     {seatsOpen && <Sheet title="Seats and team names" wide onClose={() => setSeatsOpen(false)}><div className="oseats">{rosterCards}</div>
-      <div className="osheet-f">{(isHost || isCap) && <label className="mu olvl">New bot level <LevelSelect label="Level for bots you add" v={botLevel} on={setLv} /></label>}<span className="grow" />{leaveBtn}<button className="p" onClick={() => setSeatsOpen(false)}>Done</button></div></Sheet>}
-    {botSeat && <BotDialog key={botSeat} S={S} seat={botSeat} send={send} onClose={() => setBotSeat(null)} />}
+      <div className="osheet-f">{(isHost || isCap) && <label className="mu olvl">New bot level <LevelSelect label="Level for bots you add" v={botLevel} on={setLv} /></label>}{botTools}<span className="grow" />{leaveBtn}<button className="p" onClick={() => setSeatsOpen(false)}>Done</button></div></Sheet>}
+    {botSeat && <BotDialog key={botSeat} S={S} me={me} seat={botSeat} send={send} onClose={() => setBotSeat(null)} />}
     {panel === 'inv' && <Sheet title="Invite friends" onClose={() => setPanel(null)}><Invite code={code} /><div className="osheet-f"><span className="grow" /><button onClick={() => setPanel(null)}>Done</button></div></Sheet>}
     {(panel === 'ch' || panel === 'rp') && chOk && isCap && <ChallengeDialog key={panel} S={S} NM={NM} mt={mt!} rulable={rulable} appealable={appealable} mode0={panel === 'ch' ? 'ruling' : 'replace'} leftMs={S.hold && S.holdLeft ? Math.max(0, S.holdLeft - (performance.now() - recv.current)) : null} onClose={closeCh} onSend={m => { send(m); setPanel(null) }} />}
-    {err && <div className="card no">{err} {isHost && S.st === 'load' && <button onClick={() => hostNeed()}>Retry question</button>}</div>}
+    {err && <div className="card no">{err} {S.feed === me && S.st === 'load' && <button onClick={() => hostNeed()}>Retry question</button>}</div>}
     {page === 'game' ? gamePage : page === 'score' ? scorePage : page === 'perf' ? perfPage : page === 'log' ? logPage : page === 'rules' ? rulesPage : recapPage}
   </div>
 }
@@ -543,30 +568,30 @@ const teamRating = (answers: { d: number; s: number }[], log: any[], team: strin
 /** Each player's performance rating in this match so far, overall and by subject, from the answers they gave (toss-ups and bonuses) against the difficulty of each question. */
 function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, string>; me: string }) {
   type R = { sub: string; d: number; s: number }
-  const by = new Map<string, { name: string; team: string; rs: R[] }>()
+  const by = new Map<string, { name: string; team: string; seat?: string; rs: R[] }>()
   for (const e of log) {
     if (!(e.dr || e.ai) || typeof e.d !== 'number') continue // questions without a difficulty can't be rated
-    for (const x of e.ev) { if (!x.pid || x.ch === 'voided') continue; const o = by.get(x.pid) || { name: x.name, team: x.team, rs: [] as R[] }; o.name = x.name; o.team = x.team; o.rs.push({ sub: e.sub, d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }); by.set(x.pid, o) }
+    for (const x of e.ev) { if (!x.pid || x.ch === 'voided') continue; const o = by.get(x.pid) || { name: x.name, team: x.team, rs: [] as R[] }; o.name = x.name; o.team = x.team; o.seat = x.seat || o.seat; o.rs.push({ sub: e.sub, d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }); by.set(x.pid, o) }
   }
-  for (const p of S.players || []) if (p.seat && !by.has(p.id)) by.set(p.id, { name: p.name, team: p.seat[0], rs: [] })
+  for (const p of S.players || []) if (p.seat) { const o = by.get(p.id); if (o) o.seat = p.seat; else if (!p.bench) by.set(p.id, { name: p.name, team: p.seat[0], seat: p.seat, rs: [] }) }
   const subs = ALL_SUBJECTS.map(x => x[0] as string)
   /** A player's rating in each subject: from their answers, or (marked estimated) from the questions they sat out. */
   const perSub = (rs: R[], id: string, team: string) => subs.map(x => { const l = rs.filter(r => r.sub === x), q = l.length ? [] : idle(log, id, team, x); return { x, v: perfRating(l.length ? l : q), n: l.length || q.reduce((a, y) => a + y.w, 0), est: !l.length } })
   const playerCells = (rs: R[], id: string, team: string) => { const l = perSub(rs, id, team), o = combine(l)
-    return <><td title="combined like your overall rating; subjects sat out count against it">{o == null ? '—' : <b>{o.toFixed(3)}</b>}</td>{l.map(t => <td key={t.x} className={t.est ? 'est' : ''} title={t.v == null ? 'no questions yet' : t.est ? 'never buzzed in this subject' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(3)}</td>)}</> }
+    return <><td title="combined like your overall rating; subjects sat out count against it">{o == null ? '—' : <b>{o.toFixed(3)}</b>}</td>{l.map(t => <td key={t.x} className={t.est ? 'est' : ''} title={t.v == null ? 'no questions yet' : t.est ? 'never buzzed in this subject' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(t.est ? 1 : 2)}</td>)}</> }
   const teamSubs = (rs: R[], T: string) => subs.map(x => ({ x, ...teamRating(rs.filter(r => r.sub === x), log, T, x) }))
   const teamCells = (rs: R[], T: string) => {
     const l = teamSubs(rs, T), o = combine(l)
-    return <><td title="combined like an overall rating">{o == null ? '—' : <b>{o.toFixed(3)}</b>}</td>{l.map(t => <td key={t.x} className={t.est ? 'est' : ''} title={t.v == null ? 'no questions yet' : t.est ? '' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(3)}</td>)}</>
+    return <><td title="combined like an overall rating">{o == null ? '—' : <b>{o.toFixed(3)}</b>}</td>{l.map(t => <td key={t.x} className={t.est ? 'est' : ''} title={t.v == null ? 'no questions yet' : t.est ? '' : `${t.n} answered`}>{t.v == null ? '—' : t.v.toFixed(t.est ? 1 : 2)}</td>)}</>
   }
   /** Who should own each subject: the teammate with the best rating in it, counting only those with at least 3 answers there, and only where there is someone to compare with on the team. */
   const lineup = (players: { name: string; rs: R[] }[]) => players.length < 2 ? [] : subs.flatMap(sub => { const best = players.map(p => { const l = p.rs.filter(r => r.sub === sub); return { name: p.name, v: l.length >= 3 ? perfRating(l) : null } }).filter(p => p.v != null).sort((a, b) => b.v! - a.v!)[0]; return best ? [{ sub, name: best.name }] : [] })
   if (!by.size) return <div className="card mu">Performance ratings appear after the first answers.</div>
   return <div className="card sbt2 perf"><table><thead><tr><th>Performance</th><th title="Overall">All</th>{subs.map(x => <th key={x} title={subName(x as any)}>{ab[x].slice(0, 3)}</th>)}</tr></thead>
-    {(['A', 'B'] as const).map(T => { const rows = [...by.entries()].filter(([, v]) => v.team === T), all = rows.flatMap(([, v]) => v.rs); return <tbody key={T} className={'t' + T}><tr className="th"><td><b>{NM[T]}</b></td>{teamCells(all, T)}</tr>
+    {(['A', 'B'] as const).map(T => { const rows = [...by.entries()].filter(([, v]) => v.team === T).sort((a, b) => seatNo(a[1].seat) - seatNo(b[1].seat)), all = rows.flatMap(([, v]) => v.rs); return <tbody key={T} className={'t' + T}><tr className="th"><td><b>{NM[T]}</b></td>{teamCells(all, T)}</tr>
       {rows.map(([id, v]) => <tr key={id} className={id === me ? 'me' : ''}><td>{v.name}{id === me ? <span className="mu"> (you)</span> : ''}</td>{playerCells(v.rs, id, T)}</tr>)}</tbody> })}</table>
-    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale, this match only: answers compared with the difficulty of the questions. All combines the subjects the same way as your overall rating. A faded number is a subject that player or team never buzzed in: it is scored from the questions they let go, and counts toward All.</div>
-    {(['A', 'B'] as const).map(T => { const l = lineup([...by.values()].filter(v => v.team === T)); return l.length ? <div key={T} style={{ padding: '0 10px 6px', fontSize: 12.5 }}><b>{NM[T]} suggested lineup:</b> {l.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}</div> : null })}</div>
+    <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>0–10 scale, this match only: answers compared with the difficulty of the questions. Subjects are shown to the hundredth and estimates to the tenth; everything is calculated to at least the thousandth. All combines the subjects the same way as your overall rating. A faded number is a subject that player or team never buzzed in: it is scored from the questions they let go, and counts toward All.</div>
+    {(['A', 'B'] as const).map(T => { const l = lineup([...by.values()].filter(v => v.team === T).sort((a, b) => seatNo(a.seat) - seatNo(b.seat))); return l.length ? <div key={T} style={{ padding: '0 10px 6px', fontSize: 12.5 }}><b>{NM[T]} suggested lineup:</b> {l.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}</div> : null })}</div>
 }
 /** Each team's performance rating per subject in this match so far, as a hexagon. */
 function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) {
@@ -612,7 +637,7 @@ function LogPage({ log, NM, np, S, reportQ, rptBusy, qd, wpm, mt }: { mt?: strin
 }
 /** Everything about the finished match in one place. */
 function Recap({ openLog, chat, S, NM, np, log, rd, overall, isHost, send, exit, me }: { openLog: () => void; chat: any[]; me: string; S: any; NM: Record<string, string>; np: number; log: any[]; rd: Record<string, { from: number; to: number; n: number }>; overall: { from: number; to: number } | null; isHost: boolean; send: (m: any) => void; exit: () => void }) {
-  const [recOpen, setRecOpen] = useState(false), A = S.score.A, B = S.score.B, win = A === B ? null : A > B ? 'A' : 'B', pl: any[] = S.players, seated = pl.filter(p => p.seat), top = [...seated].sort((x, y) => (S.ps[y.id]?.pts || 0) - (S.ps[x.id]?.pts || 0))[0]
+  const [recOpen, setRecOpen] = useState(false), A = S.score.A, B = S.score.B, win = A === B ? null : A > B ? 'A' : 'B', pl: any[] = S.players, seated = pl.filter(p => p.seat).sort(bySeat), awards = matchAwards(seated, S.ps, win, log), top = awards.find(a => a.title === 'Star player')?.p
   const bonusStats = (T: string) => { let tries = 0, got = 0; for (const e of log) if (e.won === T && e.bn) { tries++; if (e.ev.some((x: any) => x.kind === 'bn' && x.ok)) got++ } return { tries, got } }
   const tuWon = (T: string) => log.filter(e => e.ev.some((x: any) => x.kind === 'tu' && x.ok && x.team === T)).length, negs = (T: string) => seated.filter(p => p.seat[0] === T).reduce((a, p) => a + (S.ps[p.id]?.neg || 0), 0)
   const ch = log.flatMap(e => e.ev).filter((x: any) => x.ch === 'overturned' || x.ch === 'upheld'), sus = ch.filter((x: any) => x.ch === 'overturned').length, den = ch.filter((x: any) => x.ch === 'upheld').length
@@ -622,12 +647,13 @@ function Recap({ openLog, chat, S, NM, np, log, rd, overall, isHost, send, exit,
   const extra = (S.psnap?.length || 0) - np
   return <div className="recap">
     <div className="card orecaph"><div><span className="olbl">Final · {np} {periodName(np, true)}{extra > 0 ? ` + ${extra} overtime` : ''} · {log.length} questions</span><h1 style={{ color: win ? (win === 'A' ? 'var(--ta)' : 'var(--tb)') : undefined }}>{win ? `${NM[win]} win ${Math.max(A, B)} – ${Math.min(A, B)} 🏆` : `Tie, ${A} – ${B}`}</h1></div>
-      <div className="row"><button onClick={openLog}>Question log</button><button aria-expanded={recOpen} onClick={() => setRecOpen(v => !v)}>Save recording</button><button onClick={exit}>Leave room</button>{isHost ? <button className="p" onClick={() => send({ t: 'again' })}>Play again</button> : <span className="mu">The host can start another game.</span>}</div></div>
+      <div className="row"><button onClick={openLog}>Question log</button><button aria-expanded={recOpen} onClick={() => setRecOpen(v => !v)}>Save recording</button><button onClick={exit}>Leave room</button>{isHost ? <button className="p" onClick={() => send({ t: 'again' })} title="Back to the lobby, where bots, ratings and settings can be changed">Play again or change bots</button> : <span className="mu">The host can start another game.</span>}</div></div>
     {recOpen && <SaveRecording S={S} NM={NM} np={np} log={log} chat={chat} />}
+    {awards.length > 0 && <div className="awards">{awards.map(a => <div key={a.title} className="card"><span className="olbl">{a.icon} {a.title}</span><b style={sw(a.p.seat[0])}>{a.p.name}</b><div className="mu">{a.why}</div></div>)}</div>}
     <div className="three3">
       <div className="card"><b>Team stats</b><table className="otable"><thead><tr><th /><th style={sw('A')}>{NM.A}</th><th style={sw('B')}>{NM.B}</th></tr></thead><tbody>{stats.map(([l, f]) => <tr key={l}><td>{l}</td><td>{f('A')}</td><td>{f('B')}</td></tr>)}</tbody></table>
         {ch.length > 0 && <div className="mu">⚖ {ch.length} challenge{ch.length > 1 ? 's' : ''}: overturned {sus}, upheld {den}.</div>}</div>
-      <div className="card"><b>Players</b>{[...seated].sort((x, y) => (S.ps[y.id]?.pts || 0) - (S.ps[x.id]?.pts || 0)).map(p => <div key={p.id} className="olist"><div><b>{p.id === top?.id && (S.ps[p.id]?.pts || 0) > 0 ? '⭐ ' : ''}{p.name}</b><div className="mu"><span style={sw(p.seat[0])}>{NM[p.seat[0]]}</span> · {S.ps[p.id]?.tu || 0} toss-ups · {S.ps[p.id]?.neg || 0} negs</div></div><b>{S.ps[p.id]?.pts || 0}</b></div>)}</div>
+      <div className="card"><b>Players</b>{seated.map(p => <div key={p.id} className="olist"><div><b>{p.id === top?.id && (S.ps[p.id]?.pts || 0) > 0 ? '⭐ ' : ''}{p.name}</b><div className="mu"><span style={sw(p.seat[0])}>{NM[p.seat[0]]}</span> · {S.ps[p.id]?.tu || 0} toss-ups · {S.ps[p.id]?.neg || 0} negs</div></div><b>{S.ps[p.id]?.pts || 0}</b></div>)}</div>
       <div className="card"><b>Your rating</b>{rows.length ? <><table className="otable"><thead><tr><th>Subject</th><th>Before</th><th>After</th></tr></thead><tbody>{rows.map(([s, v]) => <tr key={s}><td>{subName(s)} ({v.n})</td><td>{v.from.toFixed(3)}</td><td><b style={{ color: v.to - v.from >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{v.to.toFixed(3)}</b></td></tr>)}
         <tr><td>Overall</td><td>{(overall?.from ?? avg('from')).toFixed(3)}</td><td><b>{(overall?.to ?? avg('to')).toFixed(3)}</b></td></tr></tbody></table></> : <p className="mu">No rating changes for you in this match.</p>}<WorkOnNext log={log} me={me} /></div>
     </div>
@@ -635,6 +661,9 @@ function Recap({ openLog, chat, S, NM, np, log, rd, overall, isHost, send, exit,
     <PerfTable S={S} log={log} NM={NM} me={me} />
     <div className="two"><div><PeriodTable S={S} NM={NM} np={np} /></div><div><SubjectTable log={log} NM={NM} /></div></div></div>
 }
+/** Seat order inside a team: captain first, then players 1 to 4. */
+const seatNo = (s?: string) => !s ? 9 : s.endsWith('-C') ? 0 : +s.slice(2) || 9
+const bySeat = (a: { seat: string }, b: { seat: string }) => a.seat[0].localeCompare(b.seat[0]) || seatNo(a.seat) - seatNo(b.seat)
 /** Your own misses from this match, ready to send to the review list. */
 function WorkOnNext({ log, me }: { log: any[]; me: string }) {
   const [added, setAdded] = useState(false)
@@ -644,15 +673,15 @@ function WorkOnNext({ log, me }: { log: any[]; me: string }) {
     <button disabled={added} onClick={() => { mine.forEach(e => addToReview(e.tu)); setAdded(true) }}>{added ? '✓ Added. Find them under Review on Today.' : 'Add my misses to review'}</button></div>
 }
 /** Captains agree on the pauses and answer times. Same propose / accept flow as the question rules. */
-function TimingCard({ S, isCap, mt, send, editable, NM }: { S: any; isCap: boolean; mt?: string; send: (m: any) => void; editable: boolean; NM: Record<string, string> }) {
+function TimingCard({ S, isCap, mt, send, editable, NM, direct }: { direct?: boolean; S: any; isCap: boolean; mt?: string; send: (m: any) => void; editable: boolean; NM: Record<string, string> }) {
   const [d, setD] = useState<Timing | null>(null), cur: Timing = S.timing || DEFAULT_TIMING, prop = S.tprop as { by: string; timing: Timing } | null
   return <><div className="card"><b>Timing</b>
     {TIMING_FIELDS.map(([k, l]) => <div key={k} className="olist"><span>{l}</span><b>{k === 'brk' && cur[k] % 60 === 0 ? cur[k] / 60 + ' min' : cur[k] + ' s'}</b></div>)}
     {!isCap && <div className="mu">Only the two captains can change these, and both have to agree.</div>}
     {isCap && !editable && <div className="mu">Timing can be changed in the lobby, during a break, or while the game is paused.</div>}
-    {isCap && editable && !d && <button onClick={() => setD(cur)}>Propose different timing</button>}
+    {isCap && editable && !d && <button onClick={() => setD(cur)}>{direct ? 'Change timing' : 'Propose different timing'}</button>}
     {isCap && editable && d && <div>{TIMING_FIELDS.map(([k, l, a, b, st, help]) => <label key={k} className="mu" style={{ display: 'block', margin: '8px 0' }}>{l}: <b>{d[k]}s</b><input type="range" min={a} max={b} step={st} value={d[k]} onChange={e => setD({ ...d, [k]: +e.target.value })} style={{ width: '100%' }} /><span style={{ fontSize: 12 }}>{help}</span></label>)}
-      <div className="row"><button className="p" onClick={() => { send({ t: 'timing', timing: d }); setD(null) }}>Send proposal</button><button onClick={() => setD(null)}>Close</button><button onClick={() => setD({ ...DEFAULT_TIMING })}>Defaults</button></div></div>}
+      <div className="row"><button className="p" onClick={() => { send({ t: 'timing', timing: d }); setD(null) }}>{direct ? 'Apply' : 'Send proposal'}</button><button onClick={() => setD(null)}>Close</button><button onClick={() => setD({ ...DEFAULT_TIMING })}>Defaults</button></div></div>}
   </div>
     {prop && <div className="card" style={{ borderColor: prop.by === 'A' ? 'var(--ta)' : 'var(--tb)' }}><b>Waiting for agreement</b><div className="mu">{NM[prop.by]}’s captain proposes {TIMING_FIELDS.filter(([k]) => prop.timing[k] !== cur[k]).map(([k, l]) => `${l.toLowerCase()} ${prop.timing[k]} s`).join(', ') || 'the same timing'}.</div>
       {isCap && editable && <div className="row" style={{ marginTop: 6 }}>{prop.by !== mt && <button className="p" onClick={() => send({ t: 'timing', do: 'accept' })}>Accept</button>}<button onClick={() => send({ t: 'timing', do: 'decline' })}>{prop.by === mt ? 'Withdraw' : 'Decline'}</button></div>}</div>}
@@ -728,7 +757,7 @@ function PacketQueue({ d, set, hidden, secret, setSecret }: { d: Rules; set: (p:
     {hits.length > 0 && <button type="button" style={{ marginTop: 6 }} onClick={() => set({ pk: [...d.pk, ...hits.map(h => h[0]).filter(k => !d.pk.includes(k))].slice(0, 80) })}>Add all {hits.length > 80 ? 'first 80 ' : ''}matching</button>}
   </div>
 }
-function RulesCardInner({ S, isCap, mt, send, editable = true }: { S: any; isCap: boolean; mt?: string; send: (m: any) => void; editable?: boolean }) {
+function RulesCardInner({ S, isCap, mt, send, editable = true, direct }: { direct?: boolean; S: any; isCap: boolean; mt?: string; send: (m: any) => void; editable?: boolean }) {
   const [secret, setSecret] = useState<string[]>([]), [d, setD] = useState<Rules | null>(null), rules: Rules = S.rules || DEFAULT_RULES, prop = S.prop as { by: string; rules: Rules } | null
   const F = facets(store.roomBank()), NR = d ? narrow(store.roomBank(), d.srcs, d.ys) : { ys: F.ys, rounds: F.rounds }, opts = (a: string[], cur: string[]) => [...new Set([...a, ...cur].filter(Boolean))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' })).map(x => [x, x] as [string, string])
   const set = (p: Partial<Rules>) => setD({ ...d!, ...p }), lv = Array.from({ length: 19 }, (_, i) => 1 + i / 2)
@@ -736,7 +765,7 @@ function RulesCardInner({ S, isCap, mt, send, editable = true }: { S: any; isCap
     {([['Source', MODES.find(m => m[0] === rules.mode)?.[1] || rules.mode], ['Subjects', rules.subs.length ? rules.subs.map(x => subName(x as any)).join(', ') : 'All six'], ['Source set · year · round', [...rules.srcs, ...rules.ys, ...rules.rounds].join(', ') || 'Any'], ['Subtopics', rules.tps.length ? `${rules.tps.length} chosen` : 'Any'], ['Difficulty', `${rules.dMin} to ${rules.dMax}`], ['Order', rules.ino ? 'Packets in order' : 'Random'], ['Queued packets', rules.ino && rules.pk?.length ? String(rules.pk.length) : 'None']] as [string, string][]).map(([l, v]) => <div key={l} className="orow"><b>{l}</b><div className="mu">{v}</div></div>)}
     {prop && <div className="card" style={{ borderColor: prop.by === 'A' ? 'var(--ta)' : 'var(--tb)' }}><div className="mu">{S.names?.[prop.by] || 'Team ' + prop.by}’s captain proposes: {rulesText(prop.rules)}</div>
       {isCap && editable && <div className="row" style={{ marginTop: 6 }}>{prop.by !== mt && <button className="p" onClick={() => send({ t: 'rules', do: 'accept' })}>Accept</button>}<button onClick={() => send({ t: 'rules', do: 'decline' })}>{prop.by === mt ? 'Withdraw' : 'Decline'}</button></div>}</div>}
-    {isCap && !d && editable && <button onClick={() => setD(rules)}>Propose different rules</button>}
+    {isCap && !d && editable && <button onClick={() => setD(rules)}>{direct ? 'Change rules' : 'Propose different rules'}</button>}
     {isCap && !editable && <div className="mu">Question rules can be changed in the lobby, during a break, or while the game is paused.</div>}
     {!isCap && <div className="mu">Only the two captains can change these, and both have to agree.</div>}
     {isCap && editable && d && <div><label style={{ display: 'block', margin: '6px 0' }}><input type="checkbox" checked={d.ino} onChange={e => set({ ino: e.target.checked })} /> <b>Play packets in order</b> <span className="mu">· pick packets with the filters below and queue them; each is read in its own order, then the next</span></label>
@@ -758,13 +787,14 @@ function RulesCardInner({ S, isCap, mt, send, editable = true }: { S: any; isCap
           {[0, 1].map(i => <td key={i}><select value={rg ? rg[i] : ''} onChange={e => { const sd = { ...d.sd }, cur: [number, number] = sd[sb] ? [...sd[sb]] as [number, number] : [d.dMin, d.dMax]; if (e.target.value === '') delete sd[sb]; else { cur[i] = +e.target.value; sd[sb] = cur } set({ sd }) }}><option value="">general</option>{lv.map(x => <option key={x} value={x}>{x}</option>)}</select></td>)}</tr> })}</tbody></table>
         <button onClick={() => set({ sd: {}, mix: {} })}>Reset per-subject settings</button></details></fieldset>
       <label style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={!!d.po} onChange={e => set({ po: e.target.checked })} /> <b>Only toss-up + bonus pairs</b> <span className="mu">· skip toss-ups that have no bonus</span></label>
-      <div className="row"><button className="p" onClick={() => { send({ t: 'rules', rules: d }); setD(null) }}>Send proposal</button><button onClick={() => setD(null)}>Close</button></div>
+      <label style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={!!d.to} onChange={e => set({ to: e.target.checked })} /> <b>Toss-ups only</b> <span className="mu">· no bonuses are played: a correct toss-up goes straight to the next one</span></label>
+      <div className="row"><button className="p" onClick={() => { send({ t: 'rules', rules: d }); setD(null) }}>{direct ? 'Apply' : 'Send proposal'}</button><button onClick={() => setD(null)}>Close</button></div>
       <div className="mu" style={{ marginTop: 6 }}>Any subject can be chosen (even ones you can’t play alone); the host’s browser picks the questions. Choosing subtopics limits play to those subtopics (and only the subjects they belong to). If no uploaded question fits, an AI-written one (🤖) is used instead.</div></div>}
   </div>
 }
 
 /** The rules card only redraws when something it shows changes, not on every clock tick of the game. */
-export const RulesCard = memo(RulesCardInner, (a, b) => a.editable === b.editable && a.isCap === b.isCap && a.mt === b.mt && JSON.stringify([a.S.rules, a.S.prop, a.S.names]) === JSON.stringify([b.S.rules, b.S.prop, b.S.names]))
+export const RulesCard = memo(RulesCardInner, (a, b) => a.editable === b.editable && a.isCap === b.isCap && a.direct === b.direct && a.mt === b.mt && JSON.stringify([a.S.rules, a.S.prop, a.S.names]) === JSON.stringify([b.S.rules, b.S.prop, b.S.names]))
 
 /** Lets a signed-in player invite friends; they see it on their home screen (invites expire after 10 minutes). */
 function Invite({ code }: { code: string }) {

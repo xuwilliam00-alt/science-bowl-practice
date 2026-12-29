@@ -1,0 +1,14 @@
+.ranked{display:flex;flex-direction:column;gap:14px;max-width:900px}
+.ranked h1,.ranked h2,.ranked h3{margin:0}
+.rk-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px;align-items:start}
+.ranked .card{display:flex;flex-direction:column;gap:10px}
+.rk-big{font:700 44px/1.1 var(--serif);font-variant-numeric:tabular-nums}
+.rk-q{font:500 20px/1.55 var(--serif);white-space:pre-line;min-height:110px}
+.rk-q button{align-self:flex-start;font:inherit;font-size:13px}
+.rk-mid{align-items:flex-start}.rk-mid .buzz{align-self:stretch}
+.rk-ans .row{display:flex;gap:8px}.ranked .row{display:flex;gap:8px}.ranked .row input{flex:1;min-width:0}
+.rk-list{display:flex;flex-direction:column}
+.rk-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:1px solid var(--bd);font-variant-numeric:tabular-nums;align-items:center}
+.rk-row.you{font-weight:700}
+.rk-check{display:flex;align-items:center;gap:8px;font-size:14px}.rk-check input{width:auto}

@@ -55,36 +55,41 @@ export function RosterCard({ T, S, me, NM, send, isHost, isCap, level, editBot }
   const mine = pl.find(p => p.id === me), lobby = S.phase === 'lobby', boss = isHost || isCap, canAdd = boss && (lobby || S.phase === 'break' || S.paused || S.st === 'wait'), open = seats.some(id => !pl.some(p => p.seat === id))
   const captainOfT = isCap && mine?.seat?.[0] === T
   return <div className="card roster" style={tc(T)}>
-    <div className="roster-h"><h3>{NM[T]}{captainOfT && <button className="link" aria-label="Rename your team" title="Rename your team" onClick={async () => { const v = await askText('Team name', 'Name your team (up to 24 characters).'); if (v !== null) send({ t: 'tname', name: v }) }}>✏️</button>}</h3>
+    <div className="roster-h"><h3>{NM[T]}{captainOfT && <button className="link" aria-label="Rename your team" title="Rename your team" onClick={async () => { const v = await askText('Team name', 'Name your team (up to 24 characters).'); if (v !== null) send({ t: 'tname', name: v }) }}>Rename</button>}</h3>
       {canAdd && open && <button onClick={() => send({ t: 'addbot', seat: T, level })}>Fill with bots</button>}</div>
     {seats.map((id, i) => { const o = pl.find(p => p.seat === id)
       return <div key={id} className={'seatrow' + (o?.id === me ? ' me' : '')}><span className="srole">{i ? `Player ${i}` : 'Captain'}</span>
-        <span className="swho">{o ? <>{o.name}{o.id === me ? ' (you)' : ''}<ModBadge name={o.name} /> <span className="mu">{rating(o.elo)}{o.bot?.main?.length ? ' · ' + o.bot.main.map((s: string) => subName(s as any)).join(', ') : ''}{!i && lobby && S.req.start.includes(T) ? ' · ✓ ready' : ''}</span></> : <span className="mu">Open</span>}</span>
+        <span className="swho">{o ? <>{o.name}{o.id === me ? ' (you)' : ''}<ModBadge name={o.name} /> <span className="mu">{rating(o.elo)}{o.bot?.main?.length ? ' · ' + o.bot.main.map((s: string) => subName(s as any)).join(', ') : ''}{o.bench ? ' · benched' : ''}{!i && lobby && S.req.start.includes(T) ? ' · ✓ ready' : ''}</span></> : <span className="mu">Open</span>}</span>
         {o?.id === me && <button onClick={() => send({ t: 'up' })}>Get up</button>}
         {!o && <button onClick={() => send({ t: 'seat', seat: id })}>Sit</button>}
         {!o && canAdd && <button title={`Add a level ${level} bot here`} aria-label={`Add a bot to ${NM[T]} ${i ? 'player ' + i : 'captain'}`} onClick={() => send({ t: 'addbot', seat: id, level })}>🤖 Add</button>}
-        {o?.bot && boss && <button className="link" onClick={() => editBot(id)}>edit</button>}
+        {o?.bot && i > 0 && (isHost || captainOfT) && <button className="link" onClick={() => send({ t: 'bench', seat: id, on: !o.bench })}>{o.bench ? 'bring back' : 'bench'}</button>}
+        {o?.bot && (isHost || captainOfT) && <button className="link" onClick={() => editBot(id)}>edit</button>}
       </div> })}
   </div>
 }
 const LEVELS = Array.from({ length: 19 }, (_, i) => 1 + i / 2)
 export const LevelSelect = ({ v, on, label }: { v: number; on: (n: number) => void; label: string }) => <select aria-label={label} value={v} onChange={e => on(+e.target.value)}>{LEVELS.map(x => <option key={x} value={x}>{x.toFixed(1)}</option>)}</select>
-/** Rename a bot, change its level or best subjects, or remove it. */
-export function BotDialog({ S, seat, send, onClose }: { S: any; seat: string; send: (m: any) => void; onClose: () => void }) {
+/** Rename a bot, change its level or best subjects, bench it or remove it: any time, in the lobby or mid-game. */
+export function BotDialog({ S, seat, me, send, onClose }: { S: any; seat: string; me: string; send: (m: any) => void; onClose: () => void }) {
   const p = S.players.find((x: any) => x.seat === seat && x.bot)
   const old = String(p?.name || '').replace('🤖 ', ''), [name, setName] = useState(old), [level, setLevel] = useState<number>(p?.bot?.level ?? 5), [m1, setM1] = useState<string>(p?.bot?.main?.[0] || ''), [m2, setM2] = useState<string>(p?.bot?.main?.[1] || '')
   if (!p) return null
-  const lobby = S.phase === 'lobby'
-  const save = () => { const main = [...new Set([m1, m2].filter(Boolean))], n = name.trim(), changed = level !== p.bot.level || main.join() !== (p.bot.main || []).join()
-    if (changed && lobby) { send({ t: 'rmbot', seat }); send({ t: 'addbot', seat, level, main, name: n || old }) } else if (n && n !== old) send({ t: 'botname', seat, name: n }); onClose() }
-  const sel = (v: string, set: (s: string) => void, label: string) => <label>{label}<select value={v} disabled={!lobby} onChange={e => set(e.target.value)}><option value="">none</option>{ALL_SUBJECTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+  const captain = seat.endsWith('-C'), removable = S.phase === 'lobby' || S.phase === 'over' || (!captain && (S.phase === 'break' || S.paused))
+  const needsOk = S.players.some((x: any) => x.seat?.endsWith('-C') && !x.bot && x.id !== me)
+  const save = () => { const main = [...new Set([m1, m2].filter(Boolean))], n = name.trim(), msg: any = { t: 'botset', seat }
+    if (n && n !== old) msg.name = n
+    if (level !== p.bot.level) msg.level = level
+    if (main.join() !== (p.bot.main || []).join()) msg.main = main
+    if (Object.keys(msg).length > 2) send(msg); onClose() }
+  const sel = (v: string, set: (s: string) => void, label: string) => <label>{label}<select value={v} onChange={e => set(e.target.value)}><option value="">none</option>{ALL_SUBJECTS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
   return <Sheet title="Bot" onClose={onClose}>
     <form onSubmit={e => { e.preventDefault(); save() }} className="oform">
       <label>Name<input autoFocus maxLength={18} value={name} onChange={e => setName(e.target.value)} /></label>
-      <label>Overall rating<select value={level} disabled={!lobby} onChange={e => setLevel(+e.target.value)}>{LEVELS.map(x => <option key={x} value={x}>{x.toFixed(1)}</option>)}</select></label>
+      <label>Overall rating<select value={level} onChange={e => setLevel(+e.target.value)}>{LEVELS.map(x => <option key={x} value={x}>{x.toFixed(1)}</option>)}</select></label>
       {sel(m1, setM1, 'Best subject')}{sel(m2, setM2, 'Second best subject')}
-      {!lobby && <div className="mu">Level and subjects can be changed in the lobby; the name can be changed any time.</div>}
-      <div className="osheet-f">{lobby && <button type="button" onClick={() => { send({ t: 'rmbot', seat }); onClose() }}>Remove bot</button>}<span className="grow" /><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="p">Save</button></div>
+      <div className="mu">{needsOk ? 'A new level or new subjects need the other captain’s approval. A new name does not.' : S.phase === 'play' ? 'Changes to level and subjects take effect from the next question.' : ''}</div>
+      <div className="osheet-f">{removable && <button type="button" onClick={() => { send({ t: 'rmbot', seat }); onClose() }}>Remove bot</button>}{!captain && <button type="button" onClick={() => { send({ t: 'bench', seat, on: !p.bench }); onClose() }}>{p.bench ? 'Bring back' : 'Bench'}</button>}<span className="grow" /><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="p">Save</button></div>
     </form></Sheet>
 }
 
@@ -93,10 +98,10 @@ export function Rosters({ S, NM, me, onSeats, onLeave, leaveKey, seated }: { S: 
   return <>{(['A', 'B'] as const).map(T => <div key={T} className="card gros" style={tc(T)}>
     <div className="gros-h"><b>{NM[T]}</b><b>{S.score[T]}</b></div>
     <table><thead><tr><th>Player</th><th title="Toss-ups">TU</th><th title="Negs">Neg</th><th>Pts</th></tr></thead><tbody>
-      {S.players.filter((p: any) => p.seat?.[0] === T).sort((a: any, b: any) => (a.seat.endsWith('C') ? '0' : a.seat).localeCompare(b.seat.endsWith('C') ? '0' : b.seat)).map((p: any) => <tr key={p.id} className={p.id === me ? 'me' : ''}><td title={p.elo == null ? '' : `Rating ${p.elo.toFixed(3)}`}><b>{p.name}</b> <span className="mu">{p.seat.endsWith('-C') ? 'C' : p.seat.slice(2)}{p.id === me ? ' · you' : ''}</span></td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td><td>{S.ps[p.id]?.pts || 0}</td></tr>)}
+      {S.players.filter((p: any) => p.seat?.[0] === T).sort((a: any, b: any) => (a.seat.endsWith('C') ? '0' : a.seat).localeCompare(b.seat.endsWith('C') ? '0' : b.seat)).map((p: any) => <tr key={p.id} className={p.id === me ? 'me' : ''}><td title={p.elo == null ? '' : `Rating ${p.elo.toFixed(3)}`} style={p.bench ? { opacity: .5 } : undefined}><b>{p.name}</b> <span className="mu">{p.seat.endsWith('-C') ? 'C' : p.seat.slice(2)}{p.id === me ? ' · you' : ''}</span></td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td><td>{S.ps[p.id]?.pts || 0}</td></tr>)}
       {!S.players.some((p: any) => p.seat?.[0] === T) && <tr><td colSpan={4} className="mu">No players seated</td></tr>}
     </tbody></table></div>)}
-    <div className="gros-links"><button className="link" onClick={onSeats}>Seats and team names</button>{!seated && <button className="link" onClick={onLeave}>Leave room <Kbd k={leaveKey} /></button>}</div>
+    <div className="gros-links"><button className="link" onClick={onSeats}>Seats, bots and team names</button>{!seated && <button className="link" onClick={onLeave}>Leave room <Kbd k={leaveKey} /></button>}</div>
     {seated && <div className="mu" style={{ fontSize: 12.5 }}>Get up (in Seats) before leaving the room.</div>}
   </>
 }
@@ -131,13 +136,13 @@ export function BreakScreen({ S, NM, np, log, mt, isCap, period, endKey, endBrea
   const d = S.score.A - S.score.B, half = np === 2, name = S.half >= np ? 'Overtime next' : half ? 'Halftime' : `${period(S.half)} over`
   const next = S.half >= np ? 'overtime' : half ? 'the second half' : period(S.half + 1).toLowerCase()
   const bySub = ALL_SUBJECTS.map(([k, n]) => { const pts = { A: 0, B: 0 }; for (const e of log) if (e.sub === k) { pts.A += (e.tuD?.A || 0) + (e.bnD?.A || 0); pts.B += (e.tuD?.B || 0) + (e.bnD?.B || 0) } return { n, ...pts } })
-  const top = S.players.filter((p: any) => p.seat && S.ps[p.id]).sort((a: any, b: any) => S.ps[b.id].pts - S.ps[a.id].pts).slice(0, 3)
+  const top = S.players.filter((p: any) => p.seat && S.ps[p.id]).sort((a: any, b: any) => a.seat[0].localeCompare(b.seat[0]) || +b.seat.endsWith('-C') - +a.seat.endsWith('-C') || a.seat.localeCompare(b.seat))
   return <div className="brkpage">
     <div className="card brkhead"><div><span className="olbl">Break · {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')}</span><h1>{name} · {d ? `${NM[d > 0 ? 'A' : 'B']} lead by ${Math.abs(d)}` : 'the score is tied'}</h1></div>
       <div className="brkgo"><span className="mu">{S.req.brk.length}/2 captains ready to resume</span>{isCap && <button className="p" onClick={endBreak}>{S.req.brk.includes(mt) ? 'Cancel end break' : 'End break'} <Kbd k={endKey} /></button>}</div></div>
     <div className="three3">
       <div className="card"><b>Points by subject so far</b><table className="otable"><thead><tr><th>Subject</th><th>{NM.A}</th><th>{NM.B}</th></tr></thead><tbody>{bySub.map(r => <tr key={r.n}><td>{r.n}</td><td>{r.A}</td><td>{r.B}</td></tr>)}</tbody></table></div>
-      <div className="card"><b>Top players</b>{top.length ? top.map((p: any) => <div key={p.id} className="olist"><div><b>{p.name}</b><div className="mu">{S.ps[p.id].tu} toss-up{S.ps[p.id].tu === 1 ? '' : 's'} · {S.ps[p.id].neg} neg{S.ps[p.id].neg === 1 ? '' : 's'}</div></div><b>{S.ps[p.id].pts} pts</b></div>) : <p className="mu">No points yet.</p>}</div>
+      <div className="card"><b>Players</b>{top.length ? top.map((p: any) => <div key={p.id} className="olist"><div><b>{p.name}</b><div className="mu">{S.ps[p.id].tu} toss-up{S.ps[p.id].tu === 1 ? '' : 's'} · {S.ps[p.id].neg} neg{S.ps[p.id].neg === 1 ? '' : 's'}</div></div><b>{S.ps[p.id].pts} pts</b></div>) : <p className="mu">No points yet.</p>}</div>
       <div className="card"><b>Before {next}</b>
         <div className="olist"><div><b>Change seats</b><div className="mu">Swap players or add bots</div></div><button onClick={onSeats}>Seats</button></div>
         <div className="olist"><div><b>Rules and timing</b><div className="mu">Editable during the break</div></div><button onClick={() => goPage('rules')}>Open</button></div>

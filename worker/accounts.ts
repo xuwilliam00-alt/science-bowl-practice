@@ -11,17 +11,18 @@ async function pbkdf2(pw: string, saltHex: string) {
 }
 const sha = async (s: string) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
 import { gemini } from './gemini'
+import { ranked, unrank, RANKED_TABLES } from './ranked'
 const HOUR = 3600000, UNUSED_MS = 30 * 86400000, MAX_GUEST_HOURS = 24, MAX_GUEST_CODES = 500 // a guest code never redeemed within 30 days stops working
 const DAY = 86400000, ONLINE = 45000, MAX_USERS = 5000, MAX_FRIENDS = 100, MAX_PENDING = 50, MAX_PROFILE = 400000
-class Fail extends Error { constructor(public status: number, msg: string) { super(msg) } }
+export class Fail extends Error { constructor(public status: number, msg: string) { super(msg) } }
 const uname = (v: any) => String(v ?? '').trim().toLowerCase()
 const validName = (u: string) => /^[a-z0-9_]{3,20}$/.test(u)
 
 /** Weeks start on Monday (UTC). */
 const weekId = (t: number) => Math.floor((t - 4 * 864e5) / (7 * 864e5))
-const confO = (n: number) => Math.min(1, 1.02 * (1 - Math.exp(-Math.max(0, n) / 11)))
+export const confO = (n: number) => Math.min(1, 1.02 * (1 - Math.exp(-Math.max(0, n) / 11)))
 /** Overall rating: the same confidence-weighted cube mean the app shows. */
-const overall = (p: any): number | null => { let a = 0, w = 0; for (const k of Object.keys(p?.n || {})) { const c = confO(p.n?.[k] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, p.r?.[k] ?? 5); a += r ** 3 * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
+export const overall = (p: any): number | null => { let a = 0, w = 0; for (const k of Object.keys(p?.n || {})) { const c = confO(p.n?.[k] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, p.r?.[k] ?? 5); a += r ** 3 * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
 /** Stored answers are never lost to an out-of-date copy (another tab or device): the ones it doesn't know about are put back. Answers a challenge or report removed, and subjects that were reset, stay gone. */
 function keepHistory(old: any, p: any): boolean {
   let merged = false
@@ -98,6 +99,7 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)`,
       `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
       `CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY AUTOINCREMENT, frm TEXT, too TEXT, room TEXT, ts INTEGER)`,
+      ...RANKED_TABLES,
     ]) this.sql.exec(q)
     try { this.sql.exec("ALTER TABLE invites ADD COLUMN kind TEXT DEFAULT ''") } catch { /* column already there */ } // 'duel' = a 1v1 request
     try { this.sql.exec('ALTER TABLE invites ADD COLUMN ok INTEGER DEFAULT 0') } catch { /* column already there */ } // 1 = the 1v1 was accepted
@@ -211,6 +213,7 @@ export class Accounts {
   }
   guestStatus(g: any, now: number): 'unused' | 'active' | 'expired' | 'revoked' { return g.off ? 'revoked' : !g.first ? (now - g.created > UNUSED_MS ? 'expired' : 'unused') : g.exp > now ? 'active' : 'expired' }
   async route(path: string, b: any, auth: string): Promise<any> {
+    if (path.startsWith('ranked/')) return ranked(this, path.slice(7), b, auth)
     switch (path) {
       case 'internal/guest-check': { const until = this.guestCheck(b.code); return until ? { ok: true, until } : { ok: false } } // only the Worker's own access check calls this; index.ts blocks it from the outside
       case 'report': { // a player reports a question; moderators read these in Moderator tools
@@ -230,6 +233,7 @@ export class Accounts {
         await this.needMod(auth); const r = this.one('SELECT by, data FROM reports WHERE id = ?', +b.id || 0); if (!r) throw new Fail(404, 'That report is gone.')
         const d: any = JSON.parse(r.data || '{}'), ids = (Array.isArray(d.hids) ? d.hids : []).map(String).slice(0, 4)
         if (r.by !== 'guest' && ids.length) this.run('INSERT INTO upheld(name, sub, ids, ts) VALUES(?,?,?,?)', r.by, String(d.sub || ''), JSON.stringify(ids), Date.now())
+        if (r.by !== 'guest' && d.rid) unrank(this, r.by, String(d.sub || ''), String(d.rid))
         this.run('DELETE FROM reports WHERE id = ?', +b.id || 0); return { ok: true }
       }
       case 'upheld/mine': { const me = await this.who(auth); return { list: this.rows('SELECT id, sub, ids FROM upheld WHERE name = ? LIMIT 100', me).map((r: any) => ({ id: r.id, sub: r.sub, ids: JSON.parse(r.ids || '[]') })) } }
@@ -375,7 +379,7 @@ export class Accounts {
         if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
         if (n === me) throw new Fail(400, 'You can’t delete your own account here.')
         if (this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deleted.')
-        for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
+        for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM rplay WHERE name = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
         for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001)
         return { ok: true }
       }

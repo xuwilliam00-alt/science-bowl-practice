@@ -64,7 +64,7 @@ export function Today({ P, user, can, mutate, place, skip, drill, start, progres
     <div className="tgrid"><div>
       <div className="thead2"><h2>Your ratings</h2><span className="mu">Select ☆ on a card to make it a main.</span></div>
       <div className="rcards">
-        <div className="rc all"><div className="t"><span>Overall</span></div><div className="num">{ov === null ? '—' : ov.toFixed(3)}</div><div className="lv">{ov === null ? 'No rating yet' : levelName(ov)}</div><div className="conf"><div className="sub">All rated subjects. Stronger and higher-confidence ones count more.</div><button className="link" onClick={progress}>How it is calculated</button></div></div>
+        <div className="rc all"><div className="t"><span>Overall</span></div><div className="num">{ov === null ? '—' : ov.toFixed(3)}</div><div className="lv">{ov === null ? 'No rating yet' : levelName(ov) + ' · practice estimate'}</div><div className="conf"><div className="sub">All rated subjects. Stronger and higher-confidence ones count more.</div><button className="link" onClick={progress}>How it is calculated</button></div></div>
         {subs.map(s => { const n = P.n[s] || 0, on = mains.includes(s), rated = confOf(n) > 0, placed = !!P.diag[s], r = P.r[s] ?? 5
           return <div className={'rc' + (on ? ' main' : '') + (placed ? '' : ' un')} key={s}>
             <div className="t"><span>{subName(s)}</span><button className="star" aria-pressed={on} aria-label={`${on ? 'Remove' : 'Make'} ${subName(s)} ${on ? 'from' : 'a'} main`} onClick={() => toggle(s)}>{on ? '★' : '☆'}</button></div>
@@ -96,7 +96,7 @@ export function Today({ P, user, can, mutate, place, skip, drill, start, progres
   </div>
 }
 
-export function PlaySetup({ P, mutate, start, custom }: { P: Profile; mutate: (f: (P: Profile) => void) => void; start: (len: number, series?: { you: number; bot: number; best: number }) => void; custom: () => void }) {
+export function PlaySetup({ P, mutate, start, custom, ranked }: { P: Profile; mutate: (f: (P: Profile) => void) => void; start: (len: number, series?: { you: number; bot: number; best: number }) => void; custom: () => void; ranked?: () => void }) {
   const [len, setLen] = useState<number>(20) // -3 = best of three 10-toss-up games
   const subs = store.subjects().filter(s => P.diag[s]), sel = (P.p.subjs || []).filter(s => subs.includes(s)), mains = mainsOf(P).filter(s => subs.includes(s))
   const Opt = ({ on, set, title, text }: { on: boolean; set: () => void; title: string; text: string }) => <button className={'opt' + (on ? ' on' : '')} aria-pressed={on} onClick={set}><b>{title}</b><span>{text}</span></button>
@@ -114,8 +114,9 @@ export function PlaySetup({ P, mutate, start, custom }: { P: Profile; mutate: (f
       {subs.length > 2 && <button aria-pressed={same(sel, weakestTwo)} className={same(sel, weakestTwo) ? 'p' : ''} onClick={() => mutate(c => { c.p.subjs = weakestTwo })}>My weakest two</button>}</div>
     <div className="row chips" style={{ marginTop: 8 }}>{subs.map(s => <button key={s} className={sel.includes(s) ? 'p' : ''} aria-pressed={sel.includes(s)} onClick={() => mutate(c => { c.p.subjs = sel.includes(s) ? sel.filter(x => x !== s) : [...sel, s] })}>{subName(s)}</button>)}</div>
     <Seg label="Reading pace" value={P.p.wpm} options={[[120, 'Slow'], [160, 'Tournament'], [220, 'Fast']]} set={v => mutate(c => { c.p.wpm = v })} />
+    <Seg label="Bonuses" value={P.p.tuOnly ? 'tu' : 'pair'} options={[['pair', 'Toss-up and bonus'], ['tu', 'Toss-ups only']]} set={v => mutate(c => { c.p.tuOnly = v === 'tu' })} />
     <Seg label="Questions" value={P.p.src === 'bank' ? 'bank' : 'both'} options={[['bank', 'Past packets'], ['both', 'Include AI-written']]} set={v => mutate(c => { c.p.src = v as 'bank' | 'both' })} />
   </div><div className="side2"><div className="card"><div className="lbl mu">On the line</div><h2>Rated</h2>
       <div className="rrow"><span>Each answer</span><span>moves that subject’s rating</span></div><div className="rrow"><span>Win or loss</span><span>no rating change of its own</span></div><div className="rrow"><span>Ending mid-question</span><span>counts as a miss</span></div></div>
-    <button className="p buzz" disabled={!subs.length} onClick={go}>Start match</button><button onClick={custom}>Practice setup</button></div></div></>
+    <button className="p buzz" disabled={!subs.length} onClick={go}>Start match</button><button onClick={custom}>Practice setup</button></div>{ranked && <div className="card"><div className="lbl mu">Server graded</div><h2>Ranked</h2><p className="mu">12 toss-ups with a separate rating, seasons and a leaderboard.</p><button onClick={ranked}>Open ranked play</button></div>}</div></>
 }

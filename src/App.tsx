@@ -30,7 +30,7 @@ import { tossupsOnly } from './training'
 import { Today, PlaySetup, addToReview, mainsOf } from './home'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
-type Scr = { k: 'play' | 'progress' | 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
+type Scr = { k: 'ranked' | 'play' | 'progress' | 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
 
 /** Fills in anything missing from a saved profile (older saves, or one loaded from an account). */
 const normProfile = (s: any): Profile => { const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
@@ -109,7 +109,7 @@ export default function App() {
   const rrBanner = rr.running ? <div className="card mu">Rating question difficulty with the AI: <b>{rr.done.toLocaleString()}/{rr.total.toLocaleString()}</b>{rr.pauseUntil > Date.now() && <> · ⏸ Gemini’s limit was hit, unpausing in <b><Countdown until={rr.pauseUntil} /></b></>}. You can keep using the app.</div> : null
   const roomBar = roomCode && scr.k !== 'team' ? <div className="card ok"><div className="row" style={{ alignItems: 'center' }}><span>🏁 You’re still in team room <b>{roomCode}</b> (the game keeps running).</span><button className="p" onClick={() => setScr({ k: 'team' })}>Return to the match (RR)</button></div></div> : null
   const live = !!bgMatch.current && bgMatch.current.get().phase !== 'ended'
-  const at = scr.k === 'home' ? 'home' : scr.k === 'play' || scr.k === 'setup' ? 'play' : scr.k === 'team' || scr.k === 'friends' || scr.k === 'watch' ? 'team' : ['progress', 'profile', 'topics', 'hist', 'stats'].includes(scr.k) ? 'progress' : scr.k === 'db' ? 'db' : scr.k === 'upload' ? 'mod' : ''
+  const at = scr.k === 'home' ? 'home' : scr.k === 'play' || scr.k === 'setup' || scr.k === 'ranked' ? 'play' : scr.k === 'team' || scr.k === 'friends' || scr.k === 'watch' ? 'team' : ['progress', 'profile', 'topics', 'hist', 'stats'].includes(scr.k) ? 'progress' : scr.k === 'db' ? 'db' : scr.k === 'upload' ? 'mod' : ''
   const nav = (k: string, t: string, f: () => void, off = false, badge = 0) => <button key={k} className={at === k ? 'on' : ''} aria-current={at === k ? 'page' : undefined} disabled={off} onClick={f}>{t}{badge ? <span className="bub r">{badge}</span> : null}</button>
   const can = store.subjects().some(s => P.diag[s])
   const wrap = (el: JSX.Element | null) => <div className="shell">
@@ -134,7 +134,8 @@ export default function App() {
   if (scr.k === 'progress' || scr.k === 'profile') return prog('progress', <><Insights P={P} user={user || ''} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} /><Profile_ user={user || ''} mutate={mutate} P={P} exit={home} /></>)
   if (scr.k === 'topics') return prog('topics', <Topics_ P={P} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
   if (scr.k === 'stats') return prog('stats', <Statistics exit={home} user={user || ""} mine={P.r} wpm={P.p.wpm} P={P} />)
-  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={(len, series) => play({ kind: 'bot', len: len || undefined, series })} custom={() => setScr({ k: 'setup' })} />)
+  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={(len, series) => play({ kind: 'bot', len: len || undefined, series })} custom={() => setScr({ k: 'setup' })} ranked={available && user ? () => setScr({ k: 'ranked' }) : undefined} />)
+  if (scr.k === 'ranked') return wrap(<Suspense fallback={<div className="mu">Loading…</div>}><Ranked exit={() => setScr({ k: 'play' })} /></Suspense>)
   if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} />)
   if (scr.k === 'db') return wrap(<Database play={play} exit={home} />)
   if (scr.k === 'setup') return wrap(<PracticeSetup play={play} exit={home} />)
@@ -270,6 +271,7 @@ function Profile_({ P, exit, user, mutate }: { P: Profile; exit: () => void; use
 }
 
 // the moderator pages are only downloaded by moderators who open them
+const Ranked = lazy(() => import('./ranked').then(m => ({ default: m.Ranked })))
 const ModTools = lazy(() => import('./modpages').then(m => ({ default: m.ModTools })))
 function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) => void) => void }) {
   const user = accGet(), [ok, setOk] = useState(API ? isModAccount() : isMod())

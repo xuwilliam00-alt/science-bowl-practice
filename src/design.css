@@ -401,7 +401,7 @@ button.p:focus-visible,button:focus-visible{outline:3px solid color-mix(in srgb,
 .sv .opt{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .sv .seg{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:3px;width:290px;max-width:100%;border-radius:12px;background:var(--sub)}
 .sv .seg button{margin:0;padding:6px 8px;box-shadow:none}
-.sv .seg button:not(.p){background:transparent;border-color:transparent}
+.sv .seg button[aria-pressed=true],.sv .seg button[aria-pressed=true]:hover:not(:disabled){background:var(--btn);color:var(--btn-tx);border-color:var(--btn);font-weight:700}
 .sv label.opt{justify-content:flex-start;flex-wrap:nowrap;gap:8px}
 .sv .acts{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--bd);padding-top:12px}
 .sv .acts button{margin:0;min-width:110px}

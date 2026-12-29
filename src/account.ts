@@ -98,6 +98,8 @@ export const putProfile = async (p: Profile) => {
 let onServerProfile: ((p: Profile) => void) | null = null
 export const setServerProfileHandler = (f: ((p: Profile) => void) | null) => { onServerProfile = f }
 // ---- reports and moderator actions (server side, so moderators see every player's reports) ----
+/** Ranked play lives on the server (worker/ranked.ts). */
+export const rankedApi = <T = any>(path: string, body: unknown = {}) => call<T>('ranked/' + path, body)
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []
 export const deleteReport = (id: number) => call('reports/delete', { id })

@@ -72,7 +72,7 @@ export function OverallCalc({ P }: { P: Profile }) {
       </div>
       <b style={{ textAlign: 'right', fontWeight: 600 }}>{x.has ? x.r.toFixed(3) : <span className="mu">n/a</span>}</b><span className="mu" style={{ textAlign: 'right' }}>{x.has ? Math.round(w * 100) + '%' : ''}</span></div> })}
     <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 10, background: 'color-mix(in srgb, var(--mu) 10%, transparent)', fontSize: 13 }}>{ov === null ? <span className="mu">No subject has a rating yet.</span> : <>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><span>Overall rating</span><b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{ov.toFixed(3)}</b></div>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><span>Overall rating <span className="mu">(practice estimate)</span></span><b style={{ fontSize: 20, fontVariantNumeric: 'tabular-nums' }}>{ov.toFixed(3)}</b></div>
       <div style={{ overflowX: 'auto' }}><Tex s={'$$R=\\sqrt[3]{\\dfrac{\\sum_s w_s\\,r_s^{3}}{\\sum_s w_s}}\\qquad w_s=c_s^{2}$$'} /></div>
       <div className="mu" style={{ fontSize: 12.5, lineHeight: 1.5 }}><Tex s={'$r_s$ is the subject rating and $c_s$ its confidence.'} /> The vertical line marks the overall rating on each bar. Subjects with no rating yet are left out.</div></>}</div>
   </div>

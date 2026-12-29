@@ -352,3 +352,11 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - **Offline practice:** Settings > Download for offline use (`public/sw.js`, network first).
 - **Answers:** editor notes and writer tags are removed when questions load; offline grading handles plurals, number words and small typos (`npx tsx tests/answers.test.ts`).
 - **Team server:** `worker/` changed, so redeploy it (`cd worker && npx wrangler deploy`).
+
+## v100: room controls, chatty bots, ranked play
+- **Ranked play** (Play > Open ranked play): the server picks, reads, times and grades 12 toss-ups. A moderator must first fill the pool (Moderator tools > Publish). Code: `worker/ranked.ts`, `worker/rating.ts`, `src/ranked.tsx`, `tests/ranked.test.ts`.
+- **One host**, the person who created the room. All-bot lobbies wait for the host to press Start game. The host can edit bots between games and during play; other human captains approve changes (renaming needs none). Captains can bench their own bot teammates.
+- **Toss-ups only** option, end-of-match awards (`src/awards.ts`: three main titles plus up to ten more, one extra per player), bot team chat and main chat, chat pings, more varied bot answers.
+- Performance table: overall ratings to 3 decimals, subject ratings to 2, estimates (italic) to 1.
+- Video options are remembered and the chosen ones are marked.
+- **Redeploy the Worker** (`cd worker && npx wrangler deploy`): `room.ts`, `accounts.ts` and the new ranked files changed.

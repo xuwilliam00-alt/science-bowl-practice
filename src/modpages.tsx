@@ -8,7 +8,7 @@ import { pdfText } from './pdf'
 import { confirmBox, toast } from './dialog'
 import { API, loadReport, store } from './platform'
 import { cleanAnswer, qkey, qMeta, type Meta } from './read'
-import { listRepLog, listReports, type RepLog } from './account'
+import { listRepLog, listReports, type RepLog, rankedApi } from './account'
 import { Tex } from './tex'
 import { ALL_SUBJECTS, subName, type Profile, type Question } from './types'
 import './modtools.css'
@@ -161,6 +161,7 @@ function Publish({ go }: { go: (k: string) => void }) {
           {check('dupes', 'No duplicate questions', c.copies, 'groups of identical copies', undefined, false)}
           {check('rated', 'All questions rated', unrated, 'not rated', undefined, false)}
         </Card>
+        {API && <RankedPool />}
         <Card title="Clear unpublished packets"><div className="mu">Removes the {n_(unpub)} questions scanned in this browser that are not published. Published files are never touched.</div><div><button className="mdanger" disabled={!unpub} onClick={clear}>Clear unpublished packets…</button></div></Card>
       </div></div></div>
 }
@@ -198,4 +199,35 @@ export function ModTools({ exit, mutate }: { exit: () => void; mutate: Mutate })
       : tab === 'guests' ? <div className="mpage"><ModGuestCodes /></div>
       : <div className="mpage"><div className="mcols wideleft"><Card title="AI keys, in the order they are used"><ModAI /></Card><Card title="Drive key"><ModDrive /></Card></div></div>}
   </div>
+}
+
+/** Fills the server's pool of ranked questions. Packets that were never published make the hardest pool to look up. */
+function RankedPool() {
+  const [counts, setCounts] = useState<Record<string, number> | null>(null), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
+  const read = () => rankedApi<{ counts: Record<string, number> }>('pool').then(j => setCounts(j.counts)).catch(e => setMsg(String(e.message || e)))
+  useEffect(() => { void read() }, [])
+  const total = Object.values(counts || {}).reduce((a, b) => a + b, 0), local = store.localBank().filter(q => q.dr).length
+  const send = async (from: Question[]) => {
+    const per = new Map<string, Question[]>()
+    for (const q of from) if (q.dr) { const a = per.get(q.sub); if (a) a.push(q); else per.set(q.sub, [q]) }
+    const list = [...per.values()].flatMap(a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]] } return a.slice(0, 800) })
+    setBusy(true)
+    try {
+      let added = 0
+      for (let i = 0; i < list.length; i += 300) {
+        setMsg(`Sending ${n_(i)} of ${n_(list.length)}…`)
+        added += (await rankedApi<{ added: number }>('load', { qs: list.slice(i, i + 300).map(q => ({ sub: q.sub, d: q.d, tu: q.tu, ans: q.ans, choices: q.choices, ax: q.ax, nx: q.nx })) })).added
+      }
+      setMsg(`Added ${n_(added)} questions.`)
+    } catch (e: any) { setMsg(String(e.message || e)) }
+    await read(); setBusy(false)
+  }
+  const clear = async () => { if (await confirmBox('Empty the ranked pool?', 'Ranked ratings are kept. Nobody can start a ranked set until you send questions again.', 'Empty it')) { await rankedApi('load', { clear: true }); setMsg('Pool emptied.'); await read() } }
+  return <Card title="Ranked play questions">
+    <div className="mu">{counts ? `${n_(total)} on the server. Each subject needs at least 2; a few hundred avoids repeats.` : 'Checking the server…'}</div>
+    {counts && total > 0 && <div className="mu msmall">{Object.entries(counts).map(([k, n]) => `${k} ${n_(n)}`).join(' · ')}</div>}
+    <div className="row"><button className="p" disabled={busy || !local} onClick={() => void send(store.localBank())}>Send unpublished ({n_(local)})</button><button disabled={busy} onClick={() => void send(store.bank())}>Send up to 800 per subject</button><button disabled={busy || !total} onClick={() => void clear()}>Empty</button></div>
+    <div className="mu msmall">Published questions can be looked up in the public file. Questions you haven’t published can’t.</div>
+    {msg && <div role="status" className="mu">{msg}</div>}
+  </Card>
 }

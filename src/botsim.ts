@@ -110,7 +110,7 @@ export function secondTry(q: { ans: string; choices?: Record<string, string> | n
 }
 
 /** What a bot says when it is wrong: for multiple choice a tempting wrong letter (with its text); for short answer a believable slip (see distractors.ts). The online room later swaps in an AI-written miss when one arrives in time. */
-export function botGuess(q: { tu: string; ans: string; ax?: string[]; choices?: Record<string, string> | null; sub?: string }, not: (string | null | undefined)[] = []): { k: string; text: string } {
+export function botGuess(q: { tu: string; ans: string; ax?: string[]; choices?: Record<string, string> | null; sub?: string; alts?: string[] }, not: (string | null | undefined)[] = []): { k: string; text: string } {
   if (q.choices) { const all = Object.keys(q.choices).filter(x => x !== q.ans), rest = all.filter(x => !not.includes(x)); const k = tempting(q.choices, q.ans, rest.length ? rest : all); return { k, text: `${k}) ${q.choices[k] ?? ''}`.trim() } }
-  const g = shortMiss(String(q.tu ?? ''), String(q.ans ?? ''), q.ax || [], q.sub || ''); return { k: g, text: g }
+  const g = shortMiss(String(q.tu ?? ''), String(q.ans ?? ''), q.ax || [], q.sub || '', q.alts || []); return { k: g, text: g }
 }
