@@ -12,14 +12,20 @@ import { Tex } from './tex'
 import { isRated, Match } from './match'
 import { meme } from './memes'
 import { coach, getCode, setCode, store } from './platform'
-import { clamp, confOf, expected, gen, qMeta, takeHids, topic, unrate, upd } from './engine'
+import { PACE_MIN, p6, proj, signed } from './pace'
+import { Advice } from './advice'
+import { analyze, fromLog } from './analysis'
+import { clamp, confOf, expected, qMeta, takeHids, topic, unrate, upd } from './engine'
+import { genChecked } from './gencheck'
+import { noteDay } from './goals'
+import { exArgs } from './read'
 import { dRange, weightedSub, ruleSubs, sourceMatches, tpKey, cleanRules, clockRuleText, DEFAULT_RULES, DEFAULT_TIMING, gapStops, MODES, PERIOD_OPTS, periodLabel, periodName, picksPackets, remainingInBank, rulesText, selectFromBank, TIMING_FIELDS, timingText, ysOf, type Rules, type Timing } from './rules'
 import type { Question } from './types'
 import { autoFixReports } from './autofix'
 import { addToReview } from './home'
 import { matchAwards } from './awards'
 import { askText, confirmBox, toast } from './dialog'
-import { saveNow, invite, loadMods, sendReport, social, useUser, type Friend } from './account'
+import { exApi, saveNow, invite, loadMods, sendReport, social, useUser, type Friend } from './account'
 import { KindBanner, ModBadge } from './badge'
 import { GraphPanel, ScoreByQ } from './graphs'
 import { Hex } from './hex'
@@ -43,9 +49,8 @@ function audio() { try { const A = window.AudioContext || (window as any).webkit
 const handle = (n: string) => String(n).replace(/🤖/g, '').replace(/\s+/g, '').trim()
 const mm = (ms: number) => { const s = Math.ceil(Math.max(0, ms) / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') }
 
-const ACTIVE = 'bl-active-room'
-/** The room this browser is in, remembered so a page refresh puts you straight back in it (cleared when you leave the room). */
-export const activeRoom = (): string | null => { try { const j = JSON.parse(localStorage.getItem(ACTIVE) || 'null'); return j?.code && Date.now() - j.at < 12 * 3600e3 ? String(j.code) : null } catch { return null } }
+import { ACTIVE, activeRoom, weightedElo } from './overall'
+export { activeRoom, weightedElo }
 const rememberRoom = (code: string | null) => { try { if (code) localStorage.setItem(ACTIVE, JSON.stringify({ code, at: Date.now() })); else localStorage.removeItem(ACTIVE) } catch { /* private mode */ } }
 export const forgetRoom = () => rememberRoom(null)
 export default function TeamGame({ P, user, auto, duel, getP, mutate, exit, hidden = false, minimize, onRoom, saveGame, restore, friends }: { friends?: () => void; restore?: () => void; P: Profile; user: string; auto?: string; duel?: 'A' | 'B'; getP: () => Profile; mutate: (f: (P: Profile) => void) => void; exit: () => void; hidden?: boolean; minimize?: () => void; onRoom?: (code: string | null) => void; saveGame?: (g: GameRec) => void }) {
@@ -73,7 +78,6 @@ function EloTag({ v }: { v: number | null | undefined }) { return v == null ? nu
 
 
 /** A player's overall rating: the cube root of the confidence²-weighted average of the cubed subject ratings. Subjects with no rating (0% confidence) are left out. Shown next to their name. */
-export const weightedElo = (P: Profile): number | null => { let a = 0, w = 0; for (const [s] of ALL_SUBJECTS) { const c = confOf(P.n[s] || 0); if (c <= 0) continue; const c2 = c * c, r = Math.max(0, P.r[s] ?? 5); a += r * r * r * c2; w += c2 } return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null }
 const tierOf = (rel: number, intr: boolean, ok = true) => !intr ? 'After the full read' : !ok && rel < .5 ? 'Early buzz' : rel <= .25 ? '⚡ Lightning' : rel < .5 ? 'Fast' : rel < .75 ? 'Steady' : 'Late'
 const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 
@@ -142,9 +146,9 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     const sub = sub0, tpl = R.tps.filter(k => k.startsWith(sub + ':')).map(k => k.slice(sub.length + 1)), tp = tpl.length ? tpl[Math.floor(Math.random() * tpl.length)] : undefined, [lo, hi] = dRange(R, sub), full = lo <= 1 && hi >= 10, mid = Math.round((lo + hi) / 2)
     const diffs = rep ? [Math.round(rep.d)] : full ? (src.current ||= new Match({ kind: 'prac', getP, mutate })).diffs(sub) : [lo, mid, mid, hi], key = sub + lo + hi + (tp || '')
     const fits = (q: Question) => !R.po || !!q.bn // "pairs only": an AI question that lost its bonus is skipped
-    if (rep) return (await gen(sub, diffs, tp)).find(fits)
-    const Q = (aiq.current[key] ||= []); if (!Q.length) Q.push(...await gen(sub, diffs, tp)); else if (Q.length < 2) gen(sub, diffs, tp).then(a => Q.push(...a)).catch(() => {})
-    let i = Q.findIndex(fits); if (i < 0) { Q.push(...await gen(sub, diffs, tp)); i = Q.findIndex(fits) }
+    if (rep) return (await genChecked(sub, diffs, tp)).find(fits)
+    const Q = (aiq.current[key] ||= []); if (!Q.length) Q.push(...await genChecked(sub, diffs, tp)); else if (Q.length < 2) genChecked(sub, diffs, tp).then(a => Q.push(...a)).catch(() => {})
+    let i = Q.findIndex(fits); if (i < 0) { Q.push(...await genChecked(sub, diffs, tp)); i = Q.findIndex(fits) }
     const g = i < 0 ? undefined : Q.splice(i, 1)[0]; return g ? { ...g, sub } : g // whatever the AI labelled it, it was written for this subject
   }
   const hostNeed = async (rules?: any, rep?: any, sub?: string) => {
@@ -184,7 +188,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
         const r0 = P.r[q.sub] ?? 5, n = P.n[q.sub] || 0
         if (e.kind === 'tu') {
           const intr = !!e.intr, rel = typeof e.rel === 'number' ? e.rel : 1, sp = intr ? .55 + .45 * (1 - clamp(rel, 0, 1)) : .4 * (1 - (e.wf || 0)), k = .6 / (1 + n / 18)
-          P.st.tu++; P.st.tm += sp; if (e.ok) P.st.ok++; if (e.neg) P.st.neg++; a.tu++; a.tm += sp; if (e.ok) a.ok++; if (e.neg) a.neg++; topic(P, q.sub, q.topic, !!e.ok)
+          P.st.tu++; noteDay(P, e.ok); P.st.tm += sp; if (e.ok) P.st.ok++; if (e.neg) P.st.neg++; a.tu++; a.tm += sp; if (e.ok) a.ok++; if (e.neg) a.neg++; topic(P, q.sub, q.topic, !!e.ok)
           if (rated) { if (e.ok) upd(P, q.sub, q.d, .55 + .45 * sp, k, { mc: !!q.choices }); else upd(P, q.sub, q.d, 0, k, { mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0); a.dn++ }
           step.tu = { e0: r0, e1: P.r[q.sub] ?? 5, ok: !!e.ok, neg: !!e.neg, intr, rel, wi: e.wi, sb: e.ok && rated ? .6 * .45 * (sp - .6) : 0, k: e.k ?? null, hid: takeHids() }
         } else {
@@ -236,11 +240,13 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
           // the toss-up and the bonus are written by separate requests, so one long (or forgetful) reply can't lose the bonus. A newer ruling on the same question replaces an older request still in flight.
           const mine = ++exSeq.current; exLatest.current[qn0] = mine
           const write = async (what: string, stem: string, c: any, ans: any, ref: any) => {
-            const prompt = `Explain to a high-school Science Bowl student how to solve this ${what} (${q.sub}), step by step, with a short speed tip. Write formulas as $...$ LaTeX with ordinary single backslashes (\\frac, not \\\\frac), never put LaTeX outside $...$, and write everything else as plain text. Under ${bonus ? 120 : 150} words.\nQuestion: ${stem}\nChoices: ${ch(c)}\nCorrect: ${ans}\nReference: ${ref || ''}`
+            const key = exArgs(stem, typeof c === 'object' ? c : null, String(ans)), shared = await exApi.get(...key)
+            if (shared) return shared
+            const prompt = `Explain to a high-school Science Bowl student how to solve this ${what} (${q.sub}), step by step. Then add, each on its own line: the clue that first makes the answer certain; the tempting wrong answer and why it is wrong; a short speed tip; and one related fact likely to be asked next. Write formulas as $...$ LaTeX with ordinary single backslashes (\\frac, not \\\\frac), never put LaTeX outside $...$, and write everything else as plain text. Under ${bonus ? 200 : 260} words.\nQuestion: ${stem}\nChoices: ${ch(c)}\nCorrect: ${ans}\nReference: ${ref || ''}`
             for (const wait of [0, 3000, 10000]) { // the AI is sometimes busy or returns nothing: try again
               if (wait) await new Promise(r => setTimeout(r, wait))
               if (exLatest.current[qn0] !== mine) return ''
-              try { const t = (await coach(prompt)).trim(); if (t) return t } catch { /* try again */ }
+              try { const t = (await coach(prompt)).trim(); if (t) { exApi.put(...key, t); return t } } catch { /* try again */ }
             }
             return ''
           }
@@ -485,9 +491,10 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     </div>
   </div>
   const scorePage = <div className="osb"><div>
-    <div className="card"><b>Players</b><div className="oscroll"><table className="otable players"><thead><tr><th>Player</th><th>Team</th><th title="Toss-ups">TU</th><th title="Negs">Neg</th><th title="Team bonus points, shown on the captain">Bonus pts</th><th>Rating</th><th>Points</th></tr></thead><tbody>
-      {pl.filter(p => p.seat).sort((a, b) => a.seat[0].localeCompare(b.seat[0]) || (a.seat.endsWith('C') ? '0' : a.seat).localeCompare(b.seat.endsWith('C') ? '0' : b.seat)).map(p => <tr key={p.id} className={p.id === me ? 'me' : ''}><td>{p.name}{p.id === me ? ' (you)' : ''}<ModBadge name={p.name} /></td><td style={{ color: p.seat[0] === 'A' ? 'var(--ta)' : 'var(--tb)' }}>{NM[p.seat[0]]}</td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td><td>{p.seat.endsWith('-C') ? S.bp?.[p.seat[0]] || 0 : '—'}</td><td>{p.elo == null ? '—' : p.elo.toFixed(3)}</td><td><b>{S.ps[p.id]?.pts || 0}</b></td></tr>)}
-      {!pl.some(p => p.seat) && <tr><td colSpan={7} className="mu">No players seated</td></tr>}</tbody></table></div></div>
+    <div className="card"><b>Players</b><div className="oscroll"><table className="otable players"><thead><tr><th>Player</th><th>Team</th><th title="Toss-ups">TU</th><th title="Negs">Neg</th><th title="Team bonus points, shown on the captain">Bonus pts</th><th>Rating</th><th title="Net points: +4 for each correct toss-up, −4 for each neg">Net pts</th><th title="Average net points per 6 toss-ups played">P6</th><th title="Net points projected for the whole game at this pace">PROJ</th></tr></thead><tbody>
+      {pl.filter(p => p.seat).sort((a, b) => a.seat[0].localeCompare(b.seat[0]) || (a.seat.endsWith('C') ? '0' : a.seat).localeCompare(b.seat.endsWith('C') ? '0' : b.seat)).map(p => <tr key={p.id} className={p.id === me ? 'me' : ''}><td>{p.name}{p.id === me ? ' (you)' : ''}<ModBadge name={p.name} /></td><td style={{ color: p.seat[0] === 'A' ? 'var(--ta)' : 'var(--tb)' }}>{NM[p.seat[0]]}</td><td>{S.ps[p.id]?.tu || 0}</td><td>{S.ps[p.id]?.neg || 0}</td><td>{p.seat.endsWith('-C') ? S.bp?.[p.seat[0]] || 0 : '—'}</td><td>{p.elo == null ? '—' : p.elo.toFixed(3)}</td><td><b>{signed(S.ps[p.id]?.pts || 0)}</b></td><td>{signed(p6(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.phase === 'over'))}</td><td>{S.phase === 'lobby' ? '—' : signed(proj(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.left || 0, S.phase === 'over'))}</td></tr>)}
+      {!pl.some(p => p.seat) && <tr><td colSpan={9} className="mu">No players seated</td></tr>}</tbody></table></div>
+      <div className="mu" style={{ fontSize: 12.5, marginTop: 6 }}>Net points count negs as −4. P6 is net points per 6 toss-ups the player was in for. PROJ is the projected final net total at that pace; it shows a dash for the first {PACE_MIN - 1} toss-ups and equals the real total at the end.</div></div>
     <ScoreByQ S={S} log={qlog} NM={NM} /></div>
     <div><PeriodTable S={S} NM={NM} np={np} /><SubjectTable log={qlog} NM={NM} /></div></div>
   const perfPage = <FitBox><div className="pgrid"><GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore /><PerfTable S={S} log={qlog} NM={NM} me={me} /></div></FitBox>
@@ -657,9 +664,18 @@ function Recap({ openLog, chat, S, NM, np, log, rd, overall, isHost, send, exit,
       <div className="card"><b>Your rating</b>{rows.length ? <><table className="otable"><thead><tr><th>Subject</th><th>Before</th><th>After</th></tr></thead><tbody>{rows.map(([s, v]) => <tr key={s}><td>{subName(s)} ({v.n})</td><td>{v.from.toFixed(3)}</td><td><b style={{ color: v.to - v.from >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{v.to.toFixed(3)}</b></td></tr>)}
         <tr><td>Overall</td><td>{(overall?.from ?? avg('from')).toFixed(3)}</td><td><b>{(overall?.to ?? avg('to')).toFixed(3)}</b></td></tr></tbody></table></> : <p className="mu">No rating changes for you in this match.</p>}<WorkOnNext log={log} me={me} /></div>
     </div>
+    <MatchAdvice S={S} log={log} me={me} NM={NM} />
     <GraphPanel S={S} log={log} NM={NM} hex={<PerfHex S={S} log={log} NM={NM} />} />
     <PerfTable S={S} log={log} NM={NM} me={me} />
     <div className="two"><div><PeriodTable S={S} NM={NM} np={np} /></div><div><SubjectTable log={log} NM={NM} /></div></div></div>
+}
+/** Your own play in this match, analyzed, with your pace and your team's alongside. */
+function MatchAdvice({ S, log, me, NM }: { S: any; log: any[]; me: string; NM: Record<string, string> }) {
+  const p = S.players.find((x: any) => x.id === me); if (!p?.seat) return null
+  const T = p.seat[0], pace = (id: string) => { const pts = S.ps[id]?.pts || 0, n = S.heard?.[id] || 0; return `${signed(pts)} net points in ${n} toss-ups, ${signed(p6(pts, n, true))} per 6` }
+  const mates = S.players.filter((x: any) => x.seat?.[0] === T && x.id !== me)
+  const extra = [`Your pace: ${pace(me)}.`, ...mates.map((m: any) => `Teammate ${m.name}: ${pace(m.id)}.`), `Final score: ${NM.A} ${S.score.A}, ${NM.B} ${S.score.B}. The player is on ${NM[T]}. Bonus figures are the team’s, answered by the captain.`]
+  return <Advice title="Analysis of your match" what="one online team match, for one player" a={analyze(fromLog(log, me, T), extra)} />
 }
 /** Seat order inside a team: captain first, then players 1 to 4. */
 const seatNo = (s?: string) => !s ? 9 : s.endsWith('-C') ? 0 : +s.slice(2) || 9

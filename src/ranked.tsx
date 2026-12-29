@@ -4,11 +4,12 @@ import { showWords } from './read'
 import { subName, type Sub } from './types'
 import { Tex } from './tex'
 import './ranked.css'
+import { Duels } from './duels'
 
 interface Res { sub: string; ok: boolean; buzzed: boolean; pts: number; before: number; after: number; id: string; qk: string; d: number }
 interface You { ov: number | null; r: Record<string, number>; conf: Record<string, number>; season: { id: string; sets: number; pts: number }; division: string; placed: number; sets: { at: number; pts: number; ok: number; of: number; ov: number | null }[]; board: boolean; cls: string }
-interface Now { i: number; of: number; sub: string; pts: number }
-type Shown = { result: Res | null; late: boolean; answer: string; question: string; typed: string; set: { pts: number; ok: number; of: number } | null; review: Res[] | null }
+interface Now { i: number; of: number; sub: string; pts: number; duel?: boolean }
+type Shown = { result: Res | null; late: boolean; duel?: boolean; offline?: boolean; answer: string; question: string; typed: string; set: { pts: number; ok: number; of: number } | null; review: Res[] | null }
 type Phase = 'lobby' | 'ready' | 'reading' | 'answer' | 'grading' | 'result'
 
 const f3 = (n: number | null | undefined) => n == null ? '—' : n.toFixed(3)
@@ -86,7 +87,7 @@ export function Ranked({ exit }: { exit: () => void }) {
   const join = async (on: boolean) => { setYou(y => y && { ...y, board: on }); try { const j = await rankedApi<{ you: You }>('join', { board: on, cls }); setYou(j.you); setCls(j.you.cls); await board(j.you.cls) } catch (e) { fail(e) } }
 
   if (phase !== 'lobby') return <div className="ranked">
-    <div className="rk-head"><span className="lbl mu">Ranked · question {Math.min((now?.i ?? 11) + (phase === 'result' && now ? 0 : 1), now?.of ?? 12)} of {now?.of ?? 12}</span><b>{now ? now.pts : shown?.set?.pts ?? 0} points</b></div>
+    <div className="rk-head"><span className="lbl mu">{(now?.duel ?? shown?.duel) ? 'Head-to-head' : 'Ranked'} · question {Math.min((now?.i ?? (shown?.set?.of ?? 12) - 1) + (phase === 'result' && now ? 0 : 1), now?.of ?? shown?.set?.of ?? 12)} of {now?.of ?? shown?.set?.of ?? 12}</span><b>{now ? now.pts : shown?.set?.pts ?? 0} points</b></div>
     {err && <div className="card no" role="alert">{err}</div>}
     {phase === 'ready' && now && <div className="card rk-mid"><h2>{subName(now.sub as Sub)}</h2><div className="mu">The clock and the reading run on the server. Once a question starts, leaving it counts as a miss.</div><button className="p buzz" disabled={busy} autoFocus onClick={read}>Start question</button></div>}
     {(phase === 'reading' || phase === 'answer' || phase === 'grading') && <>
@@ -98,12 +99,13 @@ export function Ranked({ exit }: { exit: () => void }) {
     {phase === 'result' && shown && <>
       {shown.result && <div className={'card ' + (shown.result.ok ? 'ok' : 'no')} role="status">
         <h2>{shown.result.ok ? 'Correct' : shown.late ? 'Out of time' : shown.result.buzzed ? 'Incorrect' : 'No buzz'} {shown.result.pts ? (shown.result.pts > 0 ? '+4' : '−4') : ''}</h2>
+        {shown.offline && <p className="mu">⚠️ Graded offline: the AI grader could not be reached, so a simple text match decided this.</p>}
         {shown.typed && <div>Your answer: {shown.typed}</div>}<div>Correct answer: <Tex s={shown.answer} /></div>
-        <div className="mu">{subName(shown.result.sub as Sub)} ranked rating {f3(shown.result.before)} → <b>{f3(shown.result.after)}</b></div>
+        {!shown.duel && <div className="mu">{subName(shown.result.sub as Sub)} ranked rating {f3(shown.result.before)} → <b>{f3(shown.result.after)}</b></div>}
       </div>}
       <div className="card rk-q"><Tex s={shown.question} /><button disabled={reported} onClick={report}>{reported ? 'Reported' : 'Report this question'}</button></div>
-      {shown.set && shown.review && <div className="card"><h3>Set finished: {shown.set.pts} points, {shown.set.ok} of {shown.set.of} right</h3>
-        <div className="rk-list">{shown.review.map((r, i) => <div key={r.id} className="rk-row"><span>{i + 1}. {subName(r.sub as Sub)}</span><span className="mu">{r.ok ? 'correct' : r.buzzed ? 'missed' : 'no buzz'}</span><b>{f3(r.after)}</b></div>)}</div></div>}
+      {shown.set && shown.review && <div className="card"><h3>{shown.duel ? 'Game' : 'Set'} finished: {shown.set.pts} points, {shown.set.ok} of {shown.set.of} right</h3>
+        <div className="rk-list">{shown.review.map((r, i) => <div key={r.id} className="rk-row"><span>{i + 1}. {subName(r.sub as Sub)}</span><span className="mu">{r.ok ? 'correct' : r.buzzed ? 'missed' : 'no buzz'}</span><b>{shown.duel ? (r.pts > 0 ? '+4' : r.pts < 0 ? '−4' : '0') : f3(r.after)}</b></div>)}</div></div>}
       <button className="p buzz" autoFocus disabled={busy} onClick={now ? read : () => { go('lobby') }}>{now ? 'Next question' : 'Done'}</button>
     </>}
   </div>
@@ -117,7 +119,7 @@ export function Ranked({ exit }: { exit: () => void }) {
       <div className="card"><div className="lbl mu">Ranked rating</div><div className="rk-big">{f3(you?.ov)}</div><div><b>{you?.division ?? '…'}</b>{you && season && season.sets < you.placed && <span className="mu"> · {you.placed - season.sets} more set{you.placed - season.sets === 1 ? '' : 's'} to be placed</span>}</div>
         <div className="mu">Season {season?.id ?? '…'}: {season?.sets ?? 0} sets, {season?.pts ?? 0} points</div>
         {you && Object.keys(you.r).length > 0 && <div className="rk-list">{Object.entries(you.r).map(([k, v]) => <div key={k} className="rk-row"><span>{subName(k as Sub)}</span><span className="mu">{Math.round((you.conf[k] || 0) * 100)}% sure</span><b>{f3(v)}</b></div>)}</div>}
-        <button className="p buzz" disabled={busy || !you} onClick={now ? () => go('ready') : start}>{now ? `Resume set (question ${now.i + 1} of ${now.of})` : 'Start ranked set'}</button></div>
+        <button className="p buzz" disabled={busy || !you} onClick={now ? () => go('ready') : start}>{now ? `Resume ${now.duel ? 'head-to-head game' : 'set'} (question ${now.i + 1} of ${now.of})` : 'Start ranked set'}</button></div>
       <div className="card"><div className="lbl mu">Season leaderboard</div>
         <div className="row"><input aria-label="Class code" placeholder="Class code (optional)" value={cls} maxLength={24} onChange={e => setCls(e.target.value)} />
           <button onClick={() => void join(!!you?.board)}>Apply</button></div>
@@ -126,6 +128,7 @@ export function Ranked({ exit }: { exit: () => void }) {
           : <div className="rk-list">{rows.map((r, i) => <div key={r.name} className={'rk-row' + (r.name === me ? ' you' : '')}><span>{i + 1}. {r.name}</span><span className="mu">{r.division}</span><b>{f3(r.ov)}</b></div>)}</div>}
       </div>
     </div>
+    <Duels onPlay={n => { setNow(n); setShown(null); go('ready') }} />
     {you && you.sets.length > 0 && <div className="card"><div className="lbl mu">Recent sets</div><div className="rk-list">{you.sets.map(s => <div key={s.at} className="rk-row"><span>{new Date(s.at).toLocaleDateString()}</span><span className="mu">{s.ok} of {s.of} right · {s.pts} points</span><b>{f3(s.ov)}</b></div>)}</div></div>}
   </div>
 }

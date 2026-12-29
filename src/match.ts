@@ -1,16 +1,28 @@
 import { answerSecs } from './answertime'
+import { answered, count, countFirst, countOnce } from './qstats'
 import { API, hasKeys, coach, lsGet, lsSet, store, type Room } from './platform'
 import { meme } from './memes'
 import { interruptPoints, isCalc } from './training'
-import { weightedElo } from './team'
+import { weightedElo } from './overall'
 import { botGuess, botKnows, earliestIndex, planBot, secondTry, topicEdge, type BotPlan } from './botsim'
 import type { Mk } from './marked'
 import { otherAnswers } from './distractors'
-import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, gen, judge, topic, upd, hasRating, rebase } from './engine'
+import { takeHids, Ability, PLACE_SHIFT, PlacementPool, plain, nForConf, placeConf, botAcc, botElo, botWinP, clamp, confOf, expected, topic, upd, hasRating, rebase } from './engine'
+import { genChecked } from './gencheck'
+import { judgeSaid } from './grading'
+import { noteDay } from './goals'
+import { exApi } from './account'
+import { exArgs } from './read'
 import { gradeList, listed, bonusChoices, bonusD, qkey, quickGrade, mcGrade, rejectsBareNumber, readText, readTimes, showWords, tokenize } from './read'
 import { subName, type GameRec, type Profile, type QRec, type Question, type Sub } from './types'
 
 /** A question counts toward ratings only if its difficulty is known: rated on the current scale, or AI-written at a requested level. */
+/** Toss-ups last missed at least a week ago, from the history saved in this browser. */
+function missedWeekAgo(): Set<string> {
+  const last = new Map<string, { ok: boolean; ts: number }>()
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i) || ''; if (!k.includes('bl-hist:')) continue; for (const g of JSON.parse(localStorage.getItem(k) || '[]')) for (const r of g.qs || []) if (r.tu && (last.get(r.tu)?.ts ?? 0) < g.ts) last.set(r.tu, { ok: !!r.ok, ts: g.ts }) } } catch { /* ignore */ }
+  return new Set([...last].filter(([, v]) => !v.ok && Date.now() - v.ts >= 7 * 864e5).map(([k]) => k))
+}
 export const isRated = (q: Question) => { try { const excluded = JSON.parse(localStorage.getItem('bl-reported-question-keys') || '[]') as string[]; if (excluded.includes(q.tu)) return false } catch {} return !!(q.dr || q.ai) }
 export interface Opts { kind: 'bot' | 'prac' | 'mp' | 'place'; getP(): Profile; mutate(f: (P: Profile) => void): void; saveGame?: (g: GameRec) => void; fix?: Sub; len?: number; tp?: string; packet?: string; pool?: Question[]; ordered?: boolean; room?: Room; host?: boolean; drill?: 'interrupt' | 'math'; label?: string; series?: { you: number; bot: number; best: number } }
 export interface View {
@@ -18,7 +30,7 @@ export interface View {
   tag: string; text: string; status: string; pct: number; choices: Record<string, string> | null
   pick: string | null; correct: string | null; msg: string; ex: string; n: number
   sc: [number, number]; ss: { tu: number; ok: number; neg: number }; scores: { name: string; s: number }[]
-  canBuzz: boolean; canNext: boolean; typing: string | null; sa: boolean; note: string; placed: null | { r: number; sd: number; n: number; ok: number; conf: number }
+  canBuzz: boolean; canNext: boolean; typing: string | null; sa: boolean; note: string; off?: boolean; exq?: [string, string]; placed: null | { r: number; sd: number; n: number; ok: number; conf: number }
   mk: Mk | null; board: BoardRow[]; log: LogRow[]; paused: boolean
   ended: null | { n: number; ok: number; neg: number; subs: { sub: string; from: number; to: number; n: number }[] } // summary after "End match"
 }
@@ -49,6 +61,7 @@ export class Match {
   paused = false; queuedPlace?: Question; outs = new Set<string>(); lockedBy = ''; lk: any = null; done1 = false; at: any; mpSc: Record<string, number> = {}; nq = 0; starts: number[] = []; ab?: Ability; pool?: PlacementPool; winSec = 5; game: GameRec; idk = false; t0 = 0; buzzAt = 0; lastBonusPick: string | null = null; draft = ''; tcb: ((t: string | null) => void) | null = null; saGo: (() => void) | null = null; times: number[] = []; ei = 0; second = false; rereadMode = false; lastOk: boolean | null = null; pausedMs = 0; outLoss = 0; pStart = 0; prevStatus = ''; simBot: number | null = null; simBotP = 0; simBotR = 5; simBotWhy = ''; botAtIdx: number | null = null; cur: { me: string[]; bot: string[] } = { me: [], bot: [] }
   /** Overall rating when the match began, and the interrupt drill's running points. */
   ov0: number | null = null; drillPts = 0
+  private oldMisses: Set<string> | null = null
   constructor(public o: Opts) {
     const label = o.drill ? (o.drill === 'interrupt' ? 'Interrupt drill' : 'Math sprint') : o.label ? o.label : o.kind === 'place' ? `${subName(o.fix || '')} placement test` : o.kind === 'bot' ? 'Vs bot' + (o.packet ? ` · ${o.packet}` : '') : o.packet ? `Packet: ${o.packet}` : o.pool ? 'Filtered questions' : o.tp ? `Weak spot: ${o.tp}` : 'Practice'
     this.v = { ...this.v, board: [{ name: o.kind === 'place' ? 'You' : 'You', tu: 0, neg: 0, bonus: 0, pts: 0 }, ...(o.kind === 'bot' ? [{ name: 'Bot', tu: 0, neg: 0, bonus: 0, pts: 0 }] : [])] }
@@ -155,7 +168,7 @@ export class Match {
     if (src !== 'ai' && !(src === 'both' && Math.random() < .5)) { const b = fromBank(); if (b) return b }
     const Q = (this.Qs[sub] ||= [])
     if (!Q.length && !API && !hasKeys()) { const b = fromBank(); if (b) return b }
-    if (!Q.length) { try { Q.push(...await gen(sub, this.diffs(sub), this.o.tp)) } catch (e) { const b = fromBank() || (this.o.tp ? ((this.o.tp = undefined), fromBank()) : undefined); if (b) return b; throw e } } else if (Q.length < 2) gen(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
+    if (!Q.length) { try { Q.push(...await genChecked(sub, this.diffs(sub), this.o.tp)) } catch (e) { const b = fromBank() || (this.o.tp ? ((this.o.tp = undefined), fromBank()) : undefined); if (b) return b; throw e } } else if (Q.length < 2) genChecked(sub, this.diffs(sub), this.o.tp).then(a => Q.push(...a)).catch(() => {})
     return Q.shift()
   }
   pickSub(): Sub { const P = this.o.getP(), all = store.subjects(), L0 = all.filter(s => P.diag[s]), L = L0.length ? L0 : all, sel = (P.p.subjs || []).filter(s => L.includes(s)), pool = sel.length ? sel : L; if (this.o.fix) return this.o.fix; const m: any = this, key = pool.join(','); if (m.bagKey !== key || !m.bag?.length) { m.bagKey = key; m.bag = [...pool].sort(() => Math.random() - .5) } return m.bag.pop() } // shuffled bag: every chosen subject comes up once per round, in random order
@@ -165,7 +178,7 @@ export class Match {
     if (this.o.kind === 'bot' && this.o.getP().p.tuOnly) q = { ...q, bn: undefined, bc: undefined, ba: undefined, bx: undefined, bnx: undefined } // toss-ups only
     if (this.o.kind === 'bot' && !q.choices && !q.alts) q = { ...q, alts: otherAnswers(store.bank(), q) }
     this.draft = ''; this.q = q; this.w = rt.words; this.nq = rt.nq; this.starts = rt.starts; this.N = rt.words.length; this.i = 0; this.who = ''; this.idk = false; this.buzzAt = 0; this.t0 = performance.now(); this.pausedMs = 0; this.paused = false; this.botAtIdx = null; this.simBot = this.mp ? null : this.simulateBot(q, rt.words, rt.nq); if (!this.game.subs.includes(q.sub)) this.game.subs.push(q.sub); this.ph = 'read'; this.outs = new Set(); this.lockedBy = ''; this.done1 = false; this.second = false; this.rereadMode = false; this.lastOk = null; this.cur = { me: [], bot: [] }
-    this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? ' · 🤖 AI-generated' : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '' })
+    this.set({ mk: null, phase: 'read', tag: `${subName(q.sub)} · toss-up${q.ai ? (q.checked ? ' · 🤖 AI-generated, answer double-checked' : ' · 🤖 AI-generated, answer not checked') : ''} ${this.o.kind === 'place' ? '· placement question' : '· 4 pts'}`, text: '', status: 'Reading…', pct: 100, choices: null, correct: null, pick: null, msg: '', ex: '', canBuzz: true, canNext: false, n: this.n, typing: null, sa: false, note: '', off: false }); this.offline = false
     const bot = this.o.kind === 'bot'
     if (bot) this.plan = planBot(q, this.bot, this.botAccOn(q, Number(q.d)), rt.words, rt.nq, { style: this.o.getP().p.style, lead: this.v.sc[1] - this.v.sc[0], left: this.o.len ? this.o.len - this.n : undefined })
     this.read(rt.text, i => { this.i = i; this.set({ text: showWords(this.w, i, this.starts) }); if (bot && !this.who && this.ph === 'read' && i >= this.plan.at) this.botBuzz() }, () => {
@@ -218,6 +231,14 @@ export class Match {
     this.game.qs.push({ sub: q.sub, topic: q.topic, d: isRated(q) ? q.d : null, ai: q.ai, src: q.src, tu: q.tu, choices: q.choices || null, ans: q.ans, given: r.given, ok: r.ok, neg: r.neg, idk: this.idk || undefined, noBuzz: r.noBuzz || undefined, botWon: r.botWon || undefined,
       at: buzzed ? +this.buzzAt.toFixed(2) : 0, frac: +frac.toFixed(3), tier: this.tierOf(rel, buzzed, this.intr, r.ok), rel: +rel.toFixed(3), nw: this.N, e0: +r.e0.toFixed(3), e1: +r.e1.toFixed(3), speed: r.sp ?? 0, pts: r.pts, rated: r.rated, hid: r.hid, wi: buzzed ? (this.intr ? this.bi : this.N) : undefined, ei: this.ei, nq: this.nq, mc: !!q.choices,
       lag: buzzed && !this.idk ? this.lagSec() : undefined } as QRec) // lag = seconds between the earliest realistic buzz point and your buzz
+    countOnce('session')
+    if (buzzed && !this.idk) this.o.mutate(P => noteDay(P, r.ok))
+    if (buzzed && !this.idk) countFirst()
+    if (buzzed && !this.idk && this.o.kind !== 'place') { // real answers, used to check how hard each question is
+      answered({ k: qkey(q), d: isRated(q) ? q.d : 5, r: this.o.getP().r[q.sub] ?? 5, s: r.ok ? 1 : 0, mc: q.choices ? 1 : 0 })
+      if (this.intr) count('neg', r.neg ? 1 : 0); const lag = this.lagSec(); if (r.ok && lag !== undefined) count('lag', Math.max(-60, Math.min(60, lag)))
+    }
+    if ((this.oldMisses ||= missedWeekAgo()).has(q.tu)) { this.oldMisses.delete(q.tu); count('review', r.ok ? 1 : 0) }
     this.persist()
   }
   persist() { if (this.o.kind !== 'mp' && this.game.qs.length) this.o.saveGame?.({ ...this.game }) }
@@ -260,10 +281,12 @@ export class Match {
     this.set({ note: `${this.idk ? 'Skipped' : this.tierOf(this.intr ? this.relPos(this.bi) : 1, !!this.who, this.intr, ok)} · rating ${r0.toFixed(3)} → ${r1.toFixed(3)}` })
     this.fin(this.idk ? (this.who && !given && this.ph !== 'ans' ? '' : '') + 'You skipped this one (I don’t know). Answer: ' + ansText(q) + '.' : ok ? 'Correct.' : (given ? 'Incorrect. ' : 'Time. ') + 'Answer: ' + ansText(q) + '.')
   }
+  /** The last ruling came from the offline matcher because no AI could be reached. */
+  offline = false
   async gradeText(t: string | null) {
     const q = this.q; if (t === null) return this.grade(null)
     const accepts = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]; let ok = q.choices ? mcGrade(t, q.choices, q.ans) : rejectsBareNumber(q.tu, t) ? false : gradeList(q.tu, t, accepts, q.nx) ?? quickGrade(t, accepts, null, q.ans, q.nx)
-    if (ok === null) { this.set({ status: 'Checking your answer…' }); ok = await judge(q.tu, accepts, t, q.nx || []) }
+    if (ok === null) { this.set({ status: 'Checking your answer…' }); const j = await judgeSaid(q.tu, accepts, t, q.nx || []); ok = j.ok; this.offline = j.offline }
     if (this.ph === 'ans') this.grade(t, ok)
   }
   botBuzz() {
@@ -378,7 +401,7 @@ export class Match {
     const accepts = [q.ba!, ...(q.bx || [])]
     const finish = async (t: string | null) => {
       let ok = false
-      this.lastBonusPick = t; if (t) { let r = rejectsBareNumber(q.bn!, t) ? false : gradeList(q.bn!, t, accepts, q.bnx) ?? quickGrade(t, accepts, null, '', q.bnx); if (r === null) { this.set({ status: 'Checking your answer…' }); r = await judge(q.bn!, accepts, t, q.bnx || []) } ok = r }
+      this.lastBonusPick = t; if (t) { let r = rejectsBareNumber(q.bn!, t) ? false : gradeList(q.bn!, t, accepts, q.bnx) ?? quickGrade(t, accepts, null, '', q.bnx); if (r === null) { this.set({ status: 'Checking your answer…' }); const j = await judgeSaid(q.bn!, accepts, t, q.bnx || []); r = j.ok; this.offline = j.offline } ok = r }
       done(ok)
     }
     this.set({ sa: true, status: 'Press “Submit answer” within 20 seconds. Then you get a few more seconds to type (longer for long answers).' })
@@ -388,17 +411,21 @@ export class Match {
   async fin(msg: string, b = false) {
     this.stop(); this.ph = 'done'; const q = this.q
     if (this.o.kind !== 'place' && this.o.kind !== 'mp') this.set({ log: [...this.v.log, { n: this.n, sub: q.sub, cells: this.v.board.map((_, i) => (i ? this.cur.bot : this.cur.me).join(' ') || '–') }] })
-    this.set({ mk: this.o.kind === 'mp' ? null : this.mkData(), phase: 'done', text: listed(b ? q.bn! : q.tu), msg, pct: 0, status: '', canBuzz: false, canNext: !this.mp || !!this.o.host, choices: b ? bonusChoices(q) : q.choices || null, typing: null, sa: false, correct: this.v.correct || (b ? (bonusChoices(q) ? q.ba! : null) : q.choices ? q.ans : null), ex: this.o.kind === 'place' ? '' : 'Explaining…' })
+    this.set({ off: this.offline, mk: this.o.kind === 'mp' ? null : this.mkData(), phase: 'done', text: listed(b ? q.bn! : q.tu), msg, pct: 0, status: '', canBuzz: false, canNext: !this.mp || !!this.o.host, choices: b ? bonusChoices(q) : q.choices || null, typing: null, sa: false, correct: this.v.correct || (b ? (bonusChoices(q) ? q.ba! : null) : q.choices ? q.ans : null), ex: this.o.kind === 'place' ? '' : 'Explaining…', exq: undefined })
     if (this.o.kind === 'place') {
       if (this.n >= 20 || (this.n >= 10 && this.ab!.sd < .4)) { this.finishPlace(); return }
       this.set({ canNext: false, status: 'Preparing your next question…' })
       this.pool!.next(clamp(this.ab!.mean + .3, 0, 10)).then(qn => { this.queuedPlace = qn; if (this.v.phase === 'done') this.set({ canNext: true, status: qn ? 'Next question ready.' : 'Could not prepare the next question. Click Next question to retry.' }) }).catch(() => { if (this.v.phase === 'done') this.set({ canNext: true, status: 'Could not prepare the next question. Click Next question to retry.' }) })
       return
     }
-    const exKey = 'bl-ex:' + qkey(q) + (b ? ':b' : ''), saved = lsGet(exKey)
-    if (saved) { this.set({ ex: saved }); this.keepEx(b, saved); return }
+    const exKey = 'bl-ex2:' + qkey(q) + (b ? ':b' : ''), saved = lsGet(exKey)
+    const key = exArgs(b ? q.bn! : q.tu, b ? bonusChoices(q) : q.choices, String(b ? q.ba : q.ans)), at = this.n
+    if (saved) { this.set({ ex: saved, exq: key }); this.keepEx(b, saved); return }
+    const shared = await exApi.get(...key)
+    if (this.n !== at || this.v.phase !== 'done') return // the player has already moved on
+    if (shared) { this.set({ ex: shared, exq: key }); this.keepEx(b, shared); lsSet(exKey, shared); return }
     if (!API && !hasKeys()) { this.set({ ex: q.ex || 'Add an AI key in Settings to get step-by-step explanations.' }); return }
-    try { await coach(`Explain to a high-school Science Bowl student how to solve this ${q.sub} question, step by step, with a tip for solving it faster under time pressure. Use short numbered steps. Write ALL math, chemistry and physics (every equation, formula, and number with its units) in LaTeX inside $...$, and put the key equations on their own line in $$...$$. Everything else is plain text. Write LaTeX with ordinary single backslashes (\\frac, not \\\\frac) and never put LaTeX outside $...$. Under 170 words.\nQuestion: ${b ? q.bn : q.tu}\nChoices: ${choiceLines(b ? q.bc : q.choices)}\nCorrect: ${b ? q.ba : q.ans}\nReference solution: ${q.ex || ''}`, t => this.set({ ex: t })).then(t => { this.keepEx(b, t); if (t?.trim()) lsSet(exKey, t) }) } catch { this.set({ ex: q.ex || '' }) }
+    try { await coach(`Explain to a high-school Science Bowl student how to solve this ${q.sub} question, step by step. Use short numbered steps, then add, each on its own line: the clue that first makes the answer certain; the most tempting wrong answer and why it is wrong; a tip for solving it faster under time pressure; and one related fact likely to be asked next. Write ALL math, chemistry and physics (every equation, formula, and number with its units) in LaTeX inside $...$, and put the key equations on their own line in $$...$$. Everything else is plain text. Write LaTeX with ordinary single backslashes (\\frac, not \\\\frac) and never put LaTeX outside $...$. Under 280 words.\nQuestion: ${b ? q.bn : q.tu}\nChoices: ${choiceLines(b ? q.bc : q.choices)}\nCorrect: ${b ? q.ba : q.ans}\nReference solution: ${q.ex || ''}`, t => this.set({ ex: t })).then(t => { this.keepEx(b, t); if (t?.trim()) { lsSet(exKey, t); exApi.put(...key, t); if (this.n === at) this.set({ exq: key }) } }) } catch { this.set({ ex: q.ex || '' }) }
   }
   /** Keeps the AI's explanation with this question in the saved game, so it can be read again in History. */
   keepEx(bonus: boolean, t: string) {
@@ -435,7 +462,7 @@ export class Match {
     this.mpSc = d.sc; this.scoreboard(); const q = this.q
     this.set({ correct: q.ans, pick: d.k, msg: `${this.nm(d.p)}: ${d.ok ? 'correct +' + d.pts : d.neg ? 'neg (no points lost)' : 'no answer'}` })
     if (d.p === this.me) { const lk = this.lk, sp = lk.intr ? .5 + .5 * (1 - clamp(this.relPos(lk.i), 0, 1)) : .2
-      this.o.mutate(P => { P.st.tu++; if (d.ok) P.st.ok++; if (d.neg) P.st.neg++; topic(P, q.sub, q.topic, d.ok); if (isRated(q)) { const k = .6 / (1 + (P.n[q.sub] || 0) / 18); if (d.ok) upd(P, q.sub, q.d, .65 + .35 * sp, k, { mc: !!q.choices }); else upd(P, q.sub, q.d, 0, k, { mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } }) }
+      this.o.mutate(P => { P.st.tu++; noteDay(P, d.ok); if (d.ok) P.st.ok++; if (d.neg) P.st.neg++; topic(P, q.sub, q.topic, d.ok); if (isRated(q)) { const k = .6 / (1 + (P.n[q.sub] || 0) / 18); if (d.ok) upd(P, q.sub, q.d, .65 + .35 * sp, k, { mc: !!q.choices }); else upd(P, q.sub, q.d, 0, k, { mc: !!q.choices }); P.confidence ||= {}; P.confidence[q.sub] = confOf(P.n[q.sub] || 0) } }) }
   }
   onUnlock(d: any) {
     this.outs = new Set(d.outs); this.lockedBy = ''; this.ph = 'win'; this.cb = null

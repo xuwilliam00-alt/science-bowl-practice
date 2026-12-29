@@ -1,6 +1,6 @@
 // Cloudflare Worker: holds the Gemini key so it never reaches the browser.
 // Browser -> POST {prompt, json} + x-access-code header -> this Worker -> Gemini.
-export interface Env { GEMINI_API_KEY?: string; GEMINI_API_KEY_2?: string; GEMINI_API_KEY_3?: string; GEMINI_MODEL?: string; GEMINI_MODEL_2?: string; GEMINI_MODEL_3?: string; GROQ_API_KEY?: string; GROQ_API_KEY_2?: string; GROQ_MODEL?: string; AI_PROVIDER?: string; ACCESS_CODE: string; ALLOWED_ORIGINS: string; ROOM: any; ACCOUNTS: any }
+export interface Env { GEMINI_API_KEY?: string; GEMINI_API_KEY_2?: string; GEMINI_API_KEY_3?: string; GEMINI_MODEL?: string; GEMINI_MODEL_2?: string; GEMINI_MODEL_3?: string; GROQ_API_KEY?: string; GROQ_API_KEY_2?: string; GROQ_MODEL?: string; AI_DAILY_LIMIT?: string; AI_REQUIRE_ACCOUNT?: string; AI_PROVIDER?: string; CF_API_TOKEN?: string; CF_ACCOUNT_ID?: string; ACCESS_CODE: string; ALLOWED_ORIGINS: string; ROOM: any; ACCOUNTS: any }
 export { Room } from './room'
 export { Accounts } from './accounts'
 import { geminiX, aiStatus } from './gemini'
@@ -15,6 +15,18 @@ async function checkAccess(env: Env, code: string): Promise<{ ok: boolean; until
     const j: any = await r.json()
     return j?.ok && typeof j.until === 'number' ? { ok: true, until: j.until } : { ok: false }
   } catch { return { ok: false } }
+}
+
+/** The daily allowance: per signed-in account, or per address for someone without one. If the count cannot
+ *  be read the request goes through: the per-minute brake below still applies. */
+async function aiAllowed(env: Env, req: Request): Promise<{ ok: boolean; status: number; error: string }> {
+  const yes = { ok: true, status: 200, error: '' }
+  try {
+    const r = await env.ACCOUNTS.get(env.ACCOUNTS.idFromName('main')).fetch(new Request('https://accounts.internal/api/internal/ai-allow', { method: 'POST', body: JSON.stringify({ auth: req.headers.get('authorization') || '', ip: req.headers.get('cf-connecting-ip') || '' }) }))
+    const j: any = await r.json()
+    if (j?.ok === false) return { ok: false, status: j.status || 429, error: String(j.error) }
+  } catch { /* see above */ }
+  return yes
 }
 
 /** Stops one code from draining the AI quota. Counted per code and address, in this Worker instance's memory, so it is a brake rather than an exact meter. Generous enough for packet scanning. */
@@ -63,6 +75,8 @@ export default {
     }
     if (url.pathname === '/ai-status') { let b: any = {}; try { b = await req.json() } catch { /* no body */ } return out(await aiStatus(env, !!b?.live)) }
     if (overLimit(`${req.headers.get('x-access-code')}|${req.headers.get('cf-connecting-ip') || ''}`)) return out({ error: 'upstream 429: too many AI requests, wait a minute' }, 429)
+    const quota = await aiAllowed(env, req)
+    if (!quota.ok) return out({ error: quota.error }, quota.status)
     let body: any; try { body = await req.json() } catch { return out({ error: 'bad json' }, 400) }
     const prompt = String(body?.prompt || '')
     if (!prompt || prompt.length > 40000) return out({ error: 'prompt missing or too long' }, 400)

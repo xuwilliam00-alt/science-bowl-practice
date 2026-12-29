@@ -1,3 +1,4 @@
+import { signed } from './pace'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -93,7 +94,7 @@ export function panels(D: Data, o: Opt, qi: number, ms: number, F: ReturnType<ty
     const size = Math.max(11, Math.min(big, (h - 32) / (players.length + 4.2) / 1.45))
     return { id: 'pl', x, y, w, h, key: `${seen.length}|${score.A}|${score.B}`, node: () => <div className="card vtb"><table style={{ fontSize: size, lineHeight: 1.45 }}><thead><tr><th>Player</th><th>TU</th><th>Neg</th><th>Pts</th></tr></thead><tbody>{(['A', 'B'] as const).flatMap(T => [
       <tr key={T} className="vteamrow"><td colSpan={4} style={{ color: tone(T), borderColor: tone(T), textAlign: 'left' }}>{NM[T]}</td></tr>,
-      ...players.filter((p: any) => p.seat[0] === T).map((p: any) => { const s = stats(p); return <tr key={p.id}><td>{botName(p)}{o.ratings && p.elo != null && <span className="mu" style={{ fontSize: '.75em' }}> {p.elo.toFixed(3)}</span>}</td><td>{s.tu}</td><td>{s.neg}</td><td><b>{s.tu * 4}</b></td></tr> })])}</tbody></table></div> }
+      ...players.filter((p: any) => p.seat[0] === T).map((p: any) => { const s = stats(p); return <tr key={p.id}><td>{botName(p)}{o.ratings && p.elo != null && <span className="mu" style={{ fontSize: '.75em' }}> {p.elo.toFixed(3)}</span>}</td><td>{s.tu}</td><td>{s.neg}</td><td><b>{signed(s.tu * 4 - s.neg * 4)}</b></td></tr> })])}</tbody></table></div> }
   }
 
   const graph = (kind: 'wp' | 'sq' | 'mo', x: number, y: number, w: number, h: number, z: number, id: string = kind): Box => ({ id, x, y, w, h, key: `${kind}|${g}`, node: () => <Graph kind={kind} w={w} h={h} z={z} S={S} log={past} NM={NM} /> })

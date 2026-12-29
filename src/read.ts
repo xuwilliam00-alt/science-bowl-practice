@@ -324,3 +324,9 @@ export function shortTopic(t: unknown): string {
   const w = String(t ?? '').replace(/\$[^$]*\$/g, ' ').replace(/[^A-Za-z0-9' -]+/g, ' ').split(/\s+/).filter(x => x && !TSTOP.has(x.toLowerCase()))
   const out = w.slice(0, 3).join(' '); return out ? out[0].toUpperCase() + out.slice(1) : 'General'
 }
+
+/** What identifies an explanation: the question as printed, choices included, and its official answer. */
+export function exArgs(stem: string, choices: Record<string, string> | null | undefined, ans: string): [string, string] {
+  const c = choices ? Object.entries(choices).map(([k, v]) => `${k}) ${v}`).join(' ') : ''
+  return [c ? `${stem} ${c}` : stem, choices && choices[ans] ? `${ans}) ${choices[ans]}` : String(ans)]
+}

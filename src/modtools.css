@@ -1,6 +1,6 @@
 .mtools{max-width:1180px;margin:0 auto}
 .mhd{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:6px 0 4px}.mhd h1{margin:0;font-size:28px}.mhd button{margin-left:auto;align-self:center}
-.mnav{display:flex;overflow-x:auto;border-bottom:1px solid var(--bd);margin-bottom:16px;scrollbar-width:thin}
+.mnav{display:flex;flex-wrap:wrap;row-gap:8px;border-bottom:1px solid var(--bd);margin-bottom:16px;scrollbar-width:thin}
 .mnav>span{display:flex;flex-direction:column;flex:none}.mnav>span.first:not(:first-child){margin-left:18px}
 .mnav i{font:700 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;font-style:normal;color:var(--mu);padding:0 11px;white-space:nowrap}
 .mnav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;box-shadow:none;color:var(--mu);font-weight:600;padding:8px 11px;white-space:nowrap}

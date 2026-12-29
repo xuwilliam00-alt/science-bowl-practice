@@ -1,4 +1,5 @@
 import type { Profile, Question } from './types'
+import { brokenWhy, dupKey, median } from './bankfix'
 import { askText, toast } from './dialog'
 import { longTopic, qkey, qMeta, sanitizeQ, shortTopic, type Meta } from './read'
 import { ALL_SUBJECTS, isMisc } from './types'
@@ -118,12 +119,13 @@ export const loadReport = () => report
 /** Loads every .json file in the site's public folder (listed in banks-manifest.json at build time). A file that is unreadable or isn't a question list is skipped and shown in the report. */
 export async function loadShared() {
   report = []; const qs: any[] = [], subs = new Set<string>(); sharedNotes = {}; sharedMeta = {}; sharedRemoved = new Set()
-  let files: string[] = []
-  try { const r = await fetch('./banks-manifest.json', { cache: 'no-store' }); if (r.ok) files = (await r.json()).files || [] } catch { /* older deploy: fall back to bank.json */ }
+  let files: string[] = [], ver: Record<string, string> = {}
+  try { const r = await fetch('./banks-manifest.json', { cache: 'no-store' }); if (r.ok) { const j = await r.json(); files = j.files || []; ver = j.v || {} } } catch { /* older deploy: fall back to bank.json */ }
   if (!files.length) files = ['bank.json']
   await Promise.all(files.map(async f => {
     try {
-      const r = await fetch('./' + f.split('/').map(encodeURIComponent).join('/'), { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status)
+      // a built site names each file's contents (?v=…), so an unchanged bank is read from the browser's cache instead of downloaded again
+      const r = await fetch('./' + f.split('/').map(encodeURIComponent).join('/') + (ver[f] ? '?v=' + ver[f] : ''), { cache: ver[f] ? 'force-cache' : 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status)
       let j: any; try { j = JSON.parse(await r.text()) } catch { throw new Error('not valid JSON') }
       const arr = Array.isArray(j) ? j : Array.isArray(j?.qs) ? j.qs : Array.isArray(j?.questions) ? j.questions : null
       if (!arr) throw new Error('no question list found (expected an array, {"qs":[…]} or {"questions":[…]})')
@@ -139,15 +141,15 @@ export async function loadShared() {
   }))
   report.sort((a, b) => a.file.localeCompare(b.file)); shared = { subjects: subs.size ? [...subs] : undefined, qs }; cache = fullC = null
 }
-/** Repeats (same subject and wording, ignoring capitals, spacing and punctuation) are one question; its difficulty is the average of the rated copies. */
+/** Repeats (same subject and wording, ignoring capitals, spacing and punctuation) are one question; its difficulty is the median of the rated copies. */
 const dedupe = (a: Question[]) => {
-  const m = new Map<string, { q: Question; sum: number; n: number }>()
+  const m = new Map<string, { q: Question; d: number[] }>()
   for (const q of a) {
-    const k = q.sub + '|' + q.tu.toLowerCase().replace(/[^a-z0-9+\-=^<>/*.]+/g, '') + '|' + String(q.choices ? q.choices[q.ans] : q.ans).toLowerCase().replace(/\s+/g, '')
-    let e = m.get(k); if (!e) m.set(k, e = { q, sum: 0, n: 0 }); else if (q.dr && !e.q.dr) e.q = q
-    if (q.dr) { e.sum += q.d; e.n++ }
+    const k = dupKey(q)
+    let e = m.get(k); if (!e) m.set(k, e = { q, d: [] }); else if (q.dr && !e.q.dr) e.q = q
+    if (q.dr) e.d.push(q.d)
   }
-  return [...m.values()].map(e => e.n > 1 ? { ...e.q, d: Math.round(e.sum / e.n * 1000) / 1000 } : e.q)
+  return [...m.values()].map(e => e.d.length > 1 ? { ...e.q, d: median(e.d) } : e.q)
 }
 type Rate = number | { d?: number; eb?: string; m?: boolean; t?: string; bt?: string }
 let pbSrc: Question[] | null = null, pb: Question[] = [], hidden = new Set<string>(), hidVer = 0, pbV = -1, rbV = -1
@@ -175,9 +177,9 @@ export const store = {
   /** Every question, including Miscellaneous ones (for the question database and for publishing). */
   all: (): Question[] => cache ||= buildAll(true),
   /** Every playable question in the whole bank, whatever subjects this account has switched on. Online team games use this: the captains choose the subjects. */
-  roomBank: (): Question[] => { const a = (fullC ||= buildAll(false)); if (rbSrc !== a || rbV !== hidVer) { rbSrc = a; rbV = hidVer; rb = a.filter(q => !isMisc(q) && !hidden.has(qkey(q))) } return rb }, // cached: the room's rules card and every pick read this
+  roomBank: (): Question[] => { const a = (fullC ||= buildAll(false)); if (rbSrc !== a || rbV !== hidVer) { rbSrc = a; rbV = hidVer; rb = a.filter(q => !isMisc(q) && !hidden.has(qkey(q)) && !brokenWhy(q)) } return rb }, // cached: the room's rules card and every pick read this
   /** The questions that can be played, rated and counted: everything except Miscellaneous. */
-  bank: (): Question[] => { const a = store.all(); if (pbSrc !== a || pbV !== hidVer) { pbSrc = a; pbV = hidVer; pb = a.filter(q => !isMisc(q) && !hidden.has(qkey(q))) } return pb },
+  bank: (): Question[] => { const a = store.all(); if (pbSrc !== a || pbV !== hidVer) { pbSrc = a; pbV = hidVer; pb = a.filter(q => !isMisc(q) && !hidden.has(qkey(q)) && !brokenWhy(q)) } return pb },
   /** Questions a moderator reported: nobody can be served them until a moderator fixes and re-approves them. */
   setHidden: (keys: string[]) => { hidden = new Set(keys); hidVer++ },
   isHidden: (q: Question) => hidden.has(qkey(q)),
@@ -286,10 +288,24 @@ const getKey = async (): Promise<boolean> => {
   return asking
 }
 const cool: Record<string, number> = {}; let rr = 0
+/** Calls made with keys saved in this browser, for Moderator tools > Usage & limits. Server keys are metered by the Worker instead. */
+export interface LocalUse { day: string; ok: number; limited: number; failed: number; headers?: Record<string, string> }
+export const localUse = (): Record<string, LocalUse> => { try { return JSON.parse(localStorage.getItem('bl-aiuse') || '{}') } catch { return {} } }
+function noteUse(provider: 'gemini' | 'groq', key: string, model: string, status: number, headers?: Headers) {
+  try {
+    const all = localUse(), k = `${provider}|••••${key.slice(-4)}|${model}`, day = new Intl.DateTimeFormat('en-CA', { timeZone: provider === 'gemini' ? 'America/Los_Angeles' : 'UTC' }).format(Date.now())
+    const u = all[k]?.day === day ? all[k] : { day, ok: 0, limited: 0, failed: 0 } as LocalUse
+    u[status === 200 ? 'ok' : status === 429 ? 'limited' : 'failed']++
+    const h = Object.fromEntries(['x-ratelimit-limit-requests', 'x-ratelimit-remaining-requests', 'x-ratelimit-limit-tokens', 'x-ratelimit-remaining-tokens'].map(n => [n, headers?.get(n)]).filter(x => x[1])) as Record<string, string>
+    if (Object.keys(h).length) u.headers = h
+    all[k] = u; localStorage.setItem('bl-aiuse', JSON.stringify(all))
+  } catch { /* storage unavailable */ }
+}
 const err = (m: string, status?: number) => Object.assign(new Error(m), { status })
 async function callGemini(key: string, model: string, prompt: string, json: boolean, effort: string, temp?: number): Promise<string> {
   let r: Response; try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], ...(json ? { systemInstruction: { parts: [{ text: 'Reply with valid JSON only: no prose and no markdown fences.' }] } } : {}), generationConfig: { temperature: temp ?? (json ? .3 : .6), maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: effort }, ...(json ? { responseMimeType: 'application/json' } : {}) } }) }) } catch { throw err('Couldn’t reach Gemini. Check your connection.', 0) }
+  noteUse('gemini', key, model, r.status, r.headers)
   if (!r.ok) { let why = ''; try { why = String((await r.clone().json())?.error?.message || '').slice(0, 160) } catch { /* no body */ } throw err(r.status === 400 || r.status === 401 || r.status === 403 ? 'Gemini rejected this key' + (why ? ' (' + why + ')' : '') + '. Check that it was copied in full.' : r.status === 429 ? 'Gemini is rate-limiting this key right now.' : 'Gemini returned error ' + r.status + (why ? ': ' + why : '.'), r.status) }
   const out: string = (((await r.json()).candidates?.[0]?.content?.parts || []) as any[]).filter(x => !x.thought && typeof x.text === 'string').map(x => x.text).join('')
   if (!out.trim()) throw err('The AI returned an empty reply. Try again.', 502); return out
@@ -297,6 +313,7 @@ async function callGemini(key: string, model: string, prompt: string, json: bool
 async function callGroq(key: string, prompt: string, json: boolean, effort: string, temp?: number): Promise<string> {
   let r: Response; try { r = await fetch('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
     body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [...(json ? [{ role: 'system', content: 'Reply with valid JSON only: no prose and no markdown fences.' }] : []), { role: 'user', content: prompt }], temperature: temp ?? (json ? .3 : .6), max_completion_tokens: 9500, reasoning_effort: effort, ...(json ? { response_format: { type: 'json_object' } } : {}) }) }) } catch { throw err('Couldn’t reach Groq. Check your connection.', 0) }
+  noteUse('groq', key, 'openai/gpt-oss-120b', r.status, r.headers)
   if (!r.ok) { let why = ''; try { why = String((await r.clone().json())?.error?.message || '').slice(0, 160) } catch { /* no body */ } throw err(r.status === 401 || r.status === 403 ? 'Groq rejected this key. Check that it was copied in full.' : r.status === 429 ? 'Groq is rate-limiting this key right now.' : 'Groq returned error ' + r.status + (why ? ': ' + why : '.'), r.status) }
   const o = String((await r.json()).choices?.[0]?.message?.content || ''); if (!o.trim()) throw err('The AI returned an empty reply. Try again.', 502); return o
 }
@@ -304,7 +321,7 @@ async function callGroq(key: string, prompt: string, json: boolean, effort: stri
 async function gem(prompt: string, json = false, effort: 'low' | 'medium' = 'low', temp?: number, only?: SlotId): Promise<string> {
   if (PROXY) { // keys live on the server; the access password is checked there
     const code = await accessCode()
-    let r: Response; try { r = await fetch(PROXY, { method: 'POST', headers: { 'content-type': 'application/json', 'x-access-code': code }, body: JSON.stringify({ prompt, json, effort, temp }) }) } catch { const m = 'Couldn’t reach the AI server. Check your connection and the AI_PROXY_URL setting.'; setAs('bad', m); throw new Error(m) }
+    let r: Response; try { r = await fetch(PROXY, { method: 'POST', headers: { 'content-type': 'application/json', 'x-access-code': code, ...(lsGet('bl-token') ? { authorization: 'Bearer ' + lsGet('bl-token') } : {}) }, body: JSON.stringify({ prompt, json, effort, temp }) }) } catch { const m = 'Couldn’t reach the AI server. Check your connection and the AI_PROXY_URL setting.'; setAs('bad', m); throw new Error(m) }
     if (!r.ok) {
       if (r.status === 401) loseCode()
       let why = ''; try { why = String((await r.clone().json())?.error || '').slice(0, 260) } catch { /* no body */ }
@@ -364,7 +381,9 @@ export async function ai(prompt: string, onText?: (t: string) => void): Promise<
 export const coach = ai
 /** Pulls the JSON out of a reply even if the model wrapped it in prose or code fences. */
 export const parseJson = (t: string) => { const c = t.replace(/```json|```/g, ''), i = c.search(/[\[{]/), j = Math.max(c.lastIndexOf(']'), c.lastIndexOf('}')); return JSON.parse(i >= 0 && j > i ? c.slice(i, j + 1) : c.trim()) }
-export async function aiJson<T>(p: string, effort: 'low' | 'medium' = 'low', temp?: number): Promise<T> { return parseJson(await gem(p, true, effort, temp)) }
+/** How many structured AI calls have failed. A grader compares it before and after, to tell an AI ruling from the offline fallback. */
+export let aiFails = 0
+export async function aiJson<T>(p: string, effort: 'low' | 'medium' = 'low', temp?: number): Promise<T> { try { return parseJson(await gem(p, true, effort, temp)) } catch (e) { aiFails++; throw e } }
 
 export interface Peer { id: string; name: string }
 export interface Room { id: string; peers(): Peer[]; onPeers(f: () => void): void; on(t: string, f: (d: any, from: string) => void): void; emit(t: string, d?: any): void; leave(): void }

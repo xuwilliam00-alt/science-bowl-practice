@@ -30,7 +30,8 @@ function savedAccessOk() {
  */
 export default function Gate({ children }: { children: ReactNode }) {
   const user = useUser()
-  const [siteOk, setSiteOk] = useState(savedAccessOk)
+  // with no password set and no server there is nothing to check against, so there is no password screen
+  const [siteOk, setSiteOk] = useState(() => (!GATE.hash && !API) || savedAccessOk())
   const [guest, setGuest] = useState(false)
   const [sitePw, setSitePw] = useState('')
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -215,7 +216,7 @@ export default function Gate({ children }: { children: ReactNode }) {
         <div className="gate-err" role="alert">{err}</div>
         <div className="gate-foot" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div className="mu">
-            {mode === 'login' ? 'Usernames are 3–20 letters, numbers, or underscores.' : 'Choose a password you will remember.'}
+            {mode === 'login' ? `Usernames are 3–20 letters, numbers, or underscores.${API ? ' Forgot your password? A moderator can reset it.' : ''}` : 'Choose a password you will remember.'}
           </div>
           <button type="button" onClick={() => setGuest(true)} style={{ fontSize: 13 }}>
             Continue without an account

@@ -17,6 +17,7 @@ export interface Question {
   balts?: string[]
   ebi?: number                             // moderator-set earliest realistic buzz point: number of words (stem, then choices) read before it
   eb?: string                              // the exact opening words of the toss-up, up to the earliest point a strong competitor could realistically buzz
+  checked?: boolean                        // AI-written and its key confirmed by a second solve
   ai?: boolean; dr?: boolean              // AI-written / difficulty rated on the current scale
   k?: string                               // stable id (kept when the text is later reformatted, so ratings stay attached)
   pk?: string; ord?: number; src?: string; year?: string; set?: string; rnd?: string; ex?: string
@@ -38,6 +39,8 @@ export interface Profile {
   rs?: Record<string, number>   // when the player last reset each subject themselves
   mr?: Record<string, number>   // when a moderator last reset each subject (so a stale copy can't undo it)
   st: { tu: number; ok: number; neg: number; en: number; tm: number }
+  days?: Record<string, { n: number; ok: number }> // toss-ups per calendar day, for streaks and weekly targets
+  bestStreak?: number
   p: { wpm: number; subjs: string[]; src: 'ai' | 'bank' | 'both'; bot: string; botElo: Record<string, number>; mains?: string[]; style?: 'balanced' | 'aggressive' | 'patient' | 'specialist'; tuOnly?: boolean }
 }
 export const newProfile = (): Profile => ({ name: '', r: { math: 5, physics: 5 }, n: { math: 0, physics: 0 }, diag: {}, t: {}, st: { tu: 0, ok: 0, neg: 0, en: 0, tm: 0 }, confidence: {}, p: { wpm: 160, subjs: [], src: 'bank', bot: 'medium', botElo: {} } })

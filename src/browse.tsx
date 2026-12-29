@@ -67,7 +67,7 @@ function QCard({ r, play }: { r: Row; play: (o: any) => void }) {
     {!isMisc(q) && <div className="row" style={{ marginTop: 8 }}><button onClick={() => play({ kind: 'prac', pool: [q] })}>Play just this question</button></div>}</div>
 }
 
-const PAGE = 5
+const PAGE = 25
 function Pager({ page, pages, go }: { page: number; pages: number; go: (p: number) => void }) {
   return <div className="row" style={{ margin: '8px 0', alignItems: 'center' }}><button disabled={page <= 0} onClick={() => go(page - 1)}>← Previous</button><div className="mu" style={{ textAlign: 'center' }}>Page {page + 1} of {pages}</div><button disabled={page >= pages - 1} onClick={() => go(page + 1)}>Next →</button></div>
 }

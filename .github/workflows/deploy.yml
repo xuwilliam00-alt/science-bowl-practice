@@ -21,6 +21,18 @@ jobs:
       - run: npm install
       - run: npx --yes tsx tests/answers.test.ts
       - run: npx --yes tsx tests/ranked.test.ts
+      - run: npx --yes tsx tests/room.test.ts
+      - run: npx --yes tsx tests/squad.test.ts
+      - run: npx --yes tsx tests/usage.test.ts
+      - run: npx --yes tsx tests/stats.test.ts
+      - run: npx --yes tsx tests/verify.test.ts
+      - run: npx --yes tsx tests/explain.test.ts
+      - run: npx --yes tsx tests/password.test.ts
+      - run: npx --yes tsx tests/goals.test.ts
+      - run: npx --yes tsx tests/roles.test.ts
+      # shows type errors in the log without stopping the deploy; remove continue-on-error once it runs clean
+      - run: npm run typecheck
+        continue-on-error: true
       - run: npm run build
         env:
           VITE_AI_PROXY_URL: ${{ vars.AI_PROXY_URL }}

@@ -5,8 +5,8 @@ import { QuestionEditor } from './qedit'
 import { qkey, qMeta, stemOnly } from './read'
 import type { Question } from './types'
 import { ModBadge } from './badge'
-import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, upholdReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, type AcctRow, type GuestCode } from './account'
-import { confirmBox, toast } from './dialog'
+import { testDrive, createGuestCode, deleteAccount, deleteGuestCode, extendGuestCode, deleteReport, upholdReport, getAccessFor, grantMod, listAccess, listAccounts, listGuestCodes, listHidden, approveQuestion, listMods, addRepLog, getDriveLink, listRepLog, listReports, setDriveLink, type RepLog, resetPlayer, revokeGuestCode, setAccessFor, setAccountOff, resetPassword, type AcctRow, type GuestCode } from './account'
+import { confirmBox, toast, tell } from './dialog'
 import { Tex } from './tex'
 import { afNotes, applyRecovered, autoFixOn, reportId, reviewAllReports, setAutoFixOn, tryRecover } from './autofix'
 import { ALL_SUBJECTS, subName, type Profile } from './types'
@@ -135,6 +135,10 @@ export function ModUsers() {
     if (!r.off && !(await confirmBox(`Deactivate @${r.name}?`, 'They are signed out everywhere and cannot sign in until you reactivate the account. Their ratings and friends are kept.', 'Deactivate'))) return
     setBusy(r.name); try { await setAccountOff(r.name, !r.off); toast(r.off ? `@${r.name} was reactivated.` : `@${r.name} was deactivated.`); load() } catch (e: any) { toast(e?.message || 'Could not change the account.', false) } setBusy('')
   }
+  const reset = async (r: AcctRow) => {
+    if (!(await confirmBox(`Reset the password for @${r.name}?`, 'They are signed out everywhere. You get a temporary password to give them; they can then change it in Settings.', 'Reset password'))) return
+    setBusy(r.name); try { const pw = await resetPassword(r.name); await tell(`Temporary password for @${r.name}`, `${pw}\n\nShown only once. Make sure you are giving it to the right person.`); load() } catch (e: any) { toast(e?.message || 'Could not reset the password.', false) } setBusy('')
+  }
   const del = async (r: AcctRow) => {
     if (!(await confirmBox(`Delete @${r.name} permanently?`, 'The account, its saved ratings, friends and invites are removed and cannot be recovered. The username becomes free again.', 'Delete forever'))) return
     setBusy(r.name); try { await deleteAccount(r.name); toast(`@${r.name} was deleted.`); load() } catch (e: any) { toast(e?.message || 'Could not delete the account.', false) } setBusy('')
@@ -151,6 +155,7 @@ export function ModUsers() {
       <div style={{ flex: 3, minWidth: 160 }}><span style={{ color: r.online ? 'var(--ok)' : 'var(--mu)' }} title={r.online ? 'Active now' : 'Not active'}>●</span> <b>@{r.name}</b><ModBadge name={r.name} />{r.off && <span className="pill" style={{ marginLeft: 6 }}>deactivated</span>}
         <div className="mu" style={{ fontSize: 12.5 }}>joined {ago(r.created)} · last seen {r.online ? 'now' : ago(r.seen)} · {r.rated} rated subject{r.rated === 1 ? '' : 's'}{r.avg != null ? ` (avg ${r.avg.toFixed(3)})` : ''} · {r.sessions} session{r.sessions === 1 ? '' : 's'}</div></div>
       <button disabled={busy === r.name || r.owner} title={r.owner ? 'Set in the server settings' : ''} onClick={() => off(r)}>{r.off ? 'Reactivate' : 'Deactivate'}</button>
+      <button disabled={busy === r.name} onClick={() => reset(r)}>Reset password</button>
       <button className="no" disabled={busy === r.name || r.owner} onClick={() => del(r)}>Delete</button></div>)}
       {rows && !list.length && <div className="mu">No accounts match.</div>}</div>
     <div className="mu" style={{ marginTop: 8 }}>Accounts set in <code>MOD_USERS</code> can’t be deactivated or deleted, and you can’t act on your own account here.</div></div>

@@ -39,9 +39,11 @@ function Hist({ qs, subs, stack }: { qs: Question[]; subs: string[]; stack: bool
     {[0, 2, 4, 6, 8, 10].map(t => <text key={t} x={L + t / BIN * bw} y={H - 6} textAnchor="middle" fontSize="11" fill="currentColor">{t}</text>)}</svg></div>
 }
 
-/** Least squares y = a + b·x; null when there are fewer than 3 points or x never varies. */
+/** Fewer buzzes than this and a fitted line looks exact while meaning very little. */
+const MIN_FIT = 20
+/** Least squares y = a + b·x; null below MIN_FIT points or when x never varies. */
 function ols(p: { x: number; y: number }[]) {
-  if (p.length < 3) return null
+  if (p.length < MIN_FIT) return null
   const mx = mean(p.map(t => t.x)) as number, my = mean(p.map(t => t.y)) as number, sxx = p.reduce((a, t) => a + (t.x - mx) ** 2, 0), sxy = p.reduce((a, t) => a + (t.x - mx) * (t.y - my), 0), syy = p.reduce((a, t) => a + (t.y - my) ** 2, 0)
   if (sxx < 1e-9) return null
   const b = sxy / sxx
@@ -104,8 +106,8 @@ function LagScatter({ user, subs, mine, wpm }: { user: string; subs: string[]; m
         const eq = (f: { a: number; b: number; r: number; r2: number }, name?: string) => <div key={name || 'all'} style={{ marginTop: 6 }}>{name && <div className="mu" style={{ fontWeight: 600 }}>{name}</div>}
           <div><Tex s={`$r = ${f.r.toFixed(3)},\\quad r^{2} = ${f.r2.toFixed(3)}$`} /></div>
           <div style={{ marginTop: 4, paddingTop: 6, lineHeight: 1.8 }}><Tex s={`$\\rule{0pt}{2.4ex}\\widehat{\\text{buzz time}} = ${f.a.toFixed(3)} ${f.b >= 0 ? '+' : '-'} ${Math.abs(f.b).toFixed(3)}\\,[\\text{difficulty}]$`} /></div></div>
-        if (!split) return own ? eq(own) : <div className="mu">Need at least 3 buzzes at different difficulties for your regression line.</div>
-        return <>{okFit ? eq(okFit, `Correct buzzes (${okPts.length})`) : <div className="mu">Correct buzzes: need at least 3 at different difficulties.</div>}{badFit ? eq(badFit, `Incorrect buzzes (${badPts.length})`) : <div className="mu">Incorrect buzzes: need at least 3 at different difficulties.</div>}</>
+        if (!split) return own ? eq(own) : <div className="mu">A regression line appears once you have {MIN_FIT} buzzes at different difficulties.</div>
+        return <>{okFit ? eq(okFit, `Correct buzzes (${okPts.length})`) : <div className="mu">Correct buzzes: a line needs {MIN_FIT} at different difficulties.</div>}{badFit ? eq(badFit, `Incorrect buzzes (${badPts.length})`) : <div className="mu">Incorrect buzzes: a line needs {MIN_FIT} at different difficulties.</div>}</>
       })()}
 </>}</div>
 }

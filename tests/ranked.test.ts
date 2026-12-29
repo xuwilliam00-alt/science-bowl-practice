@@ -100,6 +100,46 @@ async function main() {
     upd(P, 'math', d, s, 0, { w, mc }); const r = answer(h, 'x' + i, d, s, { w, mc }); if (Math.abs(r - P.r.math) > 1e-9) { same = false; console.log('differs at', i, r, P.r.math); break }
   }
   check('server rating equals practice rating', same)
+  // --- best-of-three against a friend ---
+  const amy = (await call('register', { username: 'amy', password: 'password123' })).token, bo = (await call('register', { username: 'bo_b', password: 'password123' })).token
+  check('friends only', await fails_(call('ranked/duel/create', { user: 'bo_b' }, amy)))
+  await call('friends/request', { to: 'bo_b' }, amy); await call('friends/accept', { from: 'amy' }, bo)
+  let dl = await call('ranked/duel/create', { user: 'bo_b' }, amy)
+  const id = dl.list[0].id
+  check('invited', dl.list[0].status === 'invited' && dl.rating === 1000)
+  check('one series per pair', await fails_(call('ranked/duel/create', { user: 'amy' }, bo)))
+  check('not before acceptance', await fails_(call('ranked/duel/play', { id }, amy)))
+  check('only the invited player accepts', await fails_(call('ranked/duel/accept', { id }, amy)))
+  check('others cannot touch it', await fails_(call('ranked/duel/play', { id }, kid)))
+  await call('ranked/duel/accept', { id }, bo)
+  const game = async (tok: string, right: boolean) => {
+    const st = await call('ranked/duel/play', { id }, tok); check('five questions', st.now.of === 5)
+    let last: any
+    for (let k = 0; k < 5; k++) {
+      let r = await call('ranked/read', {}, tok); const words = [...r.words]
+      while (!r.done) { clock += 700; r = await call('ranked/words', { have: words.length }, tok); words.push(...r.words) }
+      clock += 300; await call('ranked/buzz', {}, tok)
+      last = await call('ranked/answer', { typed: right ? answerFor(words.join(' ')) : 'zzz wrong' }, tok)
+    }
+    return last
+  }
+  const g1 = await game(amy, true)
+  check('game summary', g1.set.of === 5 && g1.set.pts === 20)
+  check('subject ratings untouched', Object.keys(g1.you.r).length === 0)
+  check('opponent sees no scores early', (await call('ranked/duel/list', {}, bo)).list[0].games.length === 0)
+  await game(amy, true); await game(amy, true)
+  check('no fourth game', await fails_(call('ranked/duel/play', { id }, amy)))
+  await game(bo, false); await game(bo, false)
+  check('not decided early', (await call('ranked/duel/list', {}, amy)).list[0].status === 'open')
+  await game(bo, false)
+  dl = await call('ranked/duel/list', {}, amy); const other = await call('ranked/duel/list', {}, bo)
+  check('winner and rating', dl.list[0].result === 'won' && dl.rating === 1016 && other.rating === 984 && other.list[0].delta === -16)
+  // a series left unfinished goes to the player who finished
+  dl = await call('ranked/duel/create', { user: 'bo_b' }, amy); const id2 = dl.list[0].id
+  await call('ranked/duel/accept', { id: id2 }, bo)
+  clock += 8 * 86400000
+  dl = await call('ranked/duel/list', {}, amy)
+  check('nobody finished: unrated', dl.list[0].status === 'expired' && dl.rating === 1016)
   console.log(fails ? `${fails} failed` : 'ranked: all passed')
   process.exit(fails ? 1 : 0)
 }

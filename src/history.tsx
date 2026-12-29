@@ -8,6 +8,11 @@ import { confirmBox, toast } from './dialog'
 import { levelName } from './engine'
 import { subName, type GameRec, type QRec } from './types'
 
+/** A question's points with its bonus, so History adds up to the same score the end-of-match summary shows. */
+const qPts = (q: GameRec['qs'][number]) => q.pts + (q.bonus?.ok ? 10 : 0)
+/** Only the subjects that actually came up. */
+const played = (g: GameRec) => g.qs.length ? [...new Set(g.qs.map(q => q.sub))] : g.subs
+
 const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 const pc = (x: number) => Math.round(x * 100) + '%'
 const SUBJECTS = ['all','math','physics','chemistry','biology','earth-space','energy']
@@ -17,7 +22,7 @@ function stats(qs: QRec[]) {
   const b = buzzed(qs), n = qs.length, ok = qs.filter(q => q.ok).length
   return { n, ok, neg: qs.filter(q => q.neg).length, idk: qs.filter(q => q.idk).length, none: qs.filter(q => q.noBuzz && !q.idk).length, bot: qs.filter(q => q.botWon).length, bonusN:qs.filter(q=>q.bonus).length, bonusOk:qs.filter(q=>q.bonus?.ok).length,
     avg: b.length ? b.reduce((a, q) => a + q.frac, 0) / b.length : null, fast: b.length ? Math.min(...b.map(q => q.at)) : null, early: b.filter(q => q.frac < .5 && q.frac < 1).length,
-    net: qs.reduce((a, q) => a + (q.rated ? q.e1 - q.e0 : 0) + (q.bonus?.rated && q.bonus.e0 !== undefined && q.bonus.e1 !== undefined ? q.bonus.e1 - q.bonus.e0 : 0), 0), pts: qs.reduce((a, q) => a + q.pts, 0) }
+    net: qs.reduce((a, q) => a + (q.rated ? q.e1 - q.e0 : 0) + (q.bonus?.rated && q.bonus.e0 !== undefined && q.bonus.e1 !== undefined ? q.bonus.e1 - q.bonus.e0 : 0), 0), pts: qs.reduce((a, q) => a + qPts(q), 0) }
 }
 function Spark({ v }: { v: number[] }) {
   if (v.length < 2) return null
@@ -55,7 +60,7 @@ export function History({ user, exit }: { user: string; exit: () => void }) {
     {filtered.length > 0 && <><LagTable qs={filtered} /></>}
     {!games.length ? <div className="card mu">No games yet. Play a placement test or a practice round and it will show up here.</div> :
       <div className="card">{games.map(x => { const s = stats(x.qs); return <div className="hrow" key={x.id}>
-        <div><b>{x.label}</b><div className="mu">{when(x.ts)} · {x.subs.map(subName).join(', ')}</div></div>
+        <div><b>{x.label}</b><div className="mu">{when(x.ts)} · {played(x).map(subName).join(', ')}</div></div>
         <div>{s.ok}/{s.n} correct{s.neg ? <span className="mu"> · {s.neg} neg</span> : null}</div>
         <div className="mu">{s.avg === null ? 'no buzzes' : 'buzz ~' + pc(s.avg)}</div>
         <div>{x.mode === 'place' && x.end ? <b>{x.end.r.toFixed(3)}</b> : <span style={{ color: s.net >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{sgn(s.net)}</span>}</div>
@@ -64,7 +69,7 @@ export function History({ user, exit }: { user: string; exit: () => void }) {
 
 function GameDetail({ g, open, back }: { g: GameRec; open: (i: number) => void; back: () => void }) {
   const s = stats(g.qs), place = g.mode === 'place'
-  return <><div className="row toprow"><button onClick={back}>← All games</button></div><h1>{g.label}</h1><div className="mu">{when(g.ts)} · {g.subs.map(subName).join(', ')}</div>
+  return <><div className="row toprow"><button onClick={back}>← All games</button></div><h1>{g.label}</h1><div className="mu">{when(g.ts)} · {played(g).map(subName).join(', ')}</div>
     <div className="rgrid" style={{ margin: '12px 0' }}><Stat k="Correct" v={`${s.ok}/${s.n}`} /><Stat k="Negs" v={String(s.neg)} /><Stat k="“I don’t know”" v={String(s.idk)} /><Stat k="No buzz" v={String(s.none)} /><Stat k="Average buzz point" v={s.avg === null ? '–' : pc(s.avg) + ' in'} /><Stat k="Fastest buzz" v={s.fast === null ? '–' : s.fast.toFixed(1) + ' s'} />
       {place ? <Stat k="Final placement" v={g.end ? g.end.r.toFixed(3) : 'unfinished'} /> : <><Stat k="Points" v={String(s.pts)} /><Stat k="Rating change" v={sgn(s.net)} /></>}</div>
     {place && g.end && g.end.est !== undefined && Math.abs(g.end.est - g.end.r) > .0005 && <div className="mu">This test alone estimated {g.end.est.toFixed(3)}; blended with your earlier rating{g.end.start !== undefined ? ` (${g.end.start.toFixed(3)})` : ''} that makes {g.end.r.toFixed(3)}.</div>}{place && g.end && <div className="mu">{levelName(g.end.r)} · likely range {Math.max(0, g.end.r - g.end.sd * 1.5).toFixed(3)}–{Math.min(10, g.end.r + g.end.sd * 1.5).toFixed(3)}</div>}
@@ -99,6 +104,6 @@ function QDetail({ g, i, back }: { g: GameRec; i: number; back: () => void }) {
         {q.rated ? <div style={{ color: d >= 0 ? 'var(--ok)' : 'var(--bad)' }}>{sgn(d)}</div> : <div className="mu">This question has no difficulty rating yet, so it didn’t change your rating.</div>}
         {q.rated && q.speed !== 0 && <div className="mu">Of that, {sgn(q.speed)} came from how early you buzzed.</div>}
         <div className="mu" style={{ marginTop: 6 }}>{place ? 'In a placement test every answer (and every “I don’t know”) moves the estimate; harder questions move it more.' : 'Earlier buzzes earn more rating when you’re right; wrong interrupts cost more.'}</div>
-        {q.pts !== 0 && <div className="mu">Points: {q.pts > 0 ? '+' : ''}{q.pts}</div>}</div>
+        {qPts(q) !== 0 && <div className="mu">Points: {qPts(q) > 0 ? '+' : ''}{qPts(q)}{q.bonus?.ok ? ' (10 of them for the bonus)' : ''}</div>}</div>
     </div></div></>
 }

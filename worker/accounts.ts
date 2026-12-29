@@ -12,6 +12,10 @@ async function pbkdf2(pw: string, saltHex: string) {
 const sha = async (s: string) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
 import { gemini } from './gemini'
 import { ranked, unrank, RANKED_TABLES } from './ranked'
+import { squad, squadForget, SQUAD_TABLES } from './squad'
+import { addStats, measures, STAT_TABLES } from './stats'
+import { addUse, aiUsage, cfUsage, USAGE_TABLES } from './usage'
+import { explain, EX_TABLES } from './explain'
 const HOUR = 3600000, UNUSED_MS = 30 * 86400000, MAX_GUEST_HOURS = 24, MAX_GUEST_CODES = 500 // a guest code never redeemed within 30 days stops working
 const DAY = 86400000, ONLINE = 45000, MAX_USERS = 5000, MAX_FRIENDS = 100, MAX_PENDING = 50, MAX_PROFILE = 400000
 export class Fail extends Error { constructor(public status: number, msg: string) { super(msg) } }
@@ -100,7 +104,13 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
       `CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY AUTOINCREMENT, frm TEXT, too TEXT, room TEXT, ts INTEGER)`,
       ...RANKED_TABLES,
+      ...SQUAD_TABLES,
+      ...USAGE_TABLES,
+      ...EX_TABLES,
+      'CREATE TABLE IF NOT EXISTS ai_quota(who TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(who, day))',
+      ...STAT_TABLES,
     ]) this.sql.exec(q)
+    this.env = Object.create(env, { METER: { value: (u: any) => { try { addUse(this, u) } catch { /* the meter is a nicety */ } } } }) // calls made inside this object are counted directly
     try { this.sql.exec("ALTER TABLE invites ADD COLUMN kind TEXT DEFAULT ''") } catch { /* column already there */ } // 'duel' = a 1v1 request
     try { this.sql.exec('ALTER TABLE invites ADD COLUMN ok INTEGER DEFAULT 0') } catch { /* column already there */ } // 1 = the 1v1 was accepted
     try { this.sql.exec('ALTER TABLE users ADD COLUMN mod INTEGER DEFAULT 0') } catch { /* column already there */ }
@@ -212,9 +222,41 @@ export class Accounts {
     return g.exp > now ? g.exp : null
   }
   guestStatus(g: any, now: number): 'unused' | 'active' | 'expired' | 'revoked' { return g.off ? 'revoked' : !g.first ? (now - g.created > UNUSED_MS ? 'expired' : 'unused') : g.exp > now ? 'active' : 'expired' }
+  /** One AI request against the day's allowance (AI_DAILY_LIMIT, 400 if unset, 0 = no limit). Moderators are not counted: scanning packets takes many requests. */
+  async aiAllow(auth: string, ip: string) {
+    let me = ''; try { if (auth) me = await this.who(auth) } catch { /* an expired session counts as no account */ }
+    if (!me && /^(1|true|yes)$/i.test(String(this.env.AI_REQUIRE_ACCOUNT || ''))) return { ok: false, status: 403, error: 'Sign in to use the AI features.' }
+    const raw = String(this.env.AI_DAILY_LIMIT ?? '').trim(), max = raw === '' || !(+raw >= 0) ? 400 : +raw
+    if (!max || (me && this.modName(me))) return { ok: true }
+    const who = me || 'ip:' + ip, day = new Date().toISOString().slice(0, 10)
+    const n = this.one('SELECT n FROM ai_quota WHERE who = ? AND day = ?', who, day)?.n || 0
+    if (n >= max) return { ok: false, status: 429, error: `upstream 429: today's AI limit (${max} requests) is used up. It resets at 00:00 UTC.` }
+    this.run('DELETE FROM ai_quota WHERE day != ?', day)
+    this.run('INSERT INTO ai_quota VALUES(?, ?, 1) ON CONFLICT(who, day) DO UPDATE SET n = n + 1', who, day)
+    return { ok: true }
+  }
   async route(path: string, b: any, auth: string): Promise<any> {
     if (path.startsWith('ranked/')) return ranked(this, path.slice(7), b, auth)
+    if (path.startsWith('squad/')) return squad(this, path.slice(6), b, auth)
+    if (path.startsWith('ex/')) return explain(this, path.slice(3), b, auth)
     switch (path) {
+      case 'internal/ai-allow': return this.aiAllow(String(b.auth || ''), String(b.ip || ''))
+      case 'internal/ai-use': { addUse(this, b); return { ok: true } } // reports from the proxy and team rooms; blocked from outside like the other internal route
+      case 'mod/limits': { // AI key usage and Cloudflare free-plan usage
+        await this.needMod(auth)
+        if (b.set && typeof b.set === 'object') {
+          const clean: Record<string, Record<string, number>> = {}
+          for (const [m, v] of Object.entries(b.set as Record<string, any>).slice(0, 10)) { const o: Record<string, number> = {}; for (const f of ['rpm', 'rpd', 'tpm']) if (+v?.[f] > 0) o[f] = Math.min(1e12, Math.round(+v[f])); if (Object.keys(o).length) clean[m.slice(0, 60)] = o }
+          this.run("INSERT OR REPLACE INTO kv VALUES('ailimits', ?)", JSON.stringify(clean))
+        }
+        let limits = {}; try { limits = JSON.parse(this.one("SELECT v FROM kv WHERE k = 'ailimits'")?.v || '{}') } catch { /* none saved */ }
+        return { keys: aiUsage(this), limits, cf: await cfUsage(this) }
+      }
+      case 'stat': { // counters for Moderator tools > Calibration & measures; signed-out players only add to totals
+        let who = ''; try { who = await this.who(auth) } catch { /* signed out */ }
+        addStats(this, who, b); return { ok: true }
+      }
+      case 'mod/stats': { await this.needMod(auth); return measures(this) }
       case 'internal/guest-check': { const until = this.guestCheck(b.code); return until ? { ok: true, until } : { ok: false } } // only the Worker's own access check calls this; index.ts blocks it from the outside
       case 'report': { // a player reports a question; moderators read these in Moderator tools
         let by = 'guest'; try { by = await this.who(auth) } catch { /* guests can report too */ }
@@ -356,6 +398,28 @@ export class Accounts {
         this.run('UPDATE users SET fails = 0, lock = 0, seen = ? WHERE name = ?', Date.now(), n)
         return { token: await this.session(n), username: n, mod: this.modName(n) }
       }
+      case 'password': { // change your own password; every other session is signed out
+        const me = await this.who(auth), next = String(b.next ?? ''), u = this.one('SELECT salt, hash, fails, lock FROM users WHERE name = ?', me)
+        if (next.length < 8 || next.length > 128) throw new Fail(400, 'The new password must be 8–128 characters.')
+        if (u.lock > Date.now()) throw new Fail(429, `Too many wrong passwords. Try again in ${Math.ceil((u.lock - Date.now()) / 1000)} seconds.`)
+        if (!same(await pbkdf2(String(b.old ?? '').slice(0, 128), u.salt), u.hash)) {
+          const f = u.fails + 1; this.run('UPDATE users SET fails = ?, lock = ? WHERE name = ?', f, f >= 5 ? Date.now() + Math.min(900000, 30000 * 2 ** (f - 5)) : 0, me)
+          throw new Fail(403, 'That is not your current password.')
+        }
+        const salt = rand(16); this.run('UPDATE users SET salt = ?, hash = ?, fails = 0, lock = 0 WHERE name = ?', salt, await pbkdf2(next, salt), me)
+        this.run('DELETE FROM sessions WHERE name = ?', me)
+        return { token: await this.session(me) }
+      }
+      case 'mod/account/password': { // the way back in for someone who forgot: a one-off password the moderator passes on
+        const me = await this.needMod(auth), n = uname(b.user), o = this.owners()
+        if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
+        if (n === me) throw new Fail(400, 'Change your own password in Settings.')
+        if (this.modName(n) && !o.includes(me)) throw new Fail(403, 'Only a moderator named in the server settings can reset another moderator’s password.')
+        const A = 'abcdefghjkmnpqrstuvwxyz23456789', pw = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => A[x % A.length]).join('')
+        const salt = rand(16); this.run('UPDATE users SET salt = ?, hash = ?, fails = 0, lock = 0 WHERE name = ?', salt, await pbkdf2(pw, salt), n)
+        this.run('DELETE FROM sessions WHERE name = ?', n); for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001)
+        return { password: pw }
+      }
       case 'logout': { const t = auth.replace(/^Bearer\s+/i, '').trim(); if (t) this.run('DELETE FROM sessions WHERE th = ?', await sha(t)); return { ok: true } }
       case 'me': { const me = await this.who(auth); return { username: me, mod: this.modName(me) } }
       case 'mods': return { mods: this.modList() } // public: who gets the golden badge
@@ -379,7 +443,8 @@ export class Accounts {
         if (!this.one('SELECT 1 x FROM users WHERE name = ?', n)) throw new Fail(404, 'No player with that username.')
         if (n === me) throw new Fail(400, 'You can’t delete your own account here.')
         if (this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deleted.')
-        for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM rplay WHERE name = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
+        for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM rplay WHERE name = ?', 'DELETE FROM rduel WHERE a = ? OR b = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
+        squadForget(this, n)
         for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001)
         return { ok: true }
       }

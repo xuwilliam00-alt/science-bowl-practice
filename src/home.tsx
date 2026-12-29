@@ -1,6 +1,7 @@
+import { milestones, streak, week, WEEK_GOAL } from './goals'
 import { useState, type ReactNode } from 'react'
 import { PLACE_TIERS, confOf, levelName, tops } from './engine'
-import { weightedElo } from './team'
+import { weightedElo } from './overall'
 import { Hex } from './hex'
 import { loadHist } from './hist'
 import { lsGet, lsSet } from './platform'
@@ -27,6 +28,21 @@ function Meter({ n }: { n: number }) {
   return <div className="conf"><div className="h"><span style={{ color: col }}>{w} confidence</span><span>{Math.round(c * 100)}%</span></div>
     <div className="seg5" role="meter" aria-label="Rating confidence" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(c * 100)}>{[0, 1, 2, 3, 4].map(k => <i key={k} style={{ background: `linear-gradient(90deg,${col} ${Math.max(0, Math.min(1, c * 5 - k)) * 100}%,var(--sub2) 0)` }} />)}</div>
     <div className="sub">{n} answer{n === 1 ? '' : 's'}{more > 0 ? ` · ${more} more for 90%` : ' · well established'}</div></div>
+}
+
+/** Streak, this week's targets and the next milestones. */
+function Goals({ P }: { P: Profile }) {
+  const [goal, setGoal] = useState(() => +(lsGet('bl-week-goal') || '') || WEEK_GOAL)
+  const s = streak(P), w = week(P, goal), ms = milestones(P), reached = ms.flatMap(m => m.reached)
+  const bar = (have: number, need: number, label: string) => <div style={{ margin: '6px 0' }}><div className="mu" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>{label}</span><span>{Math.min(have, need).toLocaleString()} / {need.toLocaleString()}</span></div>
+    <div className="gbar-track" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={need} aria-valuenow={Math.min(have, need)}><i style={{ width: Math.min(100, have / need * 100) + '%' }} /></div></div>
+  return <div className="card rec"><div className="rtop"><span className="chip">Goals</span><span className="mu">{s.days}-day streak{s.today ? '' : s.days ? ` · ${s.left} more today to keep it` : ` · ${s.left} toss-ups today starts one`}</span></div>
+    {bar(w.n, goal, 'Toss-ups this week')}
+    <div className="mu">{w.accGoal === null ? 'An accuracy target appears after a week with 20 or more toss-ups.' : `Accuracy this week: ${w.n ? Math.round(w.acc) + '%' : '—'} · target ${w.accGoal}%${w.accMet ? ' ✓' : ''}`}</div>
+    {ms.map(m => m.next && <div key={m.next.name}>{bar(m.next.have, m.next.need, 'Next: ' + m.next.name)}</div>)}
+    {reached.length > 0 && <div className="mu">Reached: {ms.map(m => m.reached.at(-1)).filter(Boolean).join(' · ')}</div>}
+    <label className="mu" style={{ display: 'block', marginTop: 8 }}>Weekly target <select value={goal} onChange={e => { setGoal(+e.target.value); lsSet('bl-week-goal', e.target.value) }}>{[30, 60, 100, 200].map(n => <option key={n} value={n}>{n} toss-ups</option>)}</select></label>
+  </div>
 }
 
 export function Today({ P, user, can, mutate, place, skip, drill, start, progress, nav, extra }: {
@@ -81,6 +97,7 @@ export function Today({ P, user, can, mutate, place, skip, drill, start, progres
       </div>
     </div><div className="recs">
       {extra}
+      <Goals P={P} />
       <h2>{mains.length ? 'Recommended for your mains' : 'Recommendations'}</h2>
       {placedMains.length > 0 && <div className="card rec"><div className="rtop"><span className="chip">Daily plan</span><span className="mu">about 10 min</span></div><h3>Today’s set · 12 toss-ups</h3><p className="mu">{rv?.qs.length ? `${Math.min(6, rv.qs.length)} due for review, then your` : 'Your'} weakest topics and questions near your rating.</p><button className="p" onClick={() => run('daily')}>Start today’s set</button></div>}
       {!mains.length && <div className="card"><p className="mu">Pick one or more main subjects. Only those are recommended.</p><div className="row" style={{ flexWrap: 'wrap' }}>{subs.map(s => <button key={s} onClick={() => toggle(s)}>☆ {subName(s)}</button>)}</div></div>}
@@ -91,7 +108,7 @@ export function Today({ P, user, can, mutate, place, skip, drill, start, progres
         </div> })}
       {rv && rv.qs.length > 0 && <div className="card rec"><div className="rtop"><span className="chip">★ Review due</span><span className="mu">about {Math.max(1, Math.round(rv.qs.length * .6))} min</span></div><h3>Review {rv.qs.length} missed question{rv.qs.length === 1 ? '' : 's'}</h3><p className="mu">From your main subjects. A miss returns after 1, 3 and 10 days.</p><button onClick={() => start({ pool: tossupsOnly(rv.qs), label: 'Review' })}>Start review</button></div>}
       {rv && !rv.qs.length && rv.later > 0 && <div className="card"><p className="mu">No reviews due. {rv.later} missed question{rv.later === 1 ? '' : 's'} coming back{rv.next ? ` from ${new Date(rv.next).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}.</p></div>}
-      {placed.length > 0 && <div className="card rec"><h3>Skill drills</h3><p className="mu">{placedMains.length ? 'Built from your main subjects.' : 'Built from your placed subjects.'}</p><div className="row" style={{ flexWrap: 'wrap' }}><button onClick={() => run('interrupt')} title="10 toss-ups scored on how early you buzz correctly; a wrong early buzz costs 2">Interrupt drill</button>{(placedMains.length ? placedMains : placed).some(s => /math|physics|chemistry/.test(s)) && <button onClick={() => run('math')} title="10 calculation toss-ups with a scratch pad and solve times">Math sprint</button>}</div></div>}
+      {placed.length > 0 && <div className="card rec"><h3>Skill drills</h3><p className="mu">{placedMains.length ? 'Built from your main subjects.' : 'Built from your placed subjects.'}</p><div className="row" style={{ flexWrap: 'wrap' }}><button onClick={() => run('interrupt')} title="10 toss-ups scored on how early you buzz correctly; a wrong early buzz costs 2">Interrupt drill</button>{(placedMains.length ? placedMains : placed).some(s => /math|physics|chemistry/.test(s)) && <button onClick={() => run('math')} title="10 calculation toss-ups with solve times">Math sprint</button>}</div></div>}
     </div></div>
   </div>
 }

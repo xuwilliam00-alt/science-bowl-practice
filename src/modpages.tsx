@@ -1,3 +1,7 @@
+import { isMisc } from './types'
+import { ModCalibration } from './modcal'
+import { ModExplanations } from './modex'
+import { ModLimits } from './limits'
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ModAccess, ModAI, ModDrive, ModAccounts, ModGuestCodes, ModReports, ModReset, ModUsers } from './modx'
 import { DuplicateFinder } from './dupesui'
@@ -7,6 +11,7 @@ import { getScanPar, jobGet, jobSub, retryFailed, setScanPar, startScan } from '
 import { pdfText } from './pdf'
 import { confirmBox, toast } from './dialog'
 import { API, loadReport, store } from './platform'
+import { brokenWhy } from './bankfix'
 import { cleanAnswer, qkey, qMeta, type Meta } from './read'
 import { listRepLog, listReports, type RepLog, rankedApi } from './account'
 import { Tex } from './tex'
@@ -30,7 +35,7 @@ function useChecks(stamp: unknown) {
     const by = new Map<string, Question[]>(); for (const q of store.dupeSource()) { const k = qkey(q); const a = by.get(k); if (a) a.push(q); else by.set(k, [q]) }
     let copies = 0, disagree = 0
     for (const a of by.values()) if (a.length > 1) { copies++; const d = a.filter(q => q.dr).map(q => q.d); if (d.length > 1 && Math.max(...d) - Math.min(...d) >= 2) disagree++ }
-    return { notes, choice, copies, disagree }
+    return { notes, choice, copies, disagree, broken: store.all().filter(q => !isMisc(q) && brokenWhy(q)) }
   }, [stamp])
 }
 
@@ -44,6 +49,7 @@ function Overview({ go, reports }: { go: (k: string) => void; reports: number })
   const todo = ([
     [reports, `${n_(reports)} report${reports === 1 ? '' : 's'} waiting`, 'Ratings stay unchanged until you decide.', 'reports', 'Review reports'],
     [c.notes.length, `${n_(c.notes.length)} answers contain editor notes`, 'They can cause correct answers to be marked wrong.', 'publish', 'Clean up'],
+    [c.broken.length, `${n_(c.broken.length)} questions can’t be played`, 'A missing picture or scan leftovers. They are held back until edited.', 'publish', 'Review'],
     [c.choice.length, `${n_(c.choice.length)} multiple-choice answers match no choice`, 'No player can get these right.', 'publish', 'Fix'],
     [c.disagree, `${n_(c.disagree)} question groups disagree on difficulty`, 'Copies differ by 2 points or more.', 'dupes', 'Open duplicates'],
     [bank.length - rated, `${n_(bank.length - rated)} questions are not rated`, 'They never move anyone’s rating.', 'scan', 'Rate'],
@@ -158,6 +164,7 @@ function Publish({ go }: { go: (k: string) => void }) {
         <Card title="Pre-publish checks">
           {check('notes', 'Answers without editor notes', c.notes.length, 'to clean', c.notes)}
           {check('choice', 'Every multiple-choice answer matches a choice', c.choice.length, 'to fix', c.choice)}
+          {check('broken', 'Every question can be played (no missing picture or scan leftovers)', c.broken.length, 'held back from play until edited', c.broken)}
           {check('dupes', 'No duplicate questions', c.copies, 'groups of identical copies', undefined, false)}
           {check('rated', 'All questions rated', unrated, 'not rated', undefined, false)}
         </Card>
@@ -177,7 +184,7 @@ function Players({ mutate }: { mutate: Mutate }) {
   </div></div>
 }
 
-const TABS: [string, string, string?][] = [['overview', 'Overview', 'Start'], ['scan', 'Scan & rate', 'Questions'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players', 'People'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI', 'System']]
+const TABS: [string, string, string?][] = [['overview', 'Overview', 'Start'], ['scan', 'Scan & rate', 'Questions'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players', 'People'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI', 'System'], ['usage', 'Usage & limits'], ['calib', 'Calibration & measures'], ['explain', 'Explanations']]
 
 export function ModTools({ exit, mutate }: { exit: () => void; mutate: Mutate }) {
   const [tab, setTabS] = useState(() => { try { const t = sessionStorage.getItem('bl-mod-tab'); return TABS.some(x => x[0] === t) ? t! : 'overview' } catch { return 'overview' } })
@@ -197,6 +204,9 @@ export function ModTools({ exit, mutate }: { exit: () => void; mutate: Mutate })
       : tab === 'players' ? <Players mutate={mutate} />
       : tab === 'accounts' ? <div className="mpage"><div className="mcols wideleft"><Card title="All accounts"><ModUsers /></Card><Card title="Moderator accounts"><ModAccounts /></Card></div></div>
       : tab === 'guests' ? <div className="mpage"><ModGuestCodes /></div>
+      : tab === 'usage' ? <div className="mpage"><ModLimits /></div>
+      : tab === 'calib' ? <div className="mpage"><ModCalibration /></div>
+      : tab === 'explain' ? <div className="mpage"><ModExplanations /></div>
       : <div className="mpage"><div className="mcols wideleft"><Card title="AI keys, in the order they are used"><ModAI /></Card><Card title="Drive key"><ModDrive /></Card></div></div>}
   </div>
 }

@@ -1,8 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { DEFAULT_SEEDS, GEMINI_MODELS, MAX_GEMINI, MAX_GROQ, MODEL, THEMES, aiGet, aiSub, contrast, customGet, deriveVars, keysGet, registerKey, resolveMode, saveCustom, saveSlot, saveTheme, setSlotModel, slotInfo, testAI, testSlot, themeGet, themeSub, usesProxy, type CustomTheme, type Mode, type Seed, type SlotId } from './platform'
+import { API, DEFAULT_SEEDS, GEMINI_MODELS, MAX_GEMINI, MAX_GROQ, MODEL, THEMES, aiGet, aiSub, contrast, customGet, deriveVars, keysGet, registerKey, resolveMode, saveCustom, saveSlot, saveTheme, setSlotModel, slotInfo, testAI, testSlot, themeGet, themeSub, usesProxy, type CustomTheme, type Mode, type Seed, type SlotId } from './platform'
 import { askText, confirmBox, tell } from './dialog'
 import { memesOn, setMemes } from './memes'
 import { OfflinePack } from './offline'
+import { accGet, changePassword } from './account'
 import { subName, type Profile } from './types'
 
 const short = (s: string) => subName(s).replace('Chemistry', 'Chem').replace('Earth & Space', 'Earth')
@@ -122,5 +123,11 @@ export function Settings({ P, mutate, placed, close, moderator }: { P: Profile; 
           <button className="rowbtn" onClick={() => setView('themes')}><Swatch id={t.pal} /><span className="grow"><b>Theme</b><span className="mu">{themeName}</span></span><span className="mu">Change or add</span><span className="chev" aria-hidden="true">›</span></button>
           <label className="chk" style={{ marginTop: 12 }}><input type="checkbox" checked={memes} onChange={e => { setMemesS(e.target.checked); setMemes(e.target.checked) }} />Show memes (neg and fast-buzz reactions)</label></div>
         <OfflinePack />
+        {API && accGet() && <div className="sec"><span className="mu lbl">Password</span><button onClick={async () => {
+          const old = await askText('Change password', 'Your current password (or the temporary one a moderator gave you).', 'password'); if (!old) return
+          const next = await askText('New password', 'At least 8 characters.', 'password'); if (!next) return
+          if ((await askText('New password again', '', 'password')) !== next) return void tell('Not changed', 'The two new passwords did not match.')
+          try { await changePassword(old, next); void tell('Password changed', 'Other devices have been signed out.') } catch (e: any) { void tell('Not changed', e.message) }
+        }}>Change password</button><div className="mu" style={{ marginTop: 6 }}>Forgotten it on another device? A moderator can give you a temporary one.</div></div>}
         <div className="sec"><span className="mu lbl">AI connection</span><AiStatusCard /></div>{moderator && <div className="sec"><span className="mu lbl">Moderation</span><button onClick={moderator}>Moderator tools</button></div>}</>}</div></div></div>
 }

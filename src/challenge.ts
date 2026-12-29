@@ -17,7 +17,7 @@ export async function reviewChallenge(q: Question, mode: CMode, given: string | 
 }
 /** Takes back what this question did to the player's rating and stats. */
 const undo = (P: Profile, rec: QRec) => {
-  if (!unrate(P, rec.sub, [...(rec.hid || []), ...(rec.bonus?.hid || [])])) { const d = +(rec.e1 - rec.e0).toFixed(3); P.r[rec.sub] = +Math.min(10, Math.max(0, (P.r[rec.sub] ?? rec.e1) - d)).toFixed(3); P.n[rec.sub] = Math.max(0, (P.n[rec.sub] || 0) - 1) } // older records have no history ids: reverse the recorded change instead
+  if (rec.rated !== false && !unrate(P, rec.sub, [...(rec.hid || []), ...(rec.bonus?.hid || [])])) { const d = +(rec.e1 - rec.e0).toFixed(3); P.r[rec.sub] = +Math.min(10, Math.max(0, (P.r[rec.sub] ?? rec.e1) - d)).toFixed(3); P.n[rec.sub] = Math.max(0, (P.n[rec.sub] || 0) - 1) } // older records have no history ids: reverse the recorded change instead
   P.st.tu = Math.max(0, P.st.tu - 1); P.st.tm = Math.max(0, P.st.tm - (rec.speed || 0)); if (rec.ok) P.st.ok = Math.max(0, P.st.ok - 1); if (rec.neg) P.st.neg = Math.max(0, P.st.neg - 1)
   const tk = rec.sub + ':' + rec.topic, tp = P.t[tk]; if (tp) { tp.a = Math.max(0, tp.a - 1); if (rec.ok) tp.c = Math.max(0, tp.c - 1); if (!tp.a) delete P.t[tk] }
 }

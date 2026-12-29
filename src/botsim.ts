@@ -51,6 +51,12 @@ export function topicEdge(seed: string, sub: string, topic?: string): number {
 }
 /** Chance this bot knows a question: the same curve as a player of its rating, with its own strong and weak topics. */
 export const botKnows = (elo: number, d: number) => .05 + .9 / (1 + Math.exp(-(elo - d) / 1.5))
+/** A bot's odds on a bonus, from how hard the bonus is for it. `unsure` = chance it says it doesn't know; `right` = chance the answer it does name is correct.
+ *  The curve is steeper than for toss-ups, so bonus difficulty shows clearly. Two or more points above the bot, "no idea" is about an even bet and gets likelier. */
+export function bonusOdds(level: number, d: number, choices: boolean): { unsure: number; right: number } {
+  const gap = d - level, pk = .05 + .9 / (1 + Math.exp(gap))
+  return { unsure: gap >= 2 ? Math.min(.85, .5 + (gap - 2) * .15) : Math.max(0, gap - 1) * .35, right: choices ? .25 + .75 * pk : pk }
+}
 /** How urgently the bot should play: +1 = behind with little time left (take chances), -1 = ahead with little time left (protect the lead). */
 export function urgency(c: BotCtx = {}): number {
   const lead = c.lead ?? 0, late = c.left === undefined ? .5 : c.left <= 3 ? 1 : c.left <= 7 ? .7 : .35

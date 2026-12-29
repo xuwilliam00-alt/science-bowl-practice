@@ -1,4 +1,6 @@
-import { weightedElo } from './team'
+import { Advice } from './advice'
+import { analyze } from './analysis'
+import { weightedElo } from './overall'
 import { Tex } from './tex'
 import { threeFixes } from './training'
 import { subName, type Profile, type QRec } from './types'
@@ -45,6 +47,7 @@ export function MatchRecap({ kind, title, ended, sc, log, qs, P, ov0, drillPts, 
         {!fixes.length && <p className="mu">No misses in this match.</p>}
         {drill && missed.length > 0 && <button className="p" onClick={drill}>Drill these · {missed.length} question{missed.length === 1 ? '' : 's'}</button>}</div>
     </div>
+    <Advice title="Analysis of this match" what="one solo match" a={analyze(qs)} />
     {missed.length > 0 && <div className="card misses"><b>What you missed</b>{missed.map((q, i) => <details key={i}><summary>{subName(q.sub)} · {q.topic || 'question'}{q.neg ? ' · neg' : q.botWon ? ' · outbuzzed' : q.noBuzz ? ' · no buzz' : ''}</summary><div><Tex s={q.tu} /></div><div className="mu">Answer: <Tex s={String(q.choices ? `${q.ans}) ${q.choices[q.ans]}` : q.ans)} /></div></details>)}</div>}
     <div className="mu">The match is saved in History, question by question. Missed questions come back for review tomorrow.</div>
   </div>

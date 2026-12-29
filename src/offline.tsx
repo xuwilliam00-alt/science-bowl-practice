@@ -7,11 +7,11 @@ async function download() {
   await navigator.serviceWorker.register('./sw.js')
   await navigator.serviceWorker.ready
   const list = await fetch('./banks-manifest.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)
-  const banks: string[] = list?.files || ['bank.json']
+  const banks: string[] = list?.files || ['bank.json'], ver: Record<string, string> = list?.v || {}
   const abs = (u: string) => new URL(u, location.href).href
   const page = [...document.querySelectorAll<HTMLScriptElement | HTMLLinkElement>('script[src],link[rel="stylesheet"],link[rel="modulepreload"]')].map(e => 'src' in e ? e.src : e.href)
   const own = (u: string) => u.startsWith(location.origin) && !u.includes('/api/')
-  const need = [...new Set(['./', './banks-manifest.json', ...banks.map(f => './' + f.split('/').map(encodeURIComponent).join('/')), ...page].map(abs))].filter(u => own(u) && (list || !u.endsWith('banks-manifest.json')))
+  const need = [...new Set(['./', './banks-manifest.json', ...banks.map(f => './' + f.split('/').map(encodeURIComponent).join('/') + (ver[f] ? '?v=' + ver[f] : '')), ...page].map(abs))].filter(u => own(u) && (list || !u.endsWith('banks-manifest.json')))
   const extra = performance.getEntriesByType('resource').map(e => e.name).filter(u => own(u) && !need.includes(u)) // fonts and other files already used: nice to have
   const c = await caches.open(CACHE)
   await c.addAll(need)

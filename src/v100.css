@@ -54,7 +54,6 @@ button.opt.on{border:2px solid var(--ac);padding:11px;background:color-mix(in sr
 .gplay .verdict{grid-column:1/-1;margin:0;border-left:5px solid var(--bad);background:color-mix(in srgb,var(--bad) 7%,var(--sf))}.gplay .verdict.good{border-left-color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,var(--sf))}
 .gplay.once>div>.card:first-child .q,.gplay.once>div>.card:first-child .bar,.gplay.once .ch{display:none}
 .ptabs+div>.row .seg,.progress>.row .seg{display:inline-grid}.progress .row>.seg{flex:none}
-.scratch{width:100%;margin-top:12px;font-family:var(--mono);box-sizing:border-box;resize:vertical}
 .mrecap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:14px}.mrecap .card{margin:0}
 .rhead{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}.rhead h1{margin:2px 0;font-size:34px}.rhead h1.won{color:var(--ok)}.rhead h1.lost{color:var(--bad)}.rbtns{display:flex;gap:8px;flex-wrap:wrap}
 .tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.tval{font:700 30px var(--serif);font-variant-numeric:tabular-nums;margin:2px 0}
@@ -102,3 +101,21 @@ button.tcell.lo{background:color-mix(in srgb,var(--bad) 12%,var(--sf))}button.tc
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* phone: every control is at least 44px tall */
 @media(max-width:700px){#root button:not(.link),#root select,#root summary{min-height:44px}#root .chips button.chip,#root button.chip{min-height:32px}}
+
+/* a back button is never stretched across the page */
+.row > .homeback { flex: 0 0 auto; }
+.gbar-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, currentColor 14%, transparent); overflow: hidden; }
+.gbar-track i { display: block; height: 100%; background: var(--ac); border-radius: 4px; }
+
+/* friends and leaderboard */
+.fhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.fhead form { display: flex; gap: 8px; }
+.frow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.frow .grow { flex: 1; min-width: 120px; }
+.frow button { flex: 0 0 auto; }
+.fsep { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); padding-top: 8px; margin-bottom: 0; }
+.fdot { width: 10px; height: 10px; border-radius: 99px; flex: none; background: color-mix(in srgb, currentColor 30%, transparent); }
+.fdot.on { background: var(--ok); }
+.ftabs { display: flex; flex-wrap: wrap; margin: 8px 0; }
+.ftable { width: 100%; font-variant-numeric: tabular-nums; }
+.ftable tr.mine td { background: color-mix(in srgb, var(--ac) 14%, transparent); }

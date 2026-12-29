@@ -99,6 +99,18 @@ let onServerProfile: ((p: Profile) => void) | null = null
 export const setServerProfileHandler = (f: ((p: Profile) => void) | null) => { onServerProfile = f }
 // ---- reports and moderator actions (server side, so moderators see every player's reports) ----
 /** Ranked play lives on the server (worker/ranked.ts). */
+/** Explanations shared by everyone. Reading needs no account; saving and flagging do. */
+export const exApi = {
+  get: async (stem: string, ans: string): Promise<string> => { if (!API) return ''; try { return (await call<{ text: string }>('ex/get', { stem, ans })).text || '' } catch { return '' } },
+  put: (stem: string, ans: string, text: string) => { if (API && tok && text?.trim()) void call('ex/put', { stem, ans, text }).catch(() => {}) },
+  flag: (stem: string, ans: string) => call<{ hidden: boolean }>('ex/flag', { stem, ans }),
+  mod: (op = 'list', k = '') => call<{ flagged: { k: string; stem: string; ans: string; text: string; by: string; flags: string[]; hidden: boolean }[]; total: number }>('ex/mod', { op, k }),
+  signedIn: () => !!(API && tok),
+}
+export const statApi = <T = any>(body: unknown) => call<T>('stat', body)
+export const modStatsApi = <T = any>() => call<T>('mod/stats')
+export const limitsApi = <T = any>(body: unknown = {}) => call<T>('mod/limits', body)
+export const squadApi = <T = any>(path: string, body: unknown = {}) => call<T>('squad/' + path, body)
 export const rankedApi = <T = any>(path: string, body: unknown = {}) => call<T>('ranked/' + path, body)
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []
@@ -146,6 +158,8 @@ export interface AcctRow { name: string; created: number; seen: number; online: 
 /** Moderators: every account on the server. */
 export const listAccounts = async (): Promise<AcctRow[]> => (await call('mod/accounts')).accounts || []
 export const setAccountOff = (user: string, off: boolean) => call('mod/account/off', { user, off })
+export const resetPassword = async (user: string): Promise<string> => (await call('mod/account/password', { user })).password
+export async function changePassword(old: string, next: string) { const j = await call<{ token: string }>('password', { old, next }); setSession(j.token, user) }
 export const deleteAccount = (user: string) => call('mod/account/delete', { user })
 
 // ---- guest codes (moderators): a code a person can type at the access screen for a limited number of hours ----
