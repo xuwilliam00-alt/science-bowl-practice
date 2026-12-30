@@ -1,4 +1,3 @@
-import { AssignedCard, CaptainDashboard, reportSet } from './squad'
 import { countVisit } from './qstats'
 import { Advice } from './advice'
 import { analyze } from './analysis'
@@ -28,6 +27,7 @@ import { KindBanner, ModBadge } from './badge'
 import { exApi, invite, acceptDuel, accGet, listHidden, available, isModAccount, dismissInvite, friendAction, getProfile, putProfile, refreshAccess, scheduleSave, sendReport, setServerProfileHandler, signIn, signOut, social, useUser, verify, myUpheld, ackUpheld, type Friend, type Social } from './account'
 // online play and the PDF reader are large, so they load the first time they are used
 const TeamGame = lazy(() => import('./team'))
+const Teams = lazy(() => import('./teams').then(m => ({ default: m.Teams })))
 const pdfText = (...a: Parameters<typeof import('./pdf').pdfText>) => import('./pdf').then(m => m.pdfText(...a))
 import { TypedBox } from './typed'
 import { MatchRecap } from './recap'
@@ -36,7 +36,7 @@ import { tossupsOnly } from './training'
 import { Today, PlaySetup, addToReview, mainsOf } from './home'
 import { ALL_SUBJECTS, newProfile, subName, type Profile, type Question, type Sub } from './types'
 
-type Scr = { k: 'captain' | 'ranked' | 'play' | 'progress' | 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
+type Scr = { k: 'teams' | 'ranked' | 'play' | 'progress' | 'home' | 'profile' | 'upload' | 'friends' | 'db' | 'acct' | 'hist' | 'setup' | 'stats' | 'topics' } | { k: 'watch'; user: string } | { k: 'team'; code?: string } | { k: 'game'; o: Omit<Opts, 'getP' | 'mutate'> }
 
 /** Fills in anything missing from a saved profile (older saves, or one loaded from an account). */
 const normProfile = (s: any): Profile => { const d = newProfile(); return s ? { ...d, ...s, r: { ...d.r, ...s.r }, n: { ...d.n, ...s.n }, diag: typeof s.diag === 'boolean' ? { math: s.diag, physics: s.diag } : s.diag || {}, p: { ...d.p, ...s.p, botElo: { ...(s.p?.botElo || {}) }, subjs: s.p?.subjs || [] } } : d }
@@ -48,7 +48,7 @@ export default function App() {
   useEffect(() => countVisit(!ref.current.st.tu), [])
   const adopt = (c: Profile) => { ref.current = c; setP(c); store.save(c) }
   const mutate = (f: (P: Profile) => void) => { const c = structuredClone(ref.current); f(c); adopt(c); scheduleSave(c) }
-  const mod = useSyncExternalStore(modSub, isMod), [scr, setScr] = useState<Scr>({ k: 'home' }), [showSet, setShowSet] = useState(false), [pl, setPl] = useState<string | null>(null)
+  const mod = useSyncExternalStore(modSub, isMod), [scr, setScr] = useState<Scr>({ k: 'home' }), [showSet, setShowSet] = useState(false), [more, setMore] = useState(false), [pl, setPl] = useState<string | null>(null)
   const job = useSyncExternalStore(jobSub, jobGet), rr = useSyncExternalStore(rjSub, rjGet), user = useUser(), [soc, setSoc] = useState<Social | null>(null)
   useEffect(() => { // placement answers saved before v95 aren't marked: find them in this browser's match history, so real results can outweigh them too
     const ids = new Set(loadHist(user || '').filter(g => g.mode === 'place').flatMap(g => g.qs.flatMap(q => q.hid || [])))
@@ -93,7 +93,7 @@ export default function App() {
   const [teamOn, setTeamOn] = useState(false), [roomCode, setRoomCode] = useState<string | null>(null), [teamKey, setTeamKey] = useState(0), autoRef = useRef<string | undefined>(), duelRef = useRef<'A' | 'B' | undefined>()
   useEffect(() => { const link = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); if (link) window.history.replaceState(null, '', location.pathname); const r = link || activeRoom(); if (r) openTeam(r) }, []) // refreshed while in an online room: rejoin it (the server holds your seat)
   const openTeam = (code?: string, duel?: 'A' | 'B') => { duelRef.current = duel; if (code) { autoRef.current = code; setTeamKey(k => k + 1) } setTeamOn(true); setScr({ k: 'team', code }) }
-  const gk = useRef(0), bgMatch = useRef<Match | null>(null); const play = (o: Omit<Opts, 'getP' | 'mutate'>) => { gk.current++; bgMatch.current = (o.kind === 'bot' || o.kind === 'prac') ? new Match({ ...o, getP: () => ref.current, mutate, saveGame: g => { addGame(user || '', g); reportSet(g) } }) : null; setScr({ k: 'game', o }) }
+  const gk = useRef(0), bgMatch = useRef<Match | null>(null); const play = (o: Omit<Opts, 'getP' | 'mutate'>) => { gk.current++; bgMatch.current = (o.kind === 'bot' || o.kind === 'prac') ? new Match({ ...o, getP: () => ref.current, mutate, saveGame: g => { addGame(user || '', g) } }) : null; setScr({ k: 'game', o }) }
   const weak = () => { const t = tops(P); if (!t.length) return void tell('Not enough data yet', 'Play a few more questions first so I can find your weak spots.'); const [s, ...n] = t[0].k.split(':'); play({ kind: 'prac', fix: s as Sub, tp: n.join(':') }) }
   // ---- 1v1 with a friend: request → they accept → both land in a private 1-on-1 room, already seated
   const duelSeen = useRef(new Set<number>()), waiting = !!soc?.duels?.length
@@ -109,28 +109,28 @@ export default function App() {
     social().then(setSoc).catch(() => {})
   }
   const teamEl = teamOn ? <div key="team" style={{ display: scr.k === 'team' ? 'block' : 'none' }}><Suspense fallback={<div className="card mu">Opening online play…</div>}><TeamGame key={teamKey} P={P} user={user} auto={autoRef.current} duel={duelRef.current} getP={() => ref.current} mutate={mutate} exit={() => { setTeamOn(false); setRoomCode(null); home() }} hidden={scr.k !== 'team'} minimize={home} restore={() => setScr({ k: 'team' })} friends={() => setScr({ k: 'friends' })} onRoom={setRoomCode} saveGame={g => addGame(user || '', g)} /></Suspense></div> : null
-  if (scr.k === 'game') return <><Game key={gk.current} o={{ ...scr.o, getP: () => ref.current, mutate, saveGame: g => { addGame(user || '', g); reportSet(g) } }} exit={home} existing={bgMatch.current} again={play} />{teamEl}</>
+  if (scr.k === 'game') return <><Game key={gk.current} o={{ ...scr.o, getP: () => ref.current, mutate, saveGame: g => { addGame(user || '', g) } }} exit={home} existing={bgMatch.current} again={play} />{teamEl}</>
   const pct = job.files ? Math.round(job.filesDone / job.files * 100) : 0, rc = (...s: string[]) => job.rows.filter(r => s.includes(r.state)).length
   const banner = job.running ? <div className="card"><div className="row"><div className="mu" style={{ flex: 4 }}>Scanning {job.files} file(s) in the background: <b>{rc('done', 'partial', 'failed', 'skipped')} finished</b> · {rc('reading', 'scanning')} in progress · {rc('queued')} waiting{job.failed ? ` · ⚠ ${job.failed} failed` : ''} · {job.added} questions found. Keep this tab open; you can keep using the app.</div><button onClick={cancelScan}>Stop</button></div>{job.pauseUntil > Date.now() && <div className="mu" style={{ margin: '6px 0' }}>⏸ Gemini’s rate limit was hit, so scanning is paused. It unpauses by itself in <b><Countdown until={job.pauseUntil} /></b>.</div>}<div className="bar" style={{ marginTop: 6 }}><i style={{ width: pct + '%' }} /></div></div>
     : job.finished ? <div className="card ok"><b>✓ {job.msg}</b> <button style={{ marginLeft: 8 }} onClick={dismissJob}>Dismiss</button></div> : null
   const rrBanner = rr.running ? <div className="card mu">Rating question difficulty with the AI: <b>{rr.done.toLocaleString()}/{rr.total.toLocaleString()}</b>{rr.pauseUntil > Date.now() && <> · ⏸ Gemini’s limit was hit, unpausing in <b><Countdown until={rr.pauseUntil} /></b></>}. You can keep using the app.</div> : null
   const roomBar = roomCode && scr.k !== 'team' ? <div className="card ok"><div className="row" style={{ alignItems: 'center' }}><span>🏁 You’re still in team room <b>{roomCode}</b> (the game keeps running).</span><button className="p" onClick={() => setScr({ k: 'team' })}>Return to the match (RR)</button></div></div> : null
   const live = !!bgMatch.current && bgMatch.current.get().phase !== 'ended'
-  const at = scr.k === 'home' ? 'home' : scr.k === 'play' || scr.k === 'setup' || scr.k === 'ranked' ? 'play' : scr.k === 'team' || scr.k === 'friends' || scr.k === 'watch' ? 'team' : ['progress', 'profile', 'topics', 'hist', 'stats'].includes(scr.k) ? 'progress' : scr.k === 'db' ? 'db' : scr.k === 'captain' ? 'captain' : scr.k === 'upload' ? 'mod' : ''
-  const nav = (k: string, t: string, f: () => void, off = false, badge = 0) => <button key={k} className={at === k ? 'on' : ''} aria-current={at === k ? 'page' : undefined} disabled={off} onClick={f}>{t}{badge ? <span className="bub r">{badge}</span> : null}</button>
+  const at = scr.k === 'home' ? 'home' : scr.k === 'play' || scr.k === 'setup' ? 'play' : scr.k === 'ranked' ? 'ranked' : scr.k === 'team' ? 'team' : scr.k === 'friends' || scr.k === 'watch' ? 'friends' : ['progress', 'profile', 'topics', 'hist', 'stats'].includes(scr.k) ? 'progress' : scr.k === 'db' ? 'db' : scr.k === 'teams' ? 'teams' : scr.k === 'upload' ? 'mod' : ''
+  const nav = (k: string, t: string, f: () => void, off = false, badge = 0) => <button key={k} className={(at === k ? 'on' : '') + (['team', 'db', 'friends', 'mod'].includes(k) ? ' tabmore' : '')} aria-current={at === k ? 'page' : undefined} disabled={off} onClick={f}>{t}{badge ? <span className="bub r">{badge}</span> : null}</button>
   const can = store.subjects().some(s => P.diag[s])
   const wrap = (el: JSX.Element | null) => <div className="shell">
-    <nav className="side" aria-label="Main">
-      <div className="brand"><div><b>SCIENCE BOWL</b><div className="mu">buzzer trainer · v100</div></div></div>
-      {nav('home', 'Today', home)}{nav('play', 'Play', () => setScr({ k: 'play' }))}{nav('team', roomCode ? `Team · ${roomCode}` : 'Team', () => openTeam(), !can)}{nav('progress', 'Progress', () => setScr({ k: 'progress' }))}{nav('db', 'Question bank', () => setScr({ k: 'db' }))}
-      {available && user && nav('captain', 'Captain dashboard', () => setScr({ k: 'captain' }))}
+    <nav className={'side' + (more ? ' more' : '')} aria-label="Main" onClick={e => { if (!(e.target as HTMLElement).closest('.morebtn')) setMore(false) }}>
+      <div className="brand"><div><b>SCIENCE BOWL</b><div className="mu">buzzer trainer · v10.1</div></div></div>
+      {nav('home', 'Today', home)}{nav('play', 'Play', () => setScr({ k: 'play' }))}{nav('team', roomCode ? `Online · ${roomCode}` : 'Online', () => openTeam(), !can)}{available && nav('teams', 'Teams', () => setScr({ k: 'teams' }))}{available && nav('ranked', 'Ranked', () => setScr({ k: 'ranked' }))}{nav('progress', 'Progress', () => setScr({ k: 'progress' }))}{nav('db', 'Question bank', () => setScr({ k: 'db' }))}
       {available && user && nav('friends', 'Friends', () => setScr({ k: 'friends' }), false, soc ? soc.incoming.length + soc.invites.length : 0)}
       {live && <button className="resume" onClick={() => { const bm = bgMatch.current!; gk.current++; setScr({ k: 'game', o: bm.o as any }) }}>▶ Resume match</button>}
+      <button className={'morebtn' + (['team', 'db', 'friends', 'mod'].includes(at) ? ' on' : '')} aria-expanded={more} onClick={() => setMore(m => !m)}>More{soc && soc.incoming.length + soc.invites.length ? <span className="bub r">{soc.incoming.length + soc.invites.length}</span> : null}</button>
       <div className="grow" />
       <GuestClock />
       {mod && nav('mod', 'Moderator tools', () => setScr({ k: 'upload' }))}
-      <button onClick={() => setShowSet(true)}><Icon n="gear" />Settings</button>
-      {user ? <><span className="who mu">@{user}<ModBadge name={user} /></span><button onClick={() => signOut()}>Sign out</button></> : available ? <button onClick={() => setScr({ k: 'acct' })}>Sign in to sync</button> : null}
+      <button className="tabmore" onClick={() => setShowSet(true)}><Icon n="gear" />Settings</button>
+      {user ? <><span className="who mu">@{user}<ModBadge name={user} /></span><button className="tabmore" onClick={() => signOut()}>Sign out</button></> : available ? <button className="tabmore" onClick={() => setScr({ k: 'acct' })}>Sign in to sync</button> : null}
       <ModeToggle />
     </nav>
     <main>{banner}{rrBanner}{roomBar}{el}{teamEl}</main>
@@ -142,10 +142,10 @@ export default function App() {
   if (scr.k === 'progress' || scr.k === 'profile') return prog('progress', <><Insights P={P} user={user || ''} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} /><Profile_ user={user || ''} mutate={mutate} P={P} exit={home} /></>)
   if (scr.k === 'topics') return prog('topics', <Topics_ P={P} user={user || ''} exit={home} weak={weak} clearTopics={async () => { if (await confirmBox('Clear topic history?', 'This erases the per-topic right/wrong counts used for the weakest-topics list. Your subject ratings and game history are not changed.', 'Clear')) { mutate(Q => { Q.t = {} }); toast('Topic history cleared.') } }} />)
   if (scr.k === 'stats') return prog('stats', <Statistics exit={home} user={user || ""} mine={P.r} wpm={P.p.wpm} P={P} />)
-  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={(len, series) => play({ kind: 'bot', len: len || undefined, series })} custom={() => setScr({ k: 'setup' })} ranked={available && user ? () => setScr({ k: 'ranked' }) : undefined} />)
-  if (scr.k === 'captain') return wrap(<CaptainDashboard user={user || ''} ratings={P.r} start={o => play({ kind: 'prac', len: o.pool.length, ...o })} />)
-  if (scr.k === 'ranked') return wrap(<Suspense fallback={<div className="mu">Loading…</div>}><Ranked exit={() => setScr({ k: 'play' })} /></Suspense>)
-  if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} />)
+  if (scr.k === 'play') return wrap(<PlaySetup P={P} mutate={mutate} start={(len, series) => play({ kind: 'bot', len: len || undefined, series })} custom={() => setScr({ k: 'setup' })} />)
+  if (scr.k === 'teams') return wrap(<Suspense fallback={<div className="mu">Loading…</div>}><Teams user={user || ''} ratings={P.r} start={o => play({ kind: 'prac', len: o.pool.length, ...o })} openRoom={code => openTeam(code)} roomCode={roomCode || ''} signIn={() => setScr({ k: 'acct' })} /></Suspense>)
+  if (scr.k === 'ranked') return wrap(<Suspense fallback={<div className="mu">Loading…</div>}>{user ? <Ranked practice={(s, tp) => play({ kind: 'prac', fix: s as Sub, tp: tp || undefined, len: 10 })} /> : <div className="card"><h2>Ranked</h2><p>Ranked sets are run and saved by the server, so you need to be signed in.</p><button className="p" onClick={() => setScr({ k: 'acct' })}>Sign in</button></div>}</Suspense>)
+  if (scr.k === 'upload') return wrap(<Upload exit={home} mutate={mutate} openRoom={code => openTeam(code)} />)
   if (scr.k === 'db') return wrap(<Database play={play} exit={home} />)
   if (scr.k === 'setup') return wrap(<PracticeSetup play={play} exit={home} />)
   if (scr.k === 'team') return wrap(null)
@@ -154,7 +154,7 @@ export default function App() {
   if (scr.k === 'friends') return wrap(<Friends watch={(f: Friend) => f.doing?.kind === 'room' ? openTeam(f.doing.code) : setScr({ k: 'watch', user: f.name })} soc={soc} reload={() => social().then(setSoc).catch(() => {})} exit={home} join={code => openTeam(code)} room={roomCode || ''} accept={acceptInvite} />)
   const skipPlace = (l: string[]) => mutate(c => { for (const x of l) if (!c.diag[x]) { c.diag[x] = true; c.r[x] = c.r[x] ?? 5; c.n[x] = c.n[x] || 0; c.confidence ||= {}; c.confidence[x] = 0 } })
   return wrap(<Today P={P} user={user || ''} can={can} mutate={mutate} skip={skipPlace} place={(s, n) => play({ kind: 'place', fix: s, len: n })} drill={(s, tp) => play({ kind: 'prac', fix: s, tp, len: 10 })} start={o => play({ kind: 'prac', len: o.pool.length, ...o })} progress={() => setScr({ k: 'progress' })} nav={k => k === 'team' ? openTeam() : setScr({ k })}
-    extra={<>{user && API && <AssignedCard ratings={P.r} start={o => play({ kind: 'prac', len: o.pool.length, ...o })} open={() => setScr({ k: 'captain' })} />}{soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}</>} />)
+    extra={<>{soc && soc.invites.length > 0 && <div className="card">{soc.invites.map(i => <div className="row" key={i.id} style={{ margin: '4px 0' }}><span><b>@{i.frm}</b> {i.kind === 'duel' ? 'challenges you to a 1v1' : <>invited you to team game <b>{i.room}</b></>}</span><button className="p" onClick={() => acceptInvite(i)}>{i.kind === 'duel' ? 'Accept' : 'Join'}</button><button onClick={() => { dismissInvite(i.id).then(() => social().then(setSoc)) }}>Dismiss</button></div>)}</div>}</>} />)
 }
 
 /** Live seconds-remaining counter. */
@@ -285,7 +285,7 @@ function Profile_({ P, exit, user, mutate }: { P: Profile; exit: () => void; use
 // the moderator pages are only downloaded by moderators who open them
 const Ranked = lazy(() => import('./ranked').then(m => ({ default: m.Ranked })))
 const ModTools = lazy(() => import('./modpages').then(m => ({ default: m.ModTools })))
-function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) => void) => void }) {
+function Upload({ exit, mutate, openRoom }: { exit: () => void; mutate: (f: (P: Profile) => void) => void; openRoom: (code: string) => void }) {
   const user = accGet(), [ok, setOk] = useState(API ? isModAccount() : isMod())
   useEffect(() => {
     if (API ? isModAccount() : isMod()) { if (API) setMod(true); return }
@@ -295,7 +295,7 @@ function Upload({ exit, mutate }: { exit: () => void; mutate: (f: (P: Profile) =
     // No server (local-only use): these tools change only this browser's own data, so a code word in the page protected nothing.
     confirmBox('Moderator tools', 'No server is connected, so these tools change only the data saved in this browser. Open them?', 'Open').then(y => { if (y) { setMod(true); setOk(true) } else exit() })
   }, [])
-  return ok ? <Suspense fallback={<div className="card mu">Opening moderator tools…</div>}><ModTools exit={exit} mutate={mutate} /></Suspense> : null
+  return ok ? <Suspense fallback={<div className="card mu">Opening moderator tools…</div>}><ModTools exit={exit} mutate={mutate} openRoom={openRoom} /></Suspense> : null
 }
 
 function Account({ exit, done }: { exit: () => void; done: (name: string) => Promise<void> }) {

@@ -25,7 +25,7 @@ import { autoFixReports } from './autofix'
 import { addToReview } from './home'
 import { matchAwards } from './awards'
 import { askText, confirmBox, toast } from './dialog'
-import { exApi, saveNow, invite, loadMods, sendReport, social, useUser, type Friend } from './account'
+import { exApi, saveNow, invite, loadMods, sendReport, sessionToken, social, takeScrim, useUser, type Friend } from './account'
 import { KindBanner, ModBadge } from './badge'
 import { GraphPanel, ScoreByQ } from './graphs'
 import { Hex } from './hex'
@@ -259,6 +259,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
       else if (m.t === 'bres') setBres({ ...m, ch: pvRef.current?.q?.choices || null, qn: R.current.S?.qn })
       else if (m.t === 'ex') { setEx(m.text); if (typeof m.qn === 'number' && m.text) { exRef.current[m.qn] = m.text; const r = recQ.current[m.qn]; if (r && r.ex !== m.text) { r.ex = m.text; saveRec() } } }
       else if (m.t === 'err') { setErr(m.text); setTimeout(() => setErr(c => c === m.text ? '' : c), 7000) }
+      else if (m.t === 'authed') { const sc = takeScrim(code); if (sc) send({ t: 'scrim', ...sc }) }
       else if (m.t === 'need') { for (const k of m.used || []) used.current.add(k); hostNeed(m.rules, m.replace, m.sub) }
       else if (m.t === 'pong') setPing(Math.round(performance.now() - m.c))
       else if (m.t === 'logs') { logRef.current = m.list || []; setQlog(logRef.current); const have = new Set(logRef.current.map((x: any) => x.qn)); if (Object.keys(applied.current).some(k => !have.has(+k))) { applied.current = {}; recQ.current = {}; qdRef.current = {}; setQd({}); gameRef.current = null; gidRef.current = 0; remember() } } // a different game from the one remembered: start clean
@@ -279,7 +280,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
     const connect = () => {
       const w = new WebSocket(`${BASE}/room/${code}?c=${encodeURIComponent(getCode() || '')}&n=${encodeURIComponent(name)}&k=${clientKey()}${duel ? '&d=' + duel : ''}`); ws.current = w
       w.onmessage = onMsg
-      w.onopen = () => { tries = 0; setErr(e => e.startsWith('Reconnecting') ? '' : e) }
+      w.onopen = () => { tries = 0; setErr(e => e.startsWith('Reconnecting') ? '' : e); const tk_ = sessionToken(); if (tk_) send({ t: 'auth', tok: tk_ }) }
       w.onclose = () => { if (dead || ws.current !== w) return; if (tries < 10) { tries++; setErr(`Reconnecting… (attempt ${tries})`); retry = setTimeout(connect, Math.min(500 * tries, 4000)) } else setErr('Couldn’t connect or the connection dropped. Check the password and that this site is allowed in wrangler.toml.') }
     }
     connect()
@@ -481,6 +482,7 @@ function Room({ restore, code, name, bots, duel, getP, mutate, exit, hidden = fa
             : <div className="mu">{S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm (set by the host).</div>}
           {(isHost || isCap) && <label><span>New bot level</span><LevelSelect label="Level for bots you add" v={botLevel} on={setLv} /></label>}
           <div className="mu">Question rules and timing are under <button className="link" onClick={() => goPage('rules')}>Rules</button>; {direct ? 'you set them while both captains are bots' : 'captains agree changes'}.</div>{botTools}</div>}
+        {S.phase === 'lobby' && S.scrim && <div className="card" role="status"><b>{S.scrim.test ? 'Test match' : 'Team match'} against {S.scrim.name}</b><div className="mu">{S.scrim.waiting.length ? `Waiting for ${S.scrim.waiting.map((n: string) => '@' + n).join(', ')}. Teammates join from the card in your team chat.` : 'Everyone is in.'}{S.scrim.test ? ' Test matches are not saved.' : ' Listed under AI matches in your team’s stats.'}</div></div>}
         {S.phase === 'lobby' && <div className="card oready">{(['A', 'B'] as const).map(T => <div key={T} className="olist"><span>{NM[T]} captain</span><span className={'obadge ' + (S.req.start.includes(T) ? 'ok' : '')}>{!pl.some(p => p.seat === T + '-C') ? 'NEEDED' : pl.some(p => p.seat === T + '-C' && p.bot) ? 'BOT' : S.req.start.includes(T) ? 'READY' : 'NOT READY'}</span></div>)}
           {botCaps ? (isHost ? <button className="p" onClick={() => send({ t: 'start' })}>Start game</button> : <div className="mu">Both captains are bots: waiting for the host{hostName ? `, ${hostName},` : ''} to start.</div>)
             : isCap ? <button className="p" onClick={() => send({ t: 'start' })}>{S.req.start.includes(mt) ? 'Cancel ready' : 'Ready to start'} <Kbd k={kn('ready')} /></button> : <div className="mu">{seat ? 'Waiting for the captains…' : 'Sit down in a seat to play.'}</div>}</div>}
@@ -578,7 +580,7 @@ function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, 
   const by = new Map<string, { name: string; team: string; seat?: string; rs: R[] }>()
   for (const e of log) {
     if (!(e.dr || e.ai) || typeof e.d !== 'number') continue // questions without a difficulty can't be rated
-    for (const x of e.ev) { if (!x.pid || x.ch === 'voided') continue; const o = by.get(x.pid) || { name: x.name, team: x.team, rs: [] as R[] }; o.name = x.name; o.team = x.team; o.seat = x.seat || o.seat; o.rs.push({ sub: e.sub, d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }); by.set(x.pid, o) }
+    for (const x of e.ev) { if (!x.pid || x.ch === 'voided') continue; const o = by.get(x.pid) || { name: x.name, team: x.team, seat: x.seat, rs: [] as R[] }; o.name = x.name; o.team = x.team; o.seat = x.seat || o.seat; o.rs.push({ sub: e.sub, d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf), s: x.ok ? 1 : 0 }); by.set(x.pid, o) }
   }
   for (const p of S.players || []) if (p.seat) { const o = by.get(p.id); if (o) o.seat = p.seat; else if (!p.bench) by.set(p.id, { name: p.name, team: p.seat[0], seat: p.seat, rs: [] }) }
   const subs = ALL_SUBJECTS.map(x => x[0] as string)

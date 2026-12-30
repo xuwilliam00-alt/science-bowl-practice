@@ -1,7 +1,7 @@
 import { answerSecs } from '../src/answertime'
 import { gradeList, LIST_RULE, bonusChoices, loose, mcGrade, qkey, quickGrade, readText, readTimes } from '../src/read'
 import { gemini } from './gemini'
-import { bonusOdds, botGuess, botKnows, earliestIndex, planBot, topicEdge, type BotPlan } from '../src/botsim'
+import { bonusOdds, botGuess, botKnows, earliestIndex, planBot, topicEdge, type BotPlan, type BotStyle } from '../src/botsim'
 import { botLvl, botRatings, subWeights, ruleSubs, cleanRules, cleanTiming, DEFAULT_RULES, DEFAULT_TIMING, GAP_STOP_MS, OT_MS, gapStops, periodLabel, periodName, rulesText, sameRules, sameTiming, timingText, type Rules, type Timing } from '../src/rules'
 type T = 'A' | 'B'
 const BOT_NAMES = ['Ada', 'Boyle', 'Curie', 'Darwin', 'Euler', 'Faraday', 'Gauss', 'Hopper', 'Ibn Sina', 'Joule', 'Kepler', 'Lovelace', 'Mendel', 'Noether', 'Pascal', 'Raman', 'Sagan', 'Tesla', 'Volta', 'Wu']
@@ -37,7 +37,7 @@ const TRASH = {
 const REPLY = { gg: ['gg!', 'gg, well played'], hi: ['hey 👋', 'hi!', 'yo'], luck: ['you too!', 'good luck, you’ll need it 😄'], rival: ['bring it on 😄', 'talk is cheap, buzz faster', 'we’ll see 👀', 'sure, sure'], careful: ['ok, i’ll wait for more clues', 'got it, no wild buzzes from me… mostly'], question: ['ask me when the bonus comes', 'no question in play yet', 'i’ll tell you when there’s something to answer'], thanks: ['anytime!', 'np 👍', '🙌'], listening: ['listening… i’ll buzz if i know it', 'can’t confer on a toss-up 🤐', 'on it, waiting for the clue'], soon: ['let’s hear the bonus first'], mate: ['on it', 'sounds good', 'ok 👍', 'got you'] }
 const RUN = ['read', 'win', 'ans', 'bgap', 'bonus']
 const cl = (v: any, a: number, b: number) => Math.min(b, Math.max(a, Math.round(+v || a)))
-interface Pl { id: string; name: string; seat: string | null; ws: any; elo: number | null; sr?: Record<string, number>; bot?: { level: number; main?: string[]; sr?: Record<string, number> }; bench?: boolean }
+interface Pl { id: string; name: string; seat: string | null; ws: any; elo: number | null; sr?: Record<string, number>; bot?: { level: number; main?: string[]; sr?: Record<string, number>; style?: BotStyle; chat?: 'off' | 'quiet' | 'chatty' }; bench?: boolean }
 /** A change to the computer players. Anything but a new name waits for every other human captain to agree. */
 type BotChange = { op: 'add' | 'remove' | 'set' | 'bench'; seats: string[]; level?: number; main?: string[]; name?: string; on?: boolean }
 /** How long the person who made the room can be away before someone else becomes host. */
@@ -61,7 +61,69 @@ export class Room {
   ownerGone = 0; feed = '' // host = who made the room; feed = whose browser supplies questions and explanations (the host while connected)
   botReq: { id: number; by: string; byName: string; ch: BotChange; ok: Set<string>; text: string; until: number } | null = null; reqN = 0
   botTalk = true; queue: { at: number; id: string; scope: 'main' | 'team'; text: string; ping?: boolean }[] = []; talked: Record<string, number> = {}; bsug: Record<string, { ok: boolean; k: string; idk?: boolean }> = {}
+  // ---- team matches (worker/teams.ts) ----
+  accOf: Record<string, string> = {}; sat: Record<string, T> = {}; saidRight = new Set<number>()
+  scrim: { id: number; name: string; test: boolean } | null = null; reserved: Record<string, string> = {} // account name -> seat held for them
   constructor(public state: any, public env: any) {}
+  async team_(path: string, body: unknown): Promise<any> {
+    const r = await this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('main')).fetch(new Request('https://do/api/internal/team-' + path, { method: 'POST', body: JSON.stringify(body) })), j: any = await r.json()
+    if (!r.ok) throw new Error(j?.error || 'Server error')
+    return j
+  }
+  /** The browser proves who it is, so a finished match can be saved to the right team. A typed room name alone never counts. */
+  async auth(p: Pl, tok: string) {
+    if (!tok || !this.env.ACCOUNTS) return
+    try {
+      const j = await this.team_('room-auth', { auth: 'Bearer ' + tok }); if (this.pl.get(p.id) !== p) return
+      for (const [id, n] of Object.entries(this.accOf)) if (n === j.name && id !== p.id && this.pl.has(id)) return // one seat per account
+      this.accOf[p.id] = j.name; this.seatReserved(p); this.send(p, { t: 'authed', name: j.name })
+    } catch { /* not signed in: the game plays on, the match just isn't counted for them */ }
+  }
+  seatReserved(p: Pl) {
+    const seat = this.reserved[this.accOf[p.id]]; if (!seat || p.seat === seat) return
+    if ([...this.pl.values()].some(x => x !== p && x.seat === seat)) return
+    if (this.phase !== 'lobby' && p.seat) return
+    p.seat = seat; this.req.start.clear(); this.dirty = true; this.sys(`${p.name} took seat ${seat.replace('-C', '-Captain')}.`)
+  }
+  waitingFor() { const here = new Set([...this.pl.values()].map(x => x.seat)); return Object.entries(this.reserved).filter(([, seat]) => !here.has(seat)).map(([n]) => n) }
+  /** Sets the room up as a match against a moderator-built AI team. */
+  async setScrim(p: Pl, m: any) {
+    const ok = () => this.phase === 'lobby' && p.id === this.host && !this.scrim
+    if (!ok() || !this.accOf[p.id]) return
+    let j: any; try { j = await this.team_('scrim', { user: this.accOf[p.id], id: m.id, four: m.four, test: !!m.test }) } catch (e: any) { return this.send(p, { t: 'err', text: String(e?.message || e) }) }
+    if (!ok()) return
+    const test = !!m.test, t = j.team
+    this.scrim = { id: t.id, name: t.name, test }
+    for (const b of this.bots()) this.pl.delete(b.id)
+    for (const x of this.pl.values()) x.seat = null
+    this.cfg = { ...this.cfg, sizeA: test ? 1 : 4, sizeB: 4 }
+    this.names = { A: j.squad.toLowerCase() === t.name.toLowerCase() ? j.squad.slice(0, 20) + ' (us)' : j.squad.slice(0, 24), B: t.name.slice(0, 24) }
+    t.players.slice(0, 4).forEach((x: any, i: number) => this.addBot(i ? 'B-' + i : 'B-C', x.level, x.main, x.name, { style: t.buzz, chat: t.chat }))
+    const four: string[] = j.four, lead = four.includes(j.captain) ? j.captain : four[0]
+    this.reserved = {}; let i = 1
+    for (const n of four) this.reserved[n] = n === lead ? 'A-C' : 'A-' + i++
+    for (const x of this.humans()) this.seatReserved(x)
+    this.req.start.clear(); this.dirty = true
+  }
+  /** Saves a finished game for any team with two or more members on a side. */
+  record() {
+    if (!this.env.ACCOUNTS || this.scrim?.test) return
+    // only a signed-in account is recorded under a bare username; everyone else is labelled, so a typed or bot name can't stand in for a teammate
+    const at = (id: string) => { if (this.accOf[id]) return this.accOf[id]; const n = this.pl.get(id)?.name || this.satName[id] || this.name(id); return id.startsWith('bot') ? (n.startsWith('🤖') ? n : `${n} (bot)`) : `${n} (guest)` }
+    const players = { A: [] as string[], B: [] as string[] }, human = { A: false, B: false }
+    for (const [id, t] of Object.entries(this.sat)) { const n = at(id); if (!players[t].includes(n)) players[t].push(n); if (!id.startsWith('bot')) human[t] = true }
+    const qs = this.qlog.filter(e => !e.void && e.q).map((e, i) => {
+      const ev = e.ev.filter((x: any) => x.ch !== 'voided'), bn = ev.filter((x: any) => x.kind === 'bn').pop(), lost = this.tmo_[e.qn]
+      return { n: i + 1, half: e.per, sub: e.q.sub, topic: e.q.topic || '', inn: e.in.map(at), before: [e.score.A - e.tuD.A - e.bnD.A, e.score.B - e.tuD.B - e.bnD.B],
+        ev: ev.filter((x: any) => x.kind === 'tu').map((x: any) => ({ s: x.team, who: at(x.pid), ok: !!x.ok, neg: !!x.neg, intr: !!x.intr, at: x.intr ? Math.min(1, Math.round(x.early * 100) / 100) : 1 })),
+        bonus: bn ? { s: bn.team, ok: !!bn.ok, said: !bn.ok && this.saidRight.has(e.qn) } : lost ? { s: lost, ok: false, said: this.saidRight.has(e.qn) } : null,
+        tu: String(e.q.tu).slice(0, 700), ans: String(e.q.choices ? `${e.q.ans}) ${e.q.choices[e.q.ans]}` : e.q.ans).slice(0, 200), bn: e.bto || bn ? String(e.q.bn || '').slice(0, 700) : '', ba: e.bto || bn ? String(e.q.ba || '').slice(0, 200) : '' }
+    })
+    if (qs.length < 4) return
+    const rec = { ts: Date.now(), aiId: this.scrim?.id ?? null, names: { ...this.names }, score: { ...this.score }, players, human, np: this.cfg.np, qs }
+    void this.team_('match', { rec }).then(j => { if (j.saved) this.sys('Match saved to your team’s stats.') }).catch(() => this.sys('This match could not be saved to team stats.'))
+  }
+  satName: Record<string, string> = {}; tmo_: Record<number, T> = {}
 
   async fetch(req: Request): Promise<Response> {
     if (req.headers.get('upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 })
@@ -114,7 +176,7 @@ export class Room {
     if (this.botReq?.by === p.id) this.botReq = null
     this.pickFeed()
     this.req.start.clear()
-    if (!this.humans().length) { this.queue = []; this.botReq = null; for (const b of this.bots()) this.pl.delete(b.id); clearInterval(this.iv); this.iv = null } this.dirty = true
+    if (!this.humans().length) { this.queue = []; this.botReq = null; for (const b of this.bots()) if (!this.scrim || this.phase !== 'lobby') this.pl.delete(b.id); if (this.phase !== 'lobby') { this.scrim = null; this.reserved = {} } clearInterval(this.iv); this.iv = null } this.dirty = true
   }
   claim(id: string) { this.host = id; this.ownerGone = 0 }
   pickFeed() { const f = this.pl.has(this.host) ? this.host : this.humans()[0]?.id || ''; if (f !== this.feed) { this.feed = f; if (f && this.st === 'load') this.need() } }
@@ -147,6 +209,7 @@ export class Room {
   bnSeen = false // the bonus of the current question was read out (even if it then ended with no answer)
   pub(e: any) { const q = e.q; return { kb: this.kb[e.qn]?.map(({ k, name, at, f }) => ({ k, name, at, f })), ex: this.exMap[e.qn] || undefined, qn: e.qn, per: e.per, clk: e.clk, clk0: e.clk0, sub: q.sub, topic: q.topic, ai: !!q.ai, dr: !!q.dr, d: q.d, bd: q.bd, tu: q.tu, choices: q.choices || null, ans: q.ans, bn: q.bn || null, bc: bonusChoices(q), ba: q.ba ?? null, won: e.won, msg: e.msg, bto: !!e.bto, score: e.score, tuD: e.tuD, bnD: e.bnD, ei: e.ei, nw: e.nw, nq: e.nqw, ev: e.ev.map((x: any) => ({ id: x.id, kind: x.kind, team: x.team, name: x.name, seat: x.seat, pid: x.pid, k: x.k, ok: x.ok, neg: x.neg, ch: x.ch || null, intr: x.intr, early: x.early, wf: x.wf, wi: x.wi, rel: x.rel })) } }
   logQ(msg: string) {
+    { const x = this.tmo.find(y => y.kind === 'bn'); if (x?.team) this.tmo_[this.qn] = x.team }
     const rec = { clk0: this.clk0, qn: this.qn, per: this.half, clk: this.clock, q: this.q, ei: this.ei, nw: this.nw, nqw: this.nqw, won: this.won, msg, ev: this.ev, tuD: this.tuD, bnD: this.bnD, bto: this.tmo.some(x => x.kind === 'bn'), score: { ...this.score }, in: this.whoIn(), void: this.qVoid }
     const i = this.qlog.findIndex(x => x.qn === this.qn); if (i >= 0) this.qlog[i] = rec; else this.qlog.push(rec)
     this.all({ t: 'log', e: this.pub(rec) })
@@ -181,9 +244,14 @@ export class Room {
     const boss = host && !this.humanCaps().length // with only bot captains, the host stands in for them
     switch (m.t) {
       case 'ping': return this.send(p, { t: 'pong', c: m.c })
+      case 'auth': void this.auth(p, String(m.tok || '')); return
+      case 'scrim': void this.setScrim(p, m); return
       case 'seat': {
         const [tm, r] = String(m.seat).split('-'); if ((tm !== 'A' && tm !== 'B') || !/^[C1-4]$/.test(r)) return
         if ((r === 'C' ? 0 : +r) >= this.size(tm as T) || [...this.pl.values()].some(x => x.seat === m.seat)) return
+        const held = Object.entries(this.reserved).find(([, seat]) => seat === m.seat)?.[0]
+        if (held && this.accOf[p.id] !== held) return this.send(p, { t: 'err', text: `That seat is held for @${held}.` })
+        if (this.scrim && !this.scrim.test && tm === 'B') return this.send(p, { t: 'err', text: 'That side belongs to the AI team.' })
         p.seat = m.seat; this.req.start.clear(); this.dirty = true; return
       }
       case 'up': p.seat = null; this.req.start.clear(); this.dirty = true; return
@@ -218,7 +286,7 @@ export class Room {
       case 'bottalk': if (host) { this.botTalk = !!m.on; if (!this.botTalk) this.queue = []; this.sys(`Bot chat is ${this.botTalk ? 'on' : 'off'}.`); this.dirty = true } return
       case 'cfg': {
         if (!host || this.phase !== 'lobby') return; const c = m.cfg || {}
-        this.cfg = { sizeA: cl(c.sizeA, 1, 5), sizeB: cl(c.sizeB, 1, 5), perMin: cl(c.perMin, 1, 30), np: cl(c.np, 2, 6), wpm: cl(c.wpm, 80, 320) }
+        this.cfg = { sizeA: cl(c.sizeA, 1, 5), sizeB: this.scrim ? this.cfg.sizeB : cl(c.sizeB, 1, 5), perMin: cl(c.perMin, 1, 30), np: cl(c.np, 2, 6), wpm: cl(c.wpm, 80, 320) }
         for (const x of [...this.pl.values()]) if (x.seat && (x.seat[2] === 'C' ? 0 : +x.seat[2]) >= this.size(x.seat[0] as T)) { if (x.bot) this.pl.delete(x.id); else x.seat = null }
         this.req.start.clear(); this.dirty = true; return
       }
@@ -345,9 +413,17 @@ export class Room {
         const text = String(m.text || '').slice(0, 300).trim(); if (!text) return
         const scope = m.scope === 'team' ? 'team' : 'main', out = { t: 'chat', scope, from: p.name, seat: p.seat, team: t, text }
         if (scope === 'team') { if (t) this.all(out, x => this.team(x) === t) } else this.all(out)
+        if (scope === 'team' && this.st === 'bonus' && t === this.won && !isCap && this.saysRight(text)) this.saidRight.add(this.qn)
         this.botReply(p, scope, text)
       }
     }
+  }
+  /** Did this chat line contain the bonus answer? Used to show the captain points that were there to take. */
+  saysRight(text: string) {
+    const q = this.q; if (!q?.bn) return false
+    const bc = bonusChoices(q), low = text.toLowerCase(), has = (a: string) => { const x = plain(a).toLowerCase().trim(); return x.length > 1 && new RegExp('(^|[^a-z0-9])' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])').test(low) }
+    if (bc) return low.trim().replace(/[).!?]+$/, '') === String(q.ba).toLowerCase() || has(String(bc[q.ba] ?? ''))
+    return [q.ba, ...(q.bx || [])].map(String).some(has)
   }
   halt() { this.paused = true; this.pauseAt = Date.now(); this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st); this.req.pause.clear(); this.dirty = true }
   unhalt() { const d = Date.now() - this.pauseAt; this.ts += d; this.readEnd += d; this.dl += d; this.paused = false; this.req.resume.clear(); this.sys('Game unpaused.'); this.dirty = true }
@@ -362,6 +438,7 @@ export class Room {
   }
   /** Makes the change now, or holds it until every other human captain has agreed. A new name, or a captain benching their own teammate, needs no one. */
   askBots(p: Pl, ch: BotChange, own = false) {
+    if (this.scrim && !this.scrim.test && ch.seats.some(x => x[0] === 'B')) return this.send(p, { t: 'err', text: 'The AI team was built by a moderator and can’t be changed here.' })
     const nameOnly = ch.op === 'set' && ch.level == null && !ch.main
     if (nameOnly || own || !this.humanCaps().some(c => c.id !== p.id)) return this.doBots(ch, p)
     if (this.botReq && this.botReq.by !== p.id) return this.send(p, { t: 'err', text: 'Another bot change is waiting for approval.' })
@@ -390,7 +467,7 @@ export class Room {
         const level = ch.level == null ? b.bot.level : Math.round(Math.min(10, Math.max(1, +ch.level || 5)) * 2) / 2
         const main = ch.main ? ch.main.map(String).filter(x => SUBS.includes(x)).slice(0, 2) : b.bot.main || []
         if (level === b.bot.level && main.join() === (b.bot.main || []).join()) continue
-        b.bot = { level, main, sr: botRatings(level, main) }; b.elo = level; if (!many) this.sys(`${b.name} is now level ${level.toFixed(1)}${main.length ? ', best at ' + main.join(' and ') : ''}.`)
+        b.bot = { ...b.bot, level, main, sr: botRatings(level, main) }; b.elo = level; if (!many) this.sys(`${b.name} is now level ${level.toFixed(1)}${main.length ? ', best at ' + main.join(' and ') : ''}.`)
       }
     }
     if (this.phase === 'lobby') this.req.start.clear()
@@ -401,7 +478,7 @@ export class Room {
   humansOn(T: T) { return this.humans().some(h => this.team(h) === T) }
   /** Puts a line in a bot's mouth after a delay; a bot never floods the chat. */
   say(b: Pl, scope: 'main' | 'team', text: string, delay = 900, gap = 4000, ping = false) {
-    if (!this.botTalk || (!ping && this.queue.length > 12)) return // a reply to a ping is never dropped
+    if (!this.botTalk || (!ping && this.queue.length > 12) || b.bot?.chat === 'off' || (!ping && b.bot?.chat === 'quiet' && Math.random() < .65)) return // a reply to a ping is never dropped
     const at = Date.now() + delay; if (gap && at - (this.talked[b.id] || 0) < gap) return
     this.talked[b.id] = at; this.queue.push({ at, id: b.id, scope, text, ping })
   }
@@ -517,11 +594,11 @@ export class Room {
     return say(/\b(hi|hey|hello|yo)\b/.test(low) ? pick(REPLY.hi) : pick(REPLY.mate))
   }
   openSeats(teams: T[]) { const taken = new Set([...this.pl.values()].map(x => x.seat)); return teams.flatMap(t => Array.from({ length: this.size(t) }, (_, i) => `${t}-${i || 'C'}`)).filter(x => !taken.has(x)) }
-  addBot(seat: string, lv: any, mains: any, name?: any) {
+  addBot(seat: string, lv: any, mains: any, name?: any, how: { style?: BotStyle; chat?: 'off' | 'quiet' | 'chatty' } = {}) {
     const level = Math.round(Math.min(10, Math.max(1, +lv || 5)) * 2) / 2, id = 'bot' + crypto.randomUUID().slice(0, 5), main = (Array.isArray(mains) ? mains : []).map(String).filter((x: string) => ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy'].includes(x)).slice(0, 2)
     const used = new Set([...this.pl.values()].map(x => x.name.toLowerCase())), pool = BOT_NAMES.map(n => '🤖 ' + n).filter(n => !used.has(n.toLowerCase()))
     let n = botName(name); if (!n || used.has(n.toLowerCase())) n = pool[Math.floor(Math.random() * pool.length)] || `🤖 Bot ${id.slice(3)}`
-    this.pl.set(id, { id, name: n, seat, ws: null, elo: level, bot: { level, main, sr: botRatings(level, main) } }); this.sys(`${n} (level ${level.toFixed(1)}) took seat ${seat.replace('-C', '-Captain')}.`)
+    this.pl.set(id, { id, name: n, seat, ws: null, elo: level, bot: { level, main, sr: botRatings(level, main), ...how } }); this.sys(`${n} (level ${level.toFixed(1)}) took seat ${seat.replace('-C', '-Captain')}.`)
   }
   /** A captain stopped preparing a challenge (closed it, or ran out of time): between questions, leave at least 5 seconds before the next one. */
   releaseHold() { this.chHold = null; this.dirty = true; if (this.st === 'gap' && !this.paused) this.dl = Math.max(this.dl, Date.now() + 5000) }
@@ -529,9 +606,11 @@ export class Room {
   maybeStart(go = false) {
     if (this.phase !== 'lobby' || !this.cap('A') || !this.cap('B')) return
     if (this.cap('A')!.bot && this.cap('B')!.bot && !go) return
+    const missing = this.waitingFor()
+    if (missing.length) { this.req.start.clear(); this.sys(`Waiting for ${missing.map(n => '@' + n).join(', ')} to join.`); return }
     for (const T of ['A', 'B'] as T[]) if (this.cap(T)?.bot) this.req.start.add(T)
     if (this.req.start.size < 2) return
-    this.req.start.clear(); this.clearEnd(); this.gone.clear(); this.ev = []; this.qIn = []; this.phase = 'play'; this.half = 1; this.clock = this.cfg.perMin * 60000; this.score = { A: 0, B: 0 }; this.qn = 0; this.ps = {}; this.bp = { A: 0, B: 0 }; this.chFail = { A: 0, B: 0 }; this.qlog = []; this.kb = {}; this.psnap = []; this.finalQ = 0; this.exMap = {}; this.gid++; this.all({ t: 'logs', list: [] }); this.sys(`Game started. ${periodLabel(this.cfg.np, 1)}!`); this.next()
+    this.req.start.clear(); this.clearEnd(); this.gone.clear(); this.ev = []; this.qIn = []; this.sat = {}; this.satName = {}; this.tmo_ = {}; this.saidRight.clear(); this.phase = 'play'; this.half = 1; this.clock = this.cfg.perMin * 60000; this.score = { A: 0, B: 0 }; this.qn = 0; this.ps = {}; this.bp = { A: 0, B: 0 }; this.chFail = { A: 0, B: 0 }; this.qlog = []; this.kb = {}; this.psnap = []; this.finalQ = 0; this.exMap = {}; this.gid++; this.all({ t: 'logs', list: [] }); this.sys(`Game started. ${periodLabel(this.cfg.np, 1)}!`); this.next()
   }
   askReplace(t: T, kind: 'tu' | 'bonus') {
     this.rq[t] = kind; this.sys(`${this.tn(t)} captain requests a replacement ${kind === 'tu' ? 'toss-up' : 'bonus'}.`)
@@ -545,7 +624,7 @@ export class Room {
   }
   begin() {
     this.clk0 = this.clock // a replacement toss-up puts the period clock back to where it stood when the flawed one began to be read
-    this.qn++; this.qVoid = false; this.qIn = [...this.pl.values()].filter(p => p.seat && !p.bench).map(p => p.id); this.q0 = Date.now(); delete this.kb[this.qn]; this.kbCur = null; this.bnSeen = false; this.bRush = 0; this.botCh.clear(); this.reread = false; this.fmtDone.clear(); this.tried.clear(); this.ev = []; this.tmo = []; this.tuD = { A: 0, B: 0 }; this.bnD = { A: 0, B: 0 }; this.rq = { A: null, B: null }; this.locked = new Set(); this.turn = null; this.buzzer = ''; this.won = null; this.note = ''; this.st = 'read'; this.ts = Date.now(); if (this.paused) this.pauseAt = this.ts // a question that starts while the game is paused must be frozen at its beginning, not at the old pause time (which put it before its own start)
+    this.qn++; this.qVoid = false; this.qIn = [...this.pl.values()].filter(p => p.seat && !p.bench).map(p => p.id); for (const id of this.qIn) { const x = this.pl.get(id)!; this.sat[id] = this.team(x)!; this.satName[id] = x.name } this.q0 = Date.now(); delete this.kb[this.qn]; this.kbCur = null; this.bnSeen = false; this.bRush = 0; this.botCh.clear(); this.reread = false; this.fmtDone.clear(); this.tried.clear(); this.ev = []; this.tmo = []; this.tuD = { A: 0, B: 0 }; this.bnD = { A: 0, B: 0 }; this.rq = { A: null, B: null }; this.locked = new Set(); this.turn = null; this.buzzer = ''; this.won = null; this.note = ''; this.st = 'read'; this.ts = Date.now(); if (this.paused) this.pauseAt = this.ts // a question that starts while the game is paused must be frozen at its beginning, not at the old pause time (which put it before its own start)
     const rx = readText(this.q.tu, this.q.choices); this.nq = rx.nq; this.typed = false; this.bsa = false; this.btyping = false; this.judging = false
     this.rt = readTimes(rx.text, this.cfg.wpm); this.readEnd = this.ts + (this.rt[this.rt.length - 1] || 0) + 300 // the choices are read after the stem, at the same pace
     this.nw = rx.words.length; this.nqw = rx.nq; this.ei = 0; this.botAt = 0
@@ -652,14 +731,14 @@ export class Room {
     this.clearEnd(); this.paused = false; this.req.pause.clear(); this.req.resume.clear(); this.req.proceed.clear(); this.chHold = null; this.decide = null
     const np = this.cfg.np
     if (kind === 'sec') { this.sys(`Both captains agreed to end the ${this.half > np ? 'overtime period' : periodName(np)} early.`); return this.endHalf() }
-    this.st = 'idle'; this.psnap.push({ ...this.score }); this.phase = 'over'; this.dirty = true; this.banter('over', 'A')
+    this.st = 'idle'; this.psnap.push({ ...this.score }); this.phase = 'over'; this.dirty = true; this.banter('over', 'A'); this.record()
     this.sys(`Both captains agreed to end the game early. Game over! ${this.tn('A')} ${this.score.A} – ${this.tn('B')} ${this.score.B}`)
   }
   afterGap() { if (this.endReq) return this.endEarly(this.endReq); if (this.clock <= 0) return this.endHalf(); this.next() }
   endHalf() {
     this.st = 'idle'; this.dirty = true; const np = this.cfg.np, sc = `${this.tn('A')} ${this.score.A} – ${this.tn('B')} ${this.score.B}`; this.psnap.push({ ...this.score })
     if (this.half < np || this.score.A === this.score.B) { if (this.half >= np) this.sys(`Tied ${this.score.A}–${this.score.B}: ${periodLabel(np, this.half + 1)} is next (2:00, the clock stops after every question).`); this.phase = 'break'; this.dl = Date.now() + this.timing.brk * 1000; this.banter('half', 'A'); this.sys(`${periodLabel(np, this.half)} over. ${sc}. ${this.timing.brk >= 60 && this.timing.brk % 60 === 0 ? this.timing.brk / 60 + '-minute' : this.timing.brk + '-second'} break; a captain can end it early.`) }
-    else { this.phase = 'over'; this.sys(`Game over! ${sc}`); this.banter('over', 'A') }
+    else { this.phase = 'over'; this.sys(`Game over! ${sc}`); this.banter('over', 'A'); this.record() }
   }
   startHalf() { this.req.brk.clear(); this.clearEnd(); this.half++; this.chFail = { A: 0, B: 0 }; this.phase = 'play'; this.clock = this.half > this.cfg.np ? OT_MS : this.cfg.perMin * 60000; this.sys(`${periodLabel(this.cfg.np, this.half)}!`); this.next() }
   // ---- challenges & replacements ----
@@ -794,7 +873,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     for (const b of this.bots()) {
       const t = this.team(b); if (!t || b.bench || this.locked.has(t)) continue
       const lvl = botLvl(b.bot!, this.q.sub), pk = botKnows(lvl + topicEdge(b.id, this.q.sub, this.q.topic), d), acc = this.q.choices ? .25 + .75 * pk : pk
-      const pl = this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, { lead: this.score[t] - this.score[other(t)], left: this.tossupsLeft(), live: true, mates: this.active(t).length })
+      const pl = this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, { lead: this.score[t] - this.score[other(t)], left: this.tossupsLeft(), live: true, mates: this.active(t).length, style: b.bot!.style })
       if (pl.mode !== 'none' && !pl.correct && !this.q.choices) void this.aiGuess(pl, this.q.tu, String(this.q.ans), this.q.ax || [])
     }
     this.botDiscipline()
@@ -924,7 +1003,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
   }
   broadcast() {
     const now = Date.now()
-    this.all({ t: 'state', phase: this.phase, half: this.half, np: this.cfg.np, names: this.names, timing: this.timing, tprop: this.tprop, psnap: this.psnap, gid: this.gid, clock: this.clock, run: this.runs(), score: this.score, st: this.st, cfg: this.cfg, host: this.host, feed: this.feed, talk: this.botTalk, botReq: this.botReq ? { id: this.botReq.id, by: this.botReq.by, byName: this.botReq.byName, text: this.botReq.text, need: this.waiting().map(c => c.id), left: Math.max(0, this.botReq.until - now) } : null, pm: this.paused && this.pauseMid, paused: this.paused, note: this.note, qn: this.qn, items: ['gap', 'bgap', 'bonus'].includes(this.st) ? this.ev.filter(e => this.st === 'gap' || e.kind === 'tu').map(e => ({ id: e.id, kind: e.kind, team: e.team, name: e.name, ok: e.ok, ch: e.ch || null, ap: !!e.ap, sub: this.q?.sub })) : [], chFail: this.chFail, reviewing: this.reviewing, sr: this.sr, fmt: [...this.fmtDone], hasBn: !!this.q?.bn && !!this.won && (this.ev.some(x => x.kind === 'bn') || this.tmo.some(x => x.kind === 'bn')), rq: this.rq, repl: !!this.repl, hold: !!this.chHold, holdLeft: this.chHold ? Math.max(0, this.chHold.until - now) : 0, decide: this.decide ? { t: this.decide.t, kind: this.decide.kind, reason: this.decide.reason, left: Math.max(0, this.decide.until - Date.now()) } : null, holdBy: this.chHold?.t || null, ei: this.st === 'gap' || this.st === 'bgap' || this.st === 'bonus' ? this.ei : null, rules: this.rules, prop: this.prop,
+    this.all({ t: 'state', scrim: this.scrim && { name: this.scrim.name, test: this.scrim.test, waiting: this.waitingFor() }, phase: this.phase, half: this.half, np: this.cfg.np, names: this.names, timing: this.timing, tprop: this.tprop, psnap: this.psnap, gid: this.gid, clock: this.clock, run: this.runs(), score: this.score, st: this.st, cfg: this.cfg, host: this.host, feed: this.feed, talk: this.botTalk, botReq: this.botReq ? { id: this.botReq.id, by: this.botReq.by, byName: this.botReq.byName, text: this.botReq.text, need: this.waiting().map(c => c.id), left: Math.max(0, this.botReq.until - now) } : null, pm: this.paused && this.pauseMid, paused: this.paused, note: this.note, qn: this.qn, items: ['gap', 'bgap', 'bonus'].includes(this.st) ? this.ev.filter(e => this.st === 'gap' || e.kind === 'tu').map(e => ({ id: e.id, kind: e.kind, team: e.team, name: e.name, ok: e.ok, ch: e.ch || null, ap: !!e.ap, sub: this.q?.sub })) : [], chFail: this.chFail, reviewing: this.reviewing, sr: this.sr, fmt: [...this.fmtDone], hasBn: !!this.q?.bn && !!this.won && (this.ev.some(x => x.kind === 'bn') || this.tmo.some(x => x.kind === 'bn')), rq: this.rq, repl: !!this.repl, hold: !!this.chHold, holdLeft: this.chHold ? Math.max(0, this.chHold.until - now) : 0, decide: this.decide ? { t: this.decide.t, kind: this.decide.kind, reason: this.decide.reason, left: Math.max(0, this.decide.until - Date.now()) } : null, holdBy: this.chHold?.t || null, ei: this.st === 'gap' || this.st === 'bgap' || this.st === 'bonus' ? this.ei : null, rules: this.rules, prop: this.prop,
       locked: [...this.locked], ps: this.ps, heard: this.heard(), left: this.projLeft(), bp: this.bp, typed: this.typed, as: this.asec, gr: this.st === 'ans' || (this.st === 'bonus' && this.btyping) ? this.gr : 0, bsa: this.bsa, bt: this.btyping, judging: this.judging, rd: this.readEnd && this.ts ? this.readEnd - this.ts : 0, buzzer: this.buzzer, turn: this.turn, won: this.won, intr: this.intr, cut: this.cut, bi: this.bi, el: this.st === 'idle' || !this.ts ? 0 : this.elapsed(), rem: this.dl ? Math.max(0, (this.paused ? this.pauseAt : now) && this.dl - (this.paused ? this.pauseAt : now)) : 0,
       req: { pause: [...this.req.pause], resume: [...this.req.resume], proceed: [...this.req.proceed], start: [...this.req.start], brk: [...this.req.brk], endsec: [...this.req.endsec], endgame: [...this.req.endgame] }, endReq: this.endReq, players: [...this.pl.values()].map(p => ({ id: p.id, name: p.name, seat: p.seat, elo: p.elo, sr: p.bot ? p.bot.sr : p.sr, bot: p.bot ? { level: p.bot.level, main: p.bot.main || [] } : false, bench: !!p.bench })) })
   }

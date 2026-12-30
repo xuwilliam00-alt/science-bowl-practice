@@ -20,6 +20,17 @@ npm run build    # dist/
 - **Updating the Worker:** `cd worker && npx wrangler deploy`. The first deploy after this change runs migration `v2` (adds the accounts store). No new secrets are needed.
 - **Scanning many packets:** in Moderator tools, pick any number of files or a whole folder and scanning starts immediately in the background (files are opened one at a time, so hundreds are fine). The AI request count adapts to rate limits (set the maximum with "Speed"). Packets already scanned are skipped on the next pick; ones that had problems are retried. Keep the tab open until it finishes, then download `bank.json`.
 
+## v10.1: Teams and the Ranked tab
+
+**Redeploy the Worker (`npx wrangler deploy` in `worker/`) as well as the site.** New tables are created on first use.
+
+- **Sidebar:** Team is now **Online**; **Teams** replaces the captain dashboard; **Ranked** is its own tab. Assigned practice sets are removed, including the card on Today. Phones get Today, Play, Teams, Ranked, Progress, More.
+- **Teams** (`src/teams.tsx`, `src/teamstats.ts`, `worker/teams.ts`): captain and up to four teammates, captain hand-over, chat (pinned note, shared questions, ready checks, report and delete), stats, lineup advisor, coach, saved matches with replay.
+- **What gets saved:** a game counts for a team when at least two signed-in members are on the same side and four or more toss-ups are finished. AI matches are listed apart.
+- **AI opponent teams:** Moderator tools > AI teams.
+- **Ranked** (`src/ranked.tsx`, `worker/ranked.ts`): Overview, Ladder, Head-to-head, History, How it works. Ratings are hidden until a set ends. The set format and rating formula are unchanged. To show topics for questions already in the pool, send them to Ranked again from Moderator tools > Publish.
+- **Not included:** the optional team ranked ladder.
+
 ## Energy subject
 Energy is a sixth subject (like Biology, Chemistry and Earth & Space it is visible to moderators; turn it on under Moderator tools > Subjects). It has its own 0-10 rating, placement test, bot rating, filters and statistics. Packet scans put energy-resources questions (fossil fuels, nuclear, solar, wind, batteries, the grid…) there, and the AI can write Energy questions. The old ⚡ energy flag is gone: every question with a difficulty rating counts toward ratings. Re-scan packets to move older Energy-labelled questions out of Math/Physics.
 
@@ -335,7 +346,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Win probability and momentum graphs add a section for each overtime as it starts, sized by its 2:00 length, and overtime play now moves the lines.
 - Guest codes are set in hours and minutes (1 minute to 24 hours); the guest's time-left indicator counts down to the millisecond.
 
-## v100
+## v10
 - New sidebar layout and Today screen: rating cards with a confidence meter, main subjects (recommendations only cover these), "By subject" graph as the eighth card.
 - Ratings keep three decimals. The overall rating formula is unchanged.
 - Match setup: length, opponent level and style, subjects. Recap lists missed questions.
@@ -345,7 +356,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 
 **Redeploy the Worker** (`cd worker && npx wrangler deploy`) for report upholding to work.
 
-## Also in v100
+## Also in v10
 - **Bots** have their own strong and weak topics, play the score and clock, and never repeat a choice the other side just missed.
 - **Training:** Today's set, spaced review of missed questions (1, 3 and 10 days), interrupt drill, math sprint, "why you miss" and a topic map under Progress, best-of-3 series.
 - **Behavior changes:** ending a match while holding the buzzer, or after the question was fully read, counts as a miss; moderator tools are also reachable from Settings.
@@ -353,7 +364,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - **Answers:** editor notes and writer tags are removed when questions load; offline grading handles plurals, number words and small typos (`npx tsx tests/answers.test.ts`).
 - **Team server:** `worker/` changed, so redeploy it (`cd worker && npx wrangler deploy`).
 
-## v100: room controls, chatty bots, ranked play
+## v10: room controls, chatty bots, ranked play
 - **Ranked play** (Play > Open ranked play): the server picks, reads, times and grades 12 toss-ups. A moderator must first fill the pool (Moderator tools > Publish). Code: `worker/ranked.ts`, `worker/rating.ts`, `src/ranked.tsx`, `tests/ranked.test.ts`.
 - **One host**, the person who created the room. All-bot lobbies wait for the host to press Start game. The host can edit bots between games and during play; other human captains approve changes (renaming needs none). Captains can bench their own bot teammates.
 - **Toss-ups only** option, end-of-match awards (`src/awards.ts`: three main titles plus up to ten more, one extra per player), bot team chat and main chat, chat pings, more varied bot answers.
@@ -468,7 +479,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Win probability and momentum graphs add a section for each overtime as it starts, sized by its 2:00 length, and overtime play now moves the lines.
 - Guest codes are set in hours and minutes (1 minute to 24 hours); the guest's time-left indicator counts down to the millisecond.
 
-## v100
+## v10
 - New sidebar layout and Today screen: rating cards with a confidence meter, main subjects (recommendations only cover these), "By subject" graph as the eighth card.
 - Ratings keep three decimals. The overall rating formula is unchanged.
 - Match setup: length, opponent level and style, subjects. Recap lists missed questions.
@@ -478,7 +489,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 
 **Redeploy the Worker** (`cd worker && npx wrangler deploy`) for report upholding to work.
 
-## Also in v100
+## Also in v10
 - **Bots** have their own strong and weak topics, play the score and clock, and never repeat a choice the other side just missed.
 - **Training:** Today's set, spaced review of missed questions (1, 3 and 10 days), interrupt drill, math sprint, "why you miss" and a topic map under Progress, best-of-3 series.
 - **Behavior changes:** ending a match while holding the buzzer, or after the question was fully read, counts as a miss; moderator tools are also reachable from Settings.
@@ -486,14 +497,14 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - **Answers:** editor notes and writer tags are removed when questions load; offline grading handles plurals, number words and small typos (`npx tsx tests/answers.test.ts`).
 - **Team server:** `worker/` changed, so redeploy it (`cd worker && npx wrangler deploy`).
 
-## v100: room controls, chatty bots, ranked play
+## v10: room controls, chatty bots, ranked play
 - **Ranked play** (Play > Open ranked play): the server picks, reads, times and grades 12 toss-ups. A moderator must first fill the pool (Moderator tools > Publish). Code: `worker/ranked.ts`, `worker/rating.ts`, `src/ranked.tsx`, `tests/ranked.test.ts`.
 - **One host**, the person who created the room. All-bot lobbies wait for the host to press Start game. The host can edit bots between games and during play; other human captains approve changes (renaming needs none). Captains can bench their own bot teammates.
 - **Toss-ups only** option, end-of-match awards (`src/awards.ts`: three main titles plus up to ten more, one extra per player), bot team chat and main chat, chat pings, more varied bot answers.
 - Performance table: overall ratings to 3 decimals, subject ratings to 2, estimates (italic) to 1.
 - Video options are remembered and the chosen ones are marked.
 - **Redeploy the Worker** (`cd worker && npx wrangler deploy`): `room.ts`, `accounts.ts` and the new ranked files changed.
-## v100: net points, bots, analysis and the captain dashboard
+## v10: net points, bots, analysis and the captain dashboard
 - **Net points.** A neg is −4 to the player who buzzed (the other team still gets +4). The online scoreboard shows Net pts, P6 and PROJ (`src/pace.ts`): P6 = net points ÷ toss-ups the player was in for × 6; PROJ = net points + points per toss-up × toss-ups left, shown from the third toss-up.
 - **Bots** answer bonuses from their own level against the bonus difficulty (they may not know, disagree, or back a teammate), and every pinged bot replies.
 - **Analysis** (`src/analysis.ts`, `src/advice.tsx`): figures are worked out in code and shown with a likely cause and a drill, with or without AI. The AI version is told to use only those figures.
@@ -838,7 +849,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - Win probability and momentum graphs add a section for each overtime as it starts, sized by its 2:00 length, and overtime play now moves the lines.
 - Guest codes are set in hours and minutes (1 minute to 24 hours); the guest's time-left indicator counts down to the millisecond.
 
-## v100
+## v10
 - New sidebar layout and Today screen: rating cards with a confidence meter, main subjects (recommendations only cover these), "By subject" graph as the eighth card.
 - Ratings keep three decimals. The overall rating formula is unchanged.
 - Match setup: length, opponent level and style, subjects. Recap lists missed questions.
@@ -848,7 +859,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 
 **Redeploy the Worker** (`cd worker && npx wrangler deploy`) for report upholding to work.
 
-## Also in v100
+## Also in v10
 - **Bots** have their own strong and weak topics, play the score and clock, and never repeat a choice the other side just missed.
 - **Training:** Today's set, spaced review of missed questions (1, 3 and 10 days), interrupt drill, math sprint, "why you miss" and a topic map under Progress, best-of-3 series.
 - **Behavior changes:** ending a match while holding the buzzer, or after the question was fully read, counts as a miss; moderator tools are also reachable from Settings.
@@ -856,7 +867,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 - **Answers:** editor notes and writer tags are removed when questions load; offline grading handles plurals, number words and small typos (`npx tsx tests/answers.test.ts`).
 - **Team server:** `worker/` changed, so redeploy it (`cd worker && npx wrangler deploy`).
 
-## v100: room controls, chatty bots, ranked play
+## v10: room controls, chatty bots, ranked play
 - **Ranked play** (Play > Open ranked play): the server picks, reads, times and grades 12 toss-ups. A moderator must first fill the pool (Moderator tools > Publish). Code: `worker/ranked.ts`, `worker/rating.ts`, `src/ranked.tsx`, `tests/ranked.test.ts`.
 - **One host**, the person who created the room. All-bot lobbies wait for the host to press Start game. The host can edit bots between games and during play; other human captains approve changes (renaming needs none). Captains can bench their own bot teammates.
 - **Toss-ups only** option, end-of-match awards (`src/awards.ts`: three main titles plus up to ten more, one extra per player), bot team chat and main chat, chat pings, more varied bot answers.
@@ -866,7 +877,7 @@ Redeploy the site and the Worker (`cd worker && npx wrangler deploy`).
 
 
 
-## v100, second pass: the rest of the audit, and usage limits
+## v10, second pass: the rest of the audit, and usage limits
 
 **Moderator tools**
 - **Usage & limits:** AI calls per key (today, last minute, tokens), Groq's remaining quota from its reply headers, and the Cloudflare free-plan allowances. Gemini does not send its limits: type them in from AI Studio. Live Cloudflare figures need the Worker secrets `CF_API_TOKEN` (permission "Account Analytics: Read") and `CF_ACCOUNT_ID`.

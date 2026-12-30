@@ -1,3 +1,5 @@
+import { ModAiTeams } from './aiteams'
+import './teams.css'
 import { isMisc } from './types'
 import { ModCalibration } from './modcal'
 import { ModExplanations } from './modex'
@@ -184,9 +186,9 @@ function Players({ mutate }: { mutate: Mutate }) {
   </div></div>
 }
 
-const TABS: [string, string, string?][] = [['overview', 'Overview', 'Start'], ['scan', 'Scan & rate', 'Questions'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players', 'People'], ['accounts', 'Accounts'], ['guests', 'Guest codes'], ['ai', 'AI', 'System'], ['usage', 'Usage & limits'], ['calib', 'Calibration & measures'], ['explain', 'Explanations']]
+const TABS: [string, string, string?][] = [['overview', 'Overview', 'Start'], ['scan', 'Scan & rate', 'Questions'], ['dupes', 'Duplicates'], ['data', 'Database'], ['reports', 'Reports'], ['publish', 'Publish'], ['players', 'Players', 'People'], ['accounts', 'Accounts'], ['aiteams', 'AI teams'], ['guests', 'Guest codes'], ['ai', 'AI', 'System'], ['usage', 'Usage & limits'], ['calib', 'Calibration & measures'], ['explain', 'Explanations']]
 
-export function ModTools({ exit, mutate }: { exit: () => void; mutate: Mutate }) {
+export function ModTools({ exit, mutate, openRoom }: { exit: () => void; mutate: Mutate; openRoom: (code: string) => void }) {
   const [tab, setTabS] = useState(() => { try { const t = sessionStorage.getItem('bl-mod-tab'); return TABS.some(x => x[0] === t) ? t! : 'overview' } catch { return 'overview' } })
   const job = useSyncExternalStore(jobSub, jobGet), rr = useSyncExternalStore(rjSub, rjGet)
   const [reports, setReports] = useState(localReports())
@@ -203,6 +205,7 @@ export function ModTools({ exit, mutate }: { exit: () => void; mutate: Mutate })
       : tab === 'publish' ? <Publish go={go} />
       : tab === 'players' ? <Players mutate={mutate} />
       : tab === 'accounts' ? <div className="mpage"><div className="mcols wideleft"><Card title="All accounts"><ModUsers /></Card><Card title="Moderator accounts"><ModAccounts /></Card></div></div>
+      : tab === 'aiteams' ? <ModAiTeams openRoom={openRoom} />
       : tab === 'guests' ? <div className="mpage"><ModGuestCodes /></div>
       : tab === 'usage' ? <div className="mpage"><ModLimits /></div>
       : tab === 'calib' ? <div className="mpage"><ModCalibration /></div>
@@ -226,7 +229,7 @@ function RankedPool() {
       let added = 0
       for (let i = 0; i < list.length; i += 300) {
         setMsg(`Sending ${n_(i)} of ${n_(list.length)}…`)
-        added += (await rankedApi<{ added: number }>('load', { qs: list.slice(i, i + 300).map(q => ({ sub: q.sub, d: q.d, tu: q.tu, ans: q.ans, choices: q.choices, ax: q.ax, nx: q.nx })) })).added
+        added += (await rankedApi<{ added: number }>('load', { qs: list.slice(i, i + 300).map(q => ({ sub: q.sub, d: q.d, tu: q.tu, ans: q.ans, choices: q.choices, ax: q.ax, nx: q.nx, topic: q.topic })) })).added
       }
       setMsg(`Added ${n_(added)} questions.`)
     } catch (e: any) { setMsg(String(e.message || e)) }

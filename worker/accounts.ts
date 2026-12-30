@@ -12,7 +12,7 @@ async function pbkdf2(pw: string, saltHex: string) {
 const sha = async (s: string) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
 import { gemini } from './gemini'
 import { ranked, unrank, RANKED_TABLES } from './ranked'
-import { squad, squadForget, SQUAD_TABLES } from './squad'
+import { teams, teamForget, roomRoutes, TEAM_TABLES } from './teams'
 import { addStats, measures, STAT_TABLES } from './stats'
 import { addUse, aiUsage, cfUsage, USAGE_TABLES } from './usage'
 import { explain, EX_TABLES } from './explain'
@@ -104,7 +104,7 @@ export class Accounts {
       `CREATE TABLE IF NOT EXISTS snap(name TEXT, wk INTEGER, data TEXT, PRIMARY KEY(name, wk))`,
       `CREATE TABLE IF NOT EXISTS invites(id INTEGER PRIMARY KEY AUTOINCREMENT, frm TEXT, too TEXT, room TEXT, ts INTEGER)`,
       ...RANKED_TABLES,
-      ...SQUAD_TABLES,
+      ...TEAM_TABLES,
       ...USAGE_TABLES,
       ...EX_TABLES,
       'CREATE TABLE IF NOT EXISTS ai_quota(who TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(who, day))',
@@ -237,7 +237,8 @@ export class Accounts {
   }
   async route(path: string, b: any, auth: string): Promise<any> {
     if (path.startsWith('ranked/')) return ranked(this, path.slice(7), b, auth)
-    if (path.startsWith('squad/')) return squad(this, path.slice(6), b, auth)
+    if (path.startsWith('teams/')) return teams(this, path.slice(6), b, auth)
+    if (path.startsWith('internal/team-')) return roomRoutes(this, path.slice(14), b) // from team rooms only: index.ts blocks /api/internal/ from outside
     if (path.startsWith('ex/')) return explain(this, path.slice(3), b, auth)
     switch (path) {
       case 'internal/ai-allow': return this.aiAllow(String(b.auth || ''), String(b.ip || ''))
@@ -444,7 +445,7 @@ export class Accounts {
         if (n === me) throw new Fail(400, 'You can’t delete your own account here.')
         if (this.owners().includes(n)) throw new Fail(403, 'That moderator is set in the server settings and can’t be deleted.')
         for (const q of ['DELETE FROM sessions WHERE name = ?', 'DELETE FROM friends WHERE a = ? OR b = ?', 'DELETE FROM access WHERE name = ?', 'DELETE FROM invites WHERE frm = ? OR too = ?', 'DELETE FROM rplay WHERE name = ?', 'DELETE FROM rduel WHERE a = ? OR b = ?', 'DELETE FROM users WHERE name = ?']) this.run(q, ...(q.includes(' OR ') ? [n, n] : [n]))
-        squadForget(this, n)
+        teamForget(this, n)
         for (const x of this.socks()) if (x.a.me === n) this.drop(x.ws, 4001)
         return { ok: true }
       }

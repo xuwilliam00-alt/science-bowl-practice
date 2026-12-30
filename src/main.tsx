@@ -7,7 +7,7 @@ import { MemeHost } from './memes'
 import { loadShared, startTheme } from './platform'
 import './styles.css'
 import './design.css'
-import './v100.css'
+import './v10.css'
 startTheme()
 // No StrictMode: match timers/rooms start in effects and must run once.
 loadShared().finally(() => createRoot(document.getElementById('root')!).render(<Gate><Boundary><App /></Boundary><DialogHost /><MemeHost /></Gate>))

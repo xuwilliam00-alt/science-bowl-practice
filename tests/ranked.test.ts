@@ -42,13 +42,15 @@ async function main() {
   check('cannot buzz twice', await fails_(call('ranked/buzz', {}, kid)))
   check('no words after a buzz', (await call('ranked/words', { have: 0 }, kid)).words.length === 0)
   const a0 = await call('ranked/answer', { typed: answerFor(seen) }, kid)
-  check('right answer scores 4 and raises the rating', a0.result.ok && a0.result.pts === 4 && a0.result.after > a0.result.before)
+  const stored = () => JSON.parse(A.one("SELECT data FROM rplay WHERE name = 'kid'").data).m.res
+  check('right answer scores 4 and raises the rating', a0.result.ok && a0.result.pts === 4 && stored()[0].after > stored()[0].before)
+  check('rating changes are hidden until the set ends', a0.result.after === undefined && a0.you === null && a0.now.track.length === 12 && a0.now.track[0].pts === 4)
   check('one question only scored once', await fails_(call('ranked/answer', { typed: 'x' }, kid)))
 
   // 2: wrong interrupt
   await call('ranked/read', {}, kid); await call('ranked/buzz', {}, kid)
   const a1 = await call('ranked/answer', { typed: 'nonsense' }, kid)
-  check('wrong interrupt is -4', !a1.result.ok && a1.result.pts === -4 && a1.result.after < a1.result.before)
+  check('wrong interrupt is -4', !a1.result.ok && a1.result.pts === -4 && stored()[1].after < stored()[1].before)
 
   // 3: right answer, but too late
   await call('ranked/read', {}, kid); const t2 = await hear(); await call('ranked/buzz', {}, kid); clock += 60000
@@ -70,6 +72,8 @@ async function main() {
   for (let i = 5; i < 12; i++) { await call('ranked/read', {}, kid); await hear(); last = await call('ranked/pass', {}, kid) }
   check('set closes', last.now === null && last.set.of === 12 && last.review.length === 12 && last.you.season.sets === 1)
   check('unplaced until three sets', last.you.division === 'Unplaced')
+  check('the review has every question, answer and buzz point', last.review[0].question && last.review[0].answer && last.review[0].at > 0 && last.review[11].at === null)
+  check('the set keeps each subject change', Object.keys(last.you.sets[0].ch).length === 6 && last.you.sets[0].qs.length === 12)
   check('ratings have 3 decimals at most', Object.values(last.you.r).every((v: any) => +v.toFixed(3) === v))
 
   // leaderboard is opt-in and needs three sets
@@ -77,6 +81,10 @@ async function main() {
   check('not listed without opting in', (await call('ranked/board', {}, boss)).rows.length === 0)
   await call('ranked/join', { board: true, cls: 'Room 12!' }, kid)
   check('listed after opting in', (await call('ranked/board', {}, boss)).rows[0]?.name === 'kid')
+  check('ladder gives your place', (await call('ranked/board', {}, kid)).place === 1)
+  check('team filter without a team', (await call('ranked/board', { team: true }, kid)).rows.length === 0)
+  await call('teams/create', { name: 'Atoms' }, kid)
+  check('team filter', (await call('ranked/board', { team: true }, kid)).rows.length === 1)
   check('class filter', (await call('ranked/board', { cls: 'room12' }, boss)).rows.length === 1 && (await call('ranked/board', { cls: 'other' }, boss)).rows.length === 0)
   clock += 120 * 864e5
   const st = await call('ranked/status', {}, await call('login', { username: 'kid', password: 'password123' }).then(x => x.token))

@@ -7,10 +7,10 @@ import { subName, type Profile, type QRec } from './types'
 import type { LogRow } from './match'
 
 export interface Ended { n: number; ok: number; neg: number; subs: { sub: string; from: number; to: number; n: number }[] }
-const pts = (cell: string) => (cell.match(/[+−]\d+/g) || []).reduce((a, x) => a + (x[0] === '−' ? -1 : 1) * Number(x.slice(1)), 0)
+const pts = (cell: string) => ((cell.match(/[+−]\d+/g) || []) as string[]).reduce<number>((a, x) => a + (x[0] === '−' ? -1 : 1) * Number(x.slice(1)), 0)
 
 function ScoreLine({ log, bot }: { log: LogRow[]; bot: boolean }) {
-  const series = (bot ? [0, 1] : [0]).map(i => log.reduce<number[]>((a, l) => [...a, a[a.length - 1] + pts(l.cells[i] || '')], [0]))
+  const series: number[][] = (bot ? [0, 1] : [0]).map(i => { const out = [0]; for (const l of log) out.push(out[out.length - 1] + pts(l.cells[i] || '')); return out })
   const all = series.flat(), lo = Math.min(0, ...all), hi = Math.max(10, ...all), W = 600, H = 210, n = Math.max(1, log.length)
   const x = (i: number) => 8 + i / n * (W - 70), y = (v: number) => H - 14 - (v - lo) / (hi - lo) * (H - 30)
   return <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} role="img" aria-label={`Score by toss-up: you ${series[0][series[0].length - 1]}${bot ? `, bot ${series[1][series[1].length - 1]}` : ''}`}>

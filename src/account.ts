@@ -110,7 +110,14 @@ export const exApi = {
 export const statApi = <T = any>(body: unknown) => call<T>('stat', body)
 export const modStatsApi = <T = any>() => call<T>('mod/stats')
 export const limitsApi = <T = any>(body: unknown = {}) => call<T>('mod/limits', body)
-export const squadApi = <T = any>(path: string, body: unknown = {}) => call<T>('squad/' + path, body)
+export const teamApi = <T = any>(path: string, body: unknown = {}) => call<T>('teams/' + path, body)
+/** The signed-in session, sent to a team room so it knows which account is in which seat. */
+export const sessionToken = () => tok
+/** An AI match waiting to be set up in a room the captain is about to open. */
+export interface ScrimAsk { id: number; four: string[]; test?: boolean }
+const scrims = new Map<string, ScrimAsk>()
+export const askScrim = (room: string, s: ScrimAsk) => { scrims.set(room, s) }
+export const takeScrim = (room: string) => { const s = scrims.get(room); scrims.delete(room); return s }
 export const rankedApi = <T = any>(path: string, body: unknown = {}) => call<T>('ranked/' + path, body)
 export const sendReport = async (report: Record<string, unknown>) => { if (!API) throw new Error('no server'); await call('report', { report }) }
 export const listReports = async (): Promise<any[]> => (await call('reports/list', {})).reports || []

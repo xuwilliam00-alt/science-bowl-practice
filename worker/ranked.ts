@@ -14,9 +14,10 @@ export const RANKED_TABLES = [
   `CREATE TABLE IF NOT EXISTS rduel(id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, b TEXT NOT NULL, qs TEXT NOT NULL, ra TEXT NOT NULL DEFAULT '[]', rb TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'invited', at INTEGER NOT NULL, winner TEXT NOT NULL DEFAULT '', delta REAL NOT NULL DEFAULT 0)`,
 ]
 const SUBS = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy']
-interface Result { sub: string; d: number; ok: boolean; buzzed: boolean; pts: number; before: number; after: number; id: string; qk: string }
-interface Match { id: string; qs: number[]; i: number; phase: 'ready' | 'reading' | 'buzzed' | 'judging'; started: number; buzzAt: number; sp: number; interrupt: boolean; res: Result[]; duel?: number; spd?: number }
-interface Player { duel?: number; h: Record<string, Hist>; n: Record<string, number>; seen: number[]; m: Match | null; sets: { at: number; pts: number; ok: number; of: number; ov: number | null }[]; season: { id: string; sets: number; pts: number }; board?: boolean; cls?: string }
+interface Result { sub: string; d: number; ok: boolean; buzzed: boolean; pts: number; before: number; after: number; id: string; qk: string; at: number | null; topic: string; typed?: string }
+interface SetRow { at: number; pts: number; ok: number; of: number; ov: number | null; from?: number | null; ch?: Record<string, number>; qs?: { sub: string; pts: number; at: number | null }[]; place?: number | null; from_place?: number | null }
+interface Match { id: string; qs: number[]; i: number; phase: 'ready' | 'reading' | 'buzzed' | 'judging'; started: number; buzzAt: number; sp: number; interrupt: boolean; res: Result[]; duel?: number; spd?: number; buzzPct?: number | null; ov0?: number | null; place0?: number | null }
+interface Player { duel?: number; h: Record<string, Hist>; n: Record<string, number>; seen: number[]; m: Match | null; sets: SetRow[]; season: { id: string; sets: number; pts: number }; board?: boolean; cls?: string }
 
 /** Seasons are calendar quarters. */
 export const seasonId = (t: number) => { const d = new Date(t); return `${d.getUTCFullYear()} Q${Math.floor(d.getUTCMonth() / 3) + 1}` }
@@ -32,31 +33,33 @@ const save = (A: Accounts, name: string, p: Player) => A.run('INSERT OR REPLACE 
 const ratings = (p: Player) => ({ r: Object.fromEntries(Object.entries(p.h).map(([k, h]) => [k, h.last])), n: p.n })
 const view = (p: Player) => {
   const x = ratings(p), ov = overall(x)
-  return { ov, r: x.r, n: p.n, conf: Object.fromEntries(Object.entries(p.n).map(([k, n]) => [k, +confO(n).toFixed(3)])), season: p.season, division: division(ov, p.season.sets), placed: PLACED, sets: p.sets.slice(-10).reverse(), board: !!p.board, cls: p.cls || '' }
+  return { ov, r: x.r, n: p.n, conf: Object.fromEntries(Object.entries(p.n).map(([k, n]) => [k, +confO(n).toFixed(3)])), season: p.season, division: division(ov, p.season.sets), placed: PLACED, sets: p.sets.slice(-12).reverse(), board: !!p.board, cls: p.cls || '' }
 }
 const question = (A: Accounts, id: number) => { const r = A.one('SELECT sub, d, data FROM rq WHERE id = ?', id); return r ? { ...JSON.parse(r.data), sub: r.sub as string, d: r.d as number } : null }
 const reading = (q: any) => { const t = readText(q.tu, q.choices); return { ...t, times: readTimes(t.text, WPM) } }
 
 /** Scores the current question, moves to the next and closes the set after the last one. */
-function settle(A: Accounts, me: string, p: Player, q: any | null, o: { ok: boolean; buzzed: boolean; interrupt: boolean; sp: number }): Result | null {
+function settle(A: Accounts, me: string, p: Player, q: any | null, o: { ok: boolean; buzzed: boolean; interrupt: boolean; sp: number; typed?: string }): Result | null {
   const m = p.m!; let res: Result | null = null
   if (q && m.duel) {
     const now = p.h[q.sub]?.last ?? 5
-    res = { sub: q.sub, d: q.d, ok: o.ok, buzzed: o.buzzed, pts: o.ok ? 4 : o.buzzed && o.interrupt ? -4 : 0, before: now, after: now, id: `${m.id}-${m.i}`, qk: qkey(q) }
+    res = { sub: q.sub, d: q.d, ok: o.ok, buzzed: o.buzzed, pts: o.ok ? 4 : o.buzzed && o.interrupt ? -4 : 0, before: now, after: now, id: `${m.id}-${m.i}`, qk: qkey(q), at: o.buzzed ? m.buzzPct ?? null : null, topic: q.topic || '', typed: o.typed || '' }
     m.res.push(res); if (o.ok) m.spd = (m.spd || 0) + o.sp
   } else if (q) {
     const h = (p.h[q.sub] ||= newHist()), before = h.last, id = `${m.id}-${m.i}`
     const after = answer(h, id, q.d, o.ok ? .55 + .45 * o.sp : 0, { w: o.buzzed ? 1 : .4, mc: !!q.choices })
     p.n[q.sub] = (p.n[q.sub] || 0) + 1
-    res = { sub: q.sub, d: q.d, ok: o.ok, buzzed: o.buzzed, pts: o.ok ? 4 : o.buzzed && o.interrupt ? -4 : 0, before, after, id, qk: qkey(q) }
+    res = { sub: q.sub, d: q.d, ok: o.ok, buzzed: o.buzzed, pts: o.ok ? 4 : o.buzzed && o.interrupt ? -4 : 0, before, after, id, qk: qkey(q), at: o.buzzed ? m.buzzPct ?? null : null, topic: q.topic || '', typed: o.typed || '' }
     m.res.push(res)
   }
-  m.i++; m.phase = 'ready'; m.started = m.buzzAt = 0
+  m.i++; m.phase = 'ready'; m.started = m.buzzAt = 0; m.buzzPct = null
   if (m.i >= m.qs.length && m.duel) finishGame(A, me, p)
   else if (m.i >= m.qs.length) {
     const pts = m.res.reduce((a, r) => a + r.pts, 0)
-    p.sets.push({ at: Date.now(), pts, ok: m.res.filter(r => r.ok).length, of: m.res.length, ov: overall(ratings(p)) }); p.sets = p.sets.slice(-30)
+    const ch: Record<string, number> = {}
+    for (const r of m.res) ch[r.sub] = +((ch[r.sub] || 0) + r.after - r.before).toFixed(3)
     p.season.sets++; p.season.pts += pts
+    p.sets.push({ at: Date.now(), pts, ok: m.res.filter(r => r.ok).length, of: m.res.length, ov: overall(ratings(p)), from: m.ov0 ?? null, ch, qs: m.res.map(r => ({ sub: r.sub, pts: r.pts, at: r.at })), from_place: m.place0 ?? null, place: placeOf(A, me, p) }); p.sets = p.sets.slice(-30)
   }
   return res
 }
@@ -66,8 +69,28 @@ function abandon(A: Accounts, me: string, p: Player) {
   settle(A, me, p, question(A, m.qs[m.i]), { ok: false, buzzed: m.phase !== 'reading', interrupt: m.interrupt, sp: 0 })
 }
 const done = (p: Player) => !p.m || p.m.i >= p.m.qs.length
-/** What the browser may know about the set in progress. */
-const progress = (A: Accounts, p: Player) => done(p) ? null : { i: p.m!.i, of: p.m!.qs.length, sub: question(A, p.m!.qs[p.m!.i])?.sub || '', pts: p.m!.res.reduce((a, r) => a + r.pts, 0), duel: !!p.m!.duel }
+/** What the browser may know about the set in progress: subjects, points so far and the player's usual pace. Ratings wait for the end. */
+const progress = (A: Accounts, p: Player) => {
+  if (done(p)) return null
+  const m = p.m!, past = p.sets.filter(x => x.qs && x.qs.length >= m.i).slice(-12), q = question(A, m.qs[m.i])
+  return { i: m.i, of: m.qs.length, sub: q?.sub || '', mc: !!q?.choices, pts: m.res.reduce((a, r) => a + r.pts, 0), duel: !!m.duel,
+    right: m.res.filter(r => r.ok).length, wrong: m.res.filter(r => !r.ok && r.buzzed).length, passed: m.res.filter(r => !r.buzzed).length,
+    track: m.qs.map((id, i) => ({ sub: (i < m.res.length ? m.res[i].sub : question(A, id)?.sub) || '', pts: i < m.res.length ? m.res[i].pts : null })),
+    usual: m.i && past.length ? +(past.reduce((a, x) => a + x.qs!.slice(0, m.i).reduce((c, y) => c + y.pts, 0), 0) / past.length).toFixed(1) : null }
+}
+
+// --- the ladder ---
+interface Listed { name: string; ov: number; pts: number; sets: number; division: string }
+/** Placed players who opted in this season, best first. `self` stands in for the stored copy of the player being scored. */
+function ladder(A: Accounts, o: { cls?: string; names?: Set<string>; self?: [string, Player] } = {}): Listed[] {
+  const now = seasonId(Date.now())
+  return A.rows('SELECT name, data FROM rplay LIMIT 5000').flatMap((r: any) => {
+    try { const q: Player = o.self?.[0] === r.name ? o.self![1] : JSON.parse(r.data); if (!q.board || q.season.id !== now || q.season.sets < PLACED || (o.cls && q.cls !== o.cls) || (o.names && !o.names.has(r.name))) return []; const ov = overall(ratings(q)); return ov == null ? [] : [{ name: r.name as string, ov, pts: q.season.pts, sets: q.season.sets, division: division(ov, q.season.sets) }] } catch { return [] }
+  }).sort((x: Listed, y: Listed) => y.ov - x.ov || y.pts - x.pts)
+}
+const placeOf = (A: Accounts, me: string, p: Player): number | null => { if (!p.board) return null; const i = ladder(A, { self: [me, p] }).findIndex(x => x.name === me); return i < 0 ? null : i + 1 }
+/** Everyone on the same team, the viewer included. */
+const squadNames = (A: Accounts, me: string) => new Set<string>(A.rows('SELECT b.name AS name FROM squadm a JOIN squadm b ON a.squad = b.squad WHERE a.name = ?', me).map((r: any) => r.name))
 
 // --- rated head-to-head, best of three ---
 // Both players answer the same three games of five questions, each in their own time, on the server's clock.
@@ -165,6 +188,8 @@ function pick(A: Accounts, p: Player): number[] {
   return out
 }
 
+const answerText = (q: any): string => q.choices ? `${q.ans}) ${q.choices[q.ans]}` : q.ans
+
 async function grade(A: Accounts, q: any, typed: string, how: { offline?: boolean } = {}): Promise<boolean> {
   const t = typed.trim(); if (!t) return false
   const accepts: string[] = q.choices ? [q.choices[q.ans]] : [q.ans, ...(q.ax || [])]
@@ -190,9 +215,11 @@ export async function ranked(A: Accounts, path: string, b: any, auth: string): P
     const list = Array.isArray(b.qs) ? b.qs.slice(0, 500) : []; let added = 0, total = A.one('SELECT COUNT(*) AS n FROM rq').n
     for (const q of list) {
       if (!q || !SUBS.includes(q.sub) || typeof q.tu !== 'string' || typeof q.ans !== 'string' || !Number.isFinite(q.d) || total >= MAX_POOL) continue
-      const data = JSON.stringify({ tu: q.tu, ans: q.ans, ...(q.choices ? { choices: q.choices } : {}), ...(Array.isArray(q.ax) ? { ax: q.ax } : {}), ...(Array.isArray(q.nx) ? { nx: q.nx } : {}) })
+      const data = JSON.stringify({ tu: q.tu, ans: q.ans, ...(q.choices ? { choices: q.choices } : {}), ...(Array.isArray(q.ax) ? { ax: q.ax } : {}), ...(Array.isArray(q.nx) ? { nx: q.nx } : {}), ...(typeof q.topic === 'string' && q.topic ? { topic: q.topic.slice(0, 60) } : {}) })
       const k = qkey(q)
-      if (data.length > 4000 || A.one('SELECT 1 AS x FROM rq WHERE k = ?', k)) continue
+      const had = A.one('SELECT id, data FROM rq WHERE k = ?', k)
+      if (had && typeof q.topic === 'string' && q.topic && !had.data.includes('"topic"')) A.run('UPDATE rq SET data = ? WHERE id = ?', JSON.stringify({ ...JSON.parse(had.data), topic: q.topic.slice(0, 60) }), had.id) // fill in topics for questions sent before
+      if (data.length > 4000 || had) continue
       A.run('INSERT INTO rq(k, sub, d, data) VALUES(?,?,?,?)', k, q.sub, Math.min(10, Math.max(0, q.d)), data); added++; total++
     }
     return { ok: true, added }
@@ -204,16 +231,14 @@ export async function ranked(A: Accounts, path: string, b: any, auth: string): P
     if (!done(p)) return { now: progress(A, p) } // an unfinished set is resumed, never replaced
     const qs = pick(A, p)
     if (qs.length < SET_SIZE) throw new Fail(409, 'Ranked play isn’t set up yet: a moderator needs to send questions to it.')
-    p.m = { id: Math.random().toString(36).slice(2, 10), qs, i: 0, phase: 'ready', started: 0, buzzAt: 0, sp: 0, interrupt: false, res: [] }
+    p.m = { id: Math.random().toString(36).slice(2, 10), qs, i: 0, phase: 'ready', started: 0, buzzAt: 0, sp: 0, interrupt: false, res: [], ov0: overall(ratings(p)), place0: placeOf(A, me, p) }
     p.seen = [...p.seen, ...qs].slice(-600)
     save(A, me, p); return { now: progress(A, p) }
   }
   if (path === 'board') {
-    const cls = String(b.cls || '').toLowerCase(), now = seasonId(Date.now())
-    const rows = A.rows('SELECT name, data FROM rplay LIMIT 5000').flatMap((r: any) => {
-      try { const q: Player = JSON.parse(r.data); if (!q.board || q.season.id !== now || q.season.sets < PLACED || (cls && q.cls !== cls)) return []; const ov = overall(ratings(q)); return ov == null ? [] : [{ name: r.name, ov, pts: q.season.pts, sets: q.season.sets, division: division(ov, q.season.sets) }] } catch { return [] }
-    }).sort((x: any, y: any) => y.ov - x.ov || y.pts - x.pts)
-    return { rows: rows.slice(0, 100), me }
+    const cls = String(b.cls || '').toLowerCase(), rows = ladder(A, b.team ? { names: squadNames(A, me) } : { cls }), i = rows.findIndex(r => r.name === me)
+    const around = i < 0 ? rows.slice(0, 5) : rows.slice(Math.max(0, Math.min(i - 2, rows.length - 5)), Math.max(0, Math.min(i - 2, rows.length - 5)) + 5)
+    return { rows: rows.slice(0, 100), me, place: i < 0 ? null : i + 1, total: rows.length, around: around.map(r => ({ ...r, place: rows.indexOf(r) + 1 })) }
   }
   if (path === 'join') { // the leaderboard is opt-in; a class code narrows it to people who share it
     p.board = !!b.board; p.cls = String(b.cls || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24); save(A, me, p); return { you: view(p) }
@@ -237,7 +262,7 @@ export async function ranked(A: Accounts, path: string, b: any, auth: string): P
     const rt = reading(q), here = Date.now() - m.started, end = rt.times[rt.times.length - 1] || 1
     // the browser says when the button was pressed; it is only believed within the time the network could account for
     const at = Math.min(here, Math.max(here - SLACK_MS, Number.isFinite(+b.at) ? +b.at : here))
-    m.phase = 'buzzed'; m.buzzAt = Date.now(); m.sp = Math.max(0, Math.min(1, 1 - at / end)); m.interrupt = at < end; save(A, me, p)
+    m.phase = 'buzzed'; m.buzzAt = Date.now(); m.sp = Math.max(0, Math.min(1, 1 - at / end)); m.interrupt = at < end; m.buzzPct = at < end ? +Math.max(0, at / end).toFixed(3) : 1; save(A, me, p)
     return { ok: true, secs: ANSWER_MS / 1000 }
   }
   if (path === 'answer' || path === 'pass') {
@@ -250,10 +275,10 @@ export async function ranked(A: Accounts, path: string, b: any, auth: string): P
     const cur = load(A, me) // grading can take a moment: score against what is stored now, and only once
     if (done(cur) || `${cur.m!.id}-${cur.m!.i}` !== key) throw new Fail(409, 'That question was already scored.')
     if (buzzed && q) addAnswer(A, me, { k: qkey(q), d: q.d, r: cur.h[q.sub]?.last ?? 5, s: ok ? 1 : 0, mc: q.choices ? 1 : 0 }) // server-judged answers also calibrate difficulty
-    const res = settle(A, me, cur, q, { ok, buzzed, interrupt: cur.m!.interrupt, sp: cur.m!.sp })
-    const finished = done(cur), set = !finished ? null : cur.m!.duel ? { pts: cur.m!.res.reduce((a, r) => a + r.pts, 0), ok: cur.m!.res.filter(r => r.ok).length, of: cur.m!.res.length } : cur.sets[cur.sets.length - 1], review = finished ? cur.m!.res : null
+    const res = settle(A, me, cur, q, { ok, buzzed, interrupt: cur.m!.interrupt, sp: cur.m!.sp, typed })
+    const finished = done(cur), set = !finished ? null : cur.m!.duel ? { pts: cur.m!.res.reduce((a, r) => a + r.pts, 0), ok: cur.m!.res.filter(r => r.ok).length, of: cur.m!.res.length } : cur.sets[cur.sets.length - 1], review = finished ? cur.m!.res.map((r, i) => { const x = question(A, cur.m!.qs[i]); return { ...r, question: x ? reading(x).text : '', answer: x ? answerText(x) : '' } }) : null
     save(A, me, cur)
-    return { result: res, late, duel: !!cur.m!.duel, offline: !!how.offline, answer: q ? (q.choices ? `${q.ans}) ${q.choices[q.ans]}` : q.ans) : '', question: q ? reading(q).text : '', now: progress(A, cur), you: view(cur), set, review }
+    return { result: res && { sub: res.sub, d: res.d, ok: res.ok, buzzed: res.buzzed, pts: res.pts, id: res.id, qk: res.qk }, late, duel: !!cur.m!.duel, offline: !!how.offline, answer: q ? answerText(q) : '', question: q ? reading(q).text : '', now: progress(A, cur), you: finished ? view(cur) : null, set, review }
   }
   throw new Fail(404, 'Not found')
 }

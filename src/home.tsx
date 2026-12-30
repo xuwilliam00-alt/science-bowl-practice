@@ -113,7 +113,7 @@ export function Today({ P, user, can, mutate, place, skip, drill, start, progres
   </div>
 }
 
-export function PlaySetup({ P, mutate, start, custom, ranked }: { P: Profile; mutate: (f: (P: Profile) => void) => void; start: (len: number, series?: { you: number; bot: number; best: number }) => void; custom: () => void; ranked?: () => void }) {
+export function PlaySetup({ P, mutate, start, custom }: { P: Profile; mutate: (f: (P: Profile) => void) => void; start: (len: number, series?: { you: number; bot: number; best: number }) => void; custom: () => void }) {
   const [len, setLen] = useState<number>(20) // -3 = best of three 10-toss-up games
   const subs = store.subjects().filter(s => P.diag[s]), sel = (P.p.subjs || []).filter(s => subs.includes(s)), mains = mainsOf(P).filter(s => subs.includes(s))
   const Opt = ({ on, set, title, text }: { on: boolean; set: () => void; title: string; text: string }) => <button className={'opt' + (on ? ' on' : '')} aria-pressed={on} onClick={set}><b>{title}</b><span>{text}</span></button>
@@ -135,5 +135,5 @@ export function PlaySetup({ P, mutate, start, custom, ranked }: { P: Profile; mu
     <Seg label="Questions" value={P.p.src === 'bank' ? 'bank' : 'both'} options={[['bank', 'Past packets'], ['both', 'Include AI-written']]} set={v => mutate(c => { c.p.src = v as 'bank' | 'both' })} />
   </div><div className="side2"><div className="card"><div className="lbl mu">On the line</div><h2>Rated</h2>
       <div className="rrow"><span>Each answer</span><span>moves that subject’s rating</span></div><div className="rrow"><span>Win or loss</span><span>no rating change of its own</span></div><div className="rrow"><span>Ending mid-question</span><span>counts as a miss</span></div></div>
-    <button className="p buzz" disabled={!subs.length} onClick={go}>Start match</button><button onClick={custom}>Practice setup</button></div>{ranked && <div className="card"><div className="lbl mu">Server graded</div><h2>Ranked</h2><p className="mu">12 toss-ups with a separate rating, seasons and a leaderboard.</p><button onClick={ranked}>Open ranked play</button></div>}</div></>
+    <button className="p buzz" disabled={!subs.length} onClick={go}>Start match</button><button onClick={custom}>Practice setup</button></div></div></>
 }
