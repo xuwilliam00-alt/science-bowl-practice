@@ -20,6 +20,17 @@ npm run build    # dist/
 - **Updating the Worker:** `cd worker && npx wrangler deploy`. The first deploy after this change runs migration `v2` (adds the accounts store). No new secrets are needed.
 - **Scanning many packets:** in Moderator tools, pick any number of files or a whole folder and scanning starts immediately in the background (files are opened one at a time, so hundreds are fine). The AI request count adapts to rate limits (set the maximum with "Speed"). Packets already scanned are skipped on the next pick; ones that had problems are retried. Keep the tab open until it finishes, then download `bank.json`.
 
+## v10.2
+
+**Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.** Older sections below that mention Ranked are history: Ranked was removed in this version. Its old tables stay in storage, unused.
+
+- **Sign-in needed for server AI.** `AI_REQUIRE_ACCOUNT` is now on unless set to `"0"`. The proxy only answers the app's own prompts (`worker/prompts.ts`); if you reword a prompt, update that list (`tests/prompts.test.ts` checks it).
+- **Password recovery:** Settings > Get a recovery code; then "Forgot your password?" on the sign-in screen.
+- **Keys:** `GEMINI_API_KEY`, `_2` … `_6` and `GROQ_API_KEY`, `_2` … `_4`. Usage is under Settings > Rate limits and usage.
+- **Ratings in team rooms** are read from the account, not from the browser.
+- **Teams, History, Progress:** head-to-head and neg rate / net PPG; full match graphs for saved games, with an option to save bot games; Progress split into tabs.
+- **Checks:** `npm run format`, `npm run load-test`; the deploy stops on certain type errors (`scripts/typecheck-gate.mjs`).
+
 ## v10.1: Teams and the Ranked tab
 
 **Redeploy the Worker (`npx wrangler deploy` in `worker/`) as well as the site.** New tables are created on first use.

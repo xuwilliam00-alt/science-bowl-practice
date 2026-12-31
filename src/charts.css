@@ -1,0 +1,120 @@
+.chart-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.chart-tile {
+  margin: 0;
+  text-align: center;
+  padding: 10px;
+}
+.chart-tile b {
+  display: block;
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-tile .mu {
+  font-size: 12px;
+}
+.chart-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.chart {
+  margin: 0;
+  padding: 12px;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: pan-y;
+}
+.chart-h {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chart-now {
+  font-variant-numeric: tabular-nums;
+}
+.chart-note,
+.chart-read {
+  font-size: 12px;
+}
+.chart-grid {
+  stroke: var(--bd);
+  stroke-width: 1;
+}
+.chart-axis {
+  fill: var(--mu);
+  font-size: 10px;
+  text-anchor: end;
+}
+.chart-line {
+  fill: none;
+  stroke: var(--ac);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.chart-dot {
+  fill: var(--ac);
+  opacity: 0.35;
+}
+.chart-mark {
+  fill: var(--ac);
+  stroke: var(--sf);
+  stroke-width: 2;
+}
+.chart-tablewrap {
+  overflow-x: auto;
+}
+.chart-table td,
+.chart-table th {
+  font-variant-numeric: tabular-nums;
+}
+.chart-meter {
+  display: inline-block;
+  width: 70px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 4px;
+  background: var(--sub2);
+  overflow: hidden;
+  vertical-align: middle;
+}
+.chart-meter i {
+  display: block;
+  height: 100%;
+  background: var(--ac);
+  border-radius: 4px;
+}
+.chart-section {
+  margin: 18px 0 8px;
+  font-size: 18px;
+}
+.histrecap .sbt2 th:first-child,
+.histrecap .sbt2 td:first-child {
+  width: 26%;
+}
+.prog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.prog-head h1 {
+  margin: 8px 0;
+}
+.prog-more {
+  margin: 12px 0;
+}
+.prog-more > summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin-bottom: 8px;
+}

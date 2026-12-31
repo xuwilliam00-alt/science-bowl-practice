@@ -20,7 +20,7 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npx --yes tsx tests/answers.test.ts
-      - run: npx --yes tsx tests/ranked.test.ts
+      - run: npx --yes tsx tests/rating.test.ts
       - run: npx --yes tsx tests/room.test.ts
       - run: npx --yes tsx tests/teams.test.ts
       - run: npx --yes tsx tests/usage.test.ts
@@ -30,7 +30,10 @@ jobs:
       - run: npx --yes tsx tests/password.test.ts
       - run: npx --yes tsx tests/goals.test.ts
       - run: npx --yes tsx tests/roles.test.ts
-      # shows type errors in the log without stopping the deploy; remove continue-on-error once it runs clean
+      - run: npx --yes tsx tests/prompts.test.ts
+      # certain bugs (unknown names, duplicate members, bad calls) stop the deploy
+      - run: node scripts/typecheck-gate.mjs
+      # the rest of the type errors are shown without stopping the deploy; once this runs clean, drop continue-on-error
       - run: npm run typecheck
         continue-on-error: true
       - run: npm run build
