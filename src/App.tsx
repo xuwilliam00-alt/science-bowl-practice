@@ -550,7 +550,7 @@ export default function App() {
         <div className="brand">
           <div>
             <b>SCIENCE BOWL</b>
-            <div className="mu">buzzer trainer · v10.4</div>
+            <div className="mu">buzzer trainer · v10.5</div>
           </div>
         </div>
         {nav('home', 'Today', home)}

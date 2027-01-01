@@ -991,3 +991,192 @@ td.mom.down {
 .press form button {
   flex: 0 0 auto;
 }
+
+.lu {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+.lu-team {
+  border: 1px solid var(--bd);
+  border-top: 3px solid var(--ta);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.lu-team.tB {
+  border-top-color: var(--tb);
+}
+.lu-team h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.lu-team ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lu-team li {
+  display: grid;
+  grid-template-columns: minmax(90px, 30%) 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--bd);
+}
+.lu-name {
+  font-weight: 700;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.lu-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.lu-chip {
+  background: var(--sub);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.lu-sit {
+  opacity: 0.65;
+}
+.lu-swap {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.lu-note {
+  padding: 0 10px 8px;
+  font-size: 12.5px;
+}
+
+.rc-hero {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+.rc-board {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.rc-side {
+  display: grid;
+  justify-items: center;
+  border-radius: 12px;
+  padding: 8px;
+}
+.rc-side.won {
+  background: var(--sub);
+}
+.rc-team {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.rc-score {
+  font: 700 clamp(40px, 9vw, 68px) / 1.05 var(--serif);
+  font-variant-numeric: tabular-nums;
+}
+.rc-win {
+  font: 600 12px var(--sans, inherit);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.rc-dash {
+  font-size: 20px;
+  opacity: 0.5;
+}
+.rc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.rc-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--bd);
+  margin: 4px 0 12px;
+}
+.rc-tabs button {
+  flex: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.rc-tabs button.on {
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}
+.rc-star {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.rc-star > div {
+  display: grid;
+}
+.rc-star > div > b {
+  font: 700 24px var(--serif);
+}
+.rc-icon {
+  font-size: 40px;
+}
+.rc-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.rc-bar {
+  display: grid;
+  grid-template-columns: 40px 1fr 110px 1fr 40px;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 0;
+  font-size: 13px;
+  text-align: center;
+}
+.rc-track {
+  display: flex;
+  height: 9px;
+  background: var(--sub);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.rc-track.left {
+  justify-content: flex-end;
+}
+.rc-track i {
+  display: block;
+  height: 100%;
+}
+.rc-table td:not(:first-child),
+.rc-table th:not(:first-child) {
+  text-align: right;
+}
+.rc-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+
+.rc-table .vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -73,6 +73,8 @@ export interface BotPlan {
   correct: boolean
   earliest: number
   guess?: string
+  /** What the bot does instead if a teammate is the one jumping in early. */
+  calm?: Pick<BotPlan, 'mode' | 'at' | 'winT' | 'correct'>
 }
 export type BotStyle = 'balanced' | 'aggressive' | 'patient' | 'specialist'
 /** What the bot knows about the game when it decides. `lead` = its points minus the other side's; `left` = toss-ups still to come (undefined in an open match). */
@@ -80,7 +82,8 @@ export interface BotCtx {
   style?: BotStyle
   lead?: number
   left?: number
-  /** online play: bots take real interrupt risks and can neg */ live?: boolean
+  /** 0-1: decides whether the bot knows this one (below `acc` = knows). Bots in one game are given related rolls, so a
+   *  hard question is hard for all of them. */ roll?: number
   /** how many bots share this side, so a full team doesn't gamble five times as often as one bot */ mates?: number
 }
 const clamp1 = (x: number) => Math.max(-1, Math.min(1, x))
@@ -93,13 +96,29 @@ export function topicEdge(seed: string, sub: string, topic?: string): number {
   h ^= h >>> 13
   return +(((h >>> 0) / 4294967295) * 0.8 - 0.4).toFixed(3)
 }
+/** Rolls for several bots on one question. They are tied together (`share` of each is common to all), because players find
+ *  the same questions hard: five bots are not five independent chances. Each roll on its own is still uniform on 0-1. */
+export function sharedRolls(n: number, share = 0.65): number[] {
+  const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random())
+  const phi = (x: number) => {
+    const t = 1 / (1 + 0.2316419 * Math.abs(x)),
+      tail =
+        0.3989423 *
+        Math.exp((-x * x) / 2) *
+        t *
+        (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))))
+    return x > 0 ? 1 - tail : tail
+  }
+  const common = normal()
+  return Array.from({ length: n }, () => phi(Math.sqrt(share) * common + Math.sqrt(1 - share) * normal()))
+}
 /** Chance this bot knows a question: the same curve as a player of its rating, with its own strong and weak topics. */
 export const botKnows = (elo: number, d: number) => 0.05 + 0.9 / (1 + Math.exp(-(elo - d) / 1.5))
 /** A bot's odds on a bonus, from how hard the bonus is for it. `unsure` = chance it says it doesn't know; `right` = chance the answer it does name is correct.
  *  The curve is steeper than for toss-ups, so bonus difficulty shows clearly. Two or more points above the bot, "no idea" is about an even bet and gets likelier. */
 export function bonusOdds(level: number, d: number, choices: boolean): { unsure: number; right: number } {
   const gap = d - level,
-    pk = 0.05 + 0.9 / (1 + Math.exp(gap))
+    pk = botKnows(level, d)
   return {
     unsure: gap >= 2 ? Math.min(0.85, 0.5 + (gap - 2) * 0.15) : Math.max(0, gap - 1) * 0.35,
     right: choices ? 0.25 + 0.75 * pk : pk,
@@ -114,9 +133,10 @@ export function urgency(c: BotCtx = {}): number {
 /**
  * Decides, once per question, what the bot does.
  *  - Knowledge decides whether it can answer at all (`acc` = chance it knows this question).
- *  - A bot that knows buzzes once it has heard enough: the stronger it is, the closer to the earliest realistic point. A lead makes it wait; falling behind makes it hurry.
- *  - On calculation questions it needs time to work the answer out: weaker bots finish after the reading does.
- *  - A bot that doesn't know never risks a neg while ahead. It gambles mostly when behind, and on multiple choice it guesses at the last moment, when a guess costs nothing.
+ *  - A bot that knows still has to hear enough. Where that happens is spread along the clue: a stronger bot tends to get
+ *    there sooner, but never reliably at the first chance, and close to its own level it often needs the whole question.
+ *  - Buzzing before that point is a gamble, less likely to be right the earlier it is. Aggressive bots do it most of the
+ *    time and early; patient ones hardly ever. A buzz during the reading that is wrong is a neg.
  */
 export function planBot(
   q: Pick<Question, 'tu' | 'd' | 'dr' | 'ai' | 'eb' | 'ebi' | 'ans' | 'choices' | 'items'> & { sub?: string },
@@ -129,66 +149,71 @@ export function planBot(
   const { at: earliest, needsChoices } = earliestIndex(q, words, nq),
     total = words.length
   const d = q.dr || q.ai ? Number(q.d) : 5,
-    adv = clamp1((elo - d) / 3) // how far the bot's rating is above (+) or below (-) the question
+    gap = elo - d,
+    adv = clamp1(gap / 3) // how far the bot's rating is above (+) or below (-) the question
   const style = ctx.style || 'balanced',
+    aggressive = style === 'aggressive',
+    patient = style === 'patient',
     urge = urgency(ctx),
     end = needsChoices ? total : nq
-  const knows = Math.random() < acc
-  if (!knows) {
-    // Bots play to win the race: a bot that only half knows it will often buzz anyway. This is where most negs come from.
-    const mood = style === 'aggressive' ? 0.6 : style === 'patient' ? 0.1 : 0.35,
-      share = 2 / ((ctx.mates ?? 1) + 1),
-      nerve = 1.3 - (0.6 * elo) / 10 // weaker players misjudge what they know more often
-    const risk = Math.max(0, (mood * nerve * (ctx.live ? 1 : 0.6) + 0.25 * urge) * share)
-    if (Math.random() < risk) {
-      const at = Math.max(earliest, Math.round(earliest + (end - earliest) * (0.05 + 0.5 * Math.random())))
-      return {
-        mode: 'gamble',
-        at: at < end ? at : Infinity,
-        winT: at < end ? Infinity : 1 + Math.random() * 2.5,
-        correct: Math.random() < (q.choices ? 0.25 : 0.12),
-        earliest,
-      }
-    }
-    // Nobody has answered and the time is almost gone: a wrong multiple-choice guess costs nothing now, so take it.
-    if (q.choices && Math.random() < 0.2 + (0.6 * elo) / 10)
-      return { mode: 'gamble', at: Infinity, winT: 3.8 + Math.random(), correct: Math.random() < 0.25, earliest }
-    return { mode: 'none', at: Infinity, winT: Infinity, correct: false, earliest }
-  }
+  const knows = (ctx.roll ?? Math.random()) < acc
   const calc =
     /^(math|physics|chemistry)$/.test(q.sub || '') &&
     words.slice(0, nq).some(isQuant) &&
     /\b(?:what is|find|calculate|compute|solve|evaluate|determine|how (?:many|much|far|long|fast))\b/i.test(
       words.slice(0, nq).join(' ')
     )
-  // 0 = right at the earliest point, 1 = only after everything has been read
-  let u = Math.pow(Math.random(), 1.5 * Math.exp(1.1 * adv))
-  u *= style === 'patient' ? 0.7 : style === 'aggressive' ? 0.08 : 0.25
-  u -= (ctx.live ? 0.3 : 0.15) * urge
-  if (calc) u += 0.35 * (1 - adv) // still working it out while the question is read
-  u = Math.max(0, u)
-  const reaction = Math.random() < 0.5 - elo / 20 ? 1 : 0 // weaker bots are sometimes a word slower
-  const at = Math.round(earliest + (end - earliest) * u) + reaction
-  // only a steady bot ever chooses to sit through the whole question
-  const waits = style === 'patient' && Math.random() < Math.min(0.3, Math.max(0, 0.15 * (1 - adv) - 0.3 * urge))
-  if (at >= end || waits) {
-    const think = 0.15 + Math.random() * 1.4 * (0.7 - 0.3 * adv) + (calc ? 0.6 * (1 - adv) : 0)
-    return { mode: 'know', at: Infinity, winT: Math.min(4.6, think), correct: true, earliest }
-  }
-  if (!ctx.live) return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: true, earliest }
-  // Online play: jump in before the question is really answerable. A bot that does know is usually still right,
-  // more so the further it is above the question, so its accuracy follows its rating.
-  const jump = (style === 'aggressive' ? 0.65 : style === 'patient' ? 0.1 : 0.45) + (urge > 0.4 ? 0.3 * urge : 0)
-  if (Math.random() < jump)
-    return {
-      mode: 'know',
-      at: Math.max(3, Math.round(earliest * (0.55 + 0.35 * Math.random()))),
-      winT: Infinity,
-      correct: Math.random() < 0.82 + 0.13 * adv,
-      earliest,
+  /** A word well before the question can be answered. */
+  const jumpAt = (from: number, to: number) => Math.max(3, Math.round(earliest * (from + (to - from) * Math.random())))
+
+  if (!knows) {
+    const none: BotPlan = { mode: 'none', at: Infinity, winT: Infinity, correct: false, earliest }
+    const nerve = 1.3 - (0.6 * elo) / 10, // weaker players misjudge what they know more often
+      share = 2 / ((ctx.mates ?? 1) + 1)
+    // an aggressive bot's nerve isn't shared out: the room already lets only one bot a side jump in early
+    const risk = (aggressive ? 0.6 : (patient ? 0.07 : 0.3) * nerve * share) + 0.25 * urge * share
+    if (Math.random() < risk) {
+      const early = Math.random() < (aggressive ? 0.85 : patient ? 0.15 : 0.4)
+      const at = early
+        ? jumpAt(0.35, 0.85)
+        : Math.max(earliest, Math.round(earliest + (end - earliest) * (0.05 + 0.5 * Math.random())))
+      if (at < end)
+        return { mode: 'gamble', at, winT: Infinity, correct: Math.random() < (q.choices ? 0.2 : 0.08), earliest }
     }
-  const slip = Math.max(0.01, 0.05 - 0.05 * adv + (0.04 * (10 - elo)) / 10)
-  return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: Math.random() >= slip, earliest }
+    // Nobody has answered and the time is almost gone: a wrong multiple-choice guess costs nothing now, so take it.
+    if (q.choices && Math.random() < 0.2 + (0.6 * elo) / 10)
+      return { mode: 'gamble', at: Infinity, winT: 3.8 + Math.random(), correct: Math.random() < 0.25, earliest }
+    return none
+  }
+  // How far past the earliest point this bot needs to hear: 0 = right there, 1 or more = the whole question.
+  let need = 0.8 - 0.1 * gap + (Math.random() - 0.5) * 0.8
+  need += patient ? 0.08 : aggressive ? -0.2 : 0
+  need -= 0.3 * urge
+  if (calc) need += 0.35 * (1 - adv) // still working it out while the question is read
+  need = Math.max(0, need)
+  const reaction = Math.random() < 0.5 - elo / 20 ? 1 : 0 // weaker bots are sometimes a word slower
+  const solid = Math.round(earliest + (end - earliest) * Math.min(1, need)) + reaction
+  const slip = 0.03 + 0.006 * (10 - elo)
+  const think = 0.15 + Math.random() * 1.4 * (0.7 - 0.3 * adv) + (calc ? 0.6 * (1 - adv) : 0)
+  const calm: BotPlan =
+    need >= 1 || solid >= end
+      ? { mode: 'know', at: Infinity, winT: Math.min(4.6, think), correct: Math.random() >= slip, earliest }
+      : { mode: 'know', at: Math.max(solid, earliest), winT: Infinity, correct: Math.random() >= slip, earliest }
+  const jump = (aggressive ? 0.85 : patient ? 0.04 : 0.22) + 0.3 * Math.max(0, urge)
+  if (Math.random() < jump) {
+    const at = aggressive ? jumpAt(0.35, 0.85) : jumpAt(0.7, 0.98),
+      heard = Math.min(1, at / Math.max(1, calm.at === Infinity ? end : calm.at))
+    if (at < calm.at && at < end)
+      return {
+        mode: 'know',
+        at,
+        winT: Infinity,
+        correct: Math.random() < Math.min(0.92, Math.max(0.1, Math.pow(heard, 1.2) + 0.08 * gap)),
+        earliest,
+        calm,
+      }
+  }
+  return calm
 }
 /** The bot's turn after the other side has missed. It hears the whole question, so there is nothing to race and nothing to lose: it answers if it knows, and on multiple choice it rules out the choice just tried and guesses among the rest. */
 export function secondTry(

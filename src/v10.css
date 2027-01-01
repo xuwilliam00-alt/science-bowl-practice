@@ -1117,3 +1117,7 @@ button.tcell.hi {
     padding-bottom: 10px;
   }
 }
+
+.mrecap [hidden] {
+  display: none !important;
+}

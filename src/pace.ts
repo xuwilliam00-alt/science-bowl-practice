@@ -4,9 +4,22 @@ export const PACE_MIN = 3
 /** Average net points per 6 toss-ups the player was in for; null while there is too little to go on. */
 export const p6 = (pts: number, heard: number, over = false): number | null =>
   heard >= (over ? 1 : PACE_MIN) ? (pts / heard) * 6 : null
-/** Net points the player is on course to finish the game with. `left` = toss-ups still expected; at the end it is 0, so this is the actual total. */
-export const proj = (pts: number, heard: number, left: number, over = false): number | null =>
-  over ? pts : heard >= PACE_MIN ? pts + (pts / heard) * left : null
+/** How much of the pace still to come is taken from momentum (recent form); the rest is the whole-game P6. */
+export const PROJ_MOM = 0.4
+/** Net points the player is on course to finish the game with. `left` = toss-ups still expected; at the end it is 0, so
+ *  this is the actual total. `mom` is their momentum, on the P6 scale. */
+export const proj = (
+  pts: number,
+  heard: number,
+  left: number,
+  over = false,
+  mom: number | null = null
+): number | null => {
+  if (over) return pts
+  if (heard < PACE_MIN) return null
+  const whole = (pts / heard) * 6
+  return pts + (((1 - PROJ_MOM) * whole + PROJ_MOM * (mom ?? whole)) / 6) * left
+}
 /** "−4", "12", "7.5": one decimal only when it says something. */
 export const signed = (v: number | null): string =>
   v == null ? '—' : (Math.round(v * 10) / 10 || 0).toString().replace('-', '−')

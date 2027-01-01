@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Advice } from './advice'
 import { analyze } from './analysis'
 import { weightedElo } from './overall'
@@ -102,6 +103,7 @@ export function MatchRecap({
   drill?: () => void
   exit: () => void
 }) {
+  const [tab, setTab] = useState('summary')
   const bot = kind === 'bot',
     won = sc[0] > sc[1],
     tied = sc[0] === sc[1]
@@ -139,7 +141,25 @@ export function MatchRecap({
           <button onClick={exit}>Back to Today</button>
         </div>
       </div>
-      <div className="tiles">
+      <div className="rc-tabs" role="tablist" aria-label="Match report">
+        {[
+          ['summary', 'Summary'],
+          ...(bot ? [['press', 'Press conference']] : []),
+          ['analysis', 'Analysis'],
+          ['misses', `Misses (${missed.length})`],
+        ].map(([k, l]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={tab === k}
+            className={tab === k ? 'on' : ''}
+            onClick={() => setTab(k)}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      <div className="tiles" hidden={tab !== 'summary'}>
         <Tile
           label="Toss-ups"
           value={`${ended.ok} / ${ended.n}`}
@@ -173,7 +193,7 @@ export function MatchRecap({
           }
         />
       </div>
-      <div className="rcols">
+      <div className="rcols" hidden={tab !== 'summary'}>
         <div className="card">
           <b>Score by toss-up</b>
           <ScoreLine log={log} bot={bot} />
@@ -215,21 +235,24 @@ export function MatchRecap({
           )}
         </div>
       </div>
-      {bot && (
-        <SoloPress
-          me="You"
-          facts={{
-            teams: 'You v the bot',
-            score: `${sc[0]}-${sc[1]}`,
-            players: [
-              { name: 'You', team: 'You', bot: false, pts: sc[0], negs: ended.neg, heard: ended.n },
-              { name: 'The bot', team: 'Bot', bot: true, pts: sc[1], negs: 0, heard: ended.n },
-            ],
-          }}
-        />
-      )}
-      <Advice title="Analysis of this match" what="one solo match" a={analyze(qs)} />
-      {missed.length > 0 && (
+      <div hidden={tab !== 'press'}>
+        {bot && (
+          <SoloPress
+            me="You"
+            facts={{
+              teams: 'You v the bot',
+              score: `${sc[0]}-${sc[1]}`,
+              players: [
+                { name: 'You', team: 'You', bot: false, pts: sc[0], negs: ended.neg, heard: ended.n },
+                { name: 'The bot', team: 'Bot', bot: true, pts: sc[1], negs: 0, heard: ended.n },
+              ],
+            }}
+          />
+        )}
+      </div>
+      {tab === 'analysis' && <Advice title="Analysis of this match" what="one solo match" a={analyze(qs)} />}
+      {tab === 'misses' && !missed.length && <div className="card mu">You didn’t miss any.</div>}
+      {tab === 'misses' && missed.length > 0 && (
         <div className="card misses">
           <b>What you missed</b>
           {missed.map((q, i) => (

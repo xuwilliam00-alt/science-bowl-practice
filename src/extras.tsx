@@ -413,8 +413,47 @@ export function PressCard({
   )
 }
 
+/** The online room's conference. If the game server says nothing (an older Worker doesn't know about the press), the
+ *  conference runs on this screen instead, so the button always does something. */
+export function RoomPress({
+  facts,
+  me,
+  send,
+  ...card
+}: {
+  facts: PressFacts
+  me: string
+  send: (m: any) => void
+  lines: PressLine[]
+  busy: boolean
+  canSpeak: boolean
+}) {
+  const [asked, setAsked] = useState(0),
+    [local, setLocal] = useState(false)
+  const silent = !card.lines.length || card.busy
+  useEffect(() => {
+    if (!asked || local || !silent) return
+    const t = setTimeout(() => setLocal(true), card.busy ? 25000 : 6000)
+    return () => clearTimeout(t)
+  }, [asked, local, silent, card.busy])
+  if (local)
+    return (
+      <>
+        <div className="mu">
+          The game server didn’t answer, so this conference is only on your screen. Redeploy the Worker to share it.
+        </div>
+        <SoloPress facts={facts} me={me} auto />
+      </>
+    )
+  const ask = (text?: string) => {
+    setAsked(Date.now())
+    send({ t: 'press', text })
+  }
+  return <PressCard {...card} onStart={() => ask()} onSay={ask} />
+}
+
 /** The same conference for a solo match against a bot, kept on this screen only. */
-export function SoloPress({ facts, me }: { facts: PressFacts; me: string }) {
+export function SoloPress({ facts, me, auto }: { facts: PressFacts; me: string; auto?: boolean }) {
   const [lines, setLines] = useState<PressLine[]>([]),
     [busy, setBusy] = useState(false)
   const next = async (said: PressLine[]) => {
@@ -429,6 +468,12 @@ export function SoloPress({ facts, me }: { facts: PressFacts; me: string }) {
     setLines([...said, ...(out.length ? out : pressFallback(facts, said))].slice(-60))
     setBusy(false)
   }
+  const begun = useRef(false)
+  useEffect(() => {
+    if (!auto || begun.current) return
+    begun.current = true
+    void next([])
+  }, [])
   return (
     <PressCard
       lines={lines}

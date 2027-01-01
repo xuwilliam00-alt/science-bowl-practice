@@ -89,6 +89,20 @@ Moderator tools > Players > **Guest codes**. A moderator types the code they wan
 
 Newest first.
 
+### v10.5
+
+**Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.**
+
+- The suggested lineup is a card per team showing who takes which subject, who sits and any suggested sub.
+- Bot captains review their lineup at every break, pulling a bot on a bad run.
+- **Bots:** how soon they buzz is spread along the clue, and their knowledge on a question is related, so a team of bots no longer gets nearly everything. Aggressive bots interrupt early and neg far more.
+- **Match report** redesigned: a scoreboard header and tabs (Summary, Press conference, Players, Graphs, Your match).
+- The press conference falls back to your screen if the server does not answer.
+- Only Star player is always awarded; the other titles need something significant, and the star is never the Neg monster.
+- More bot voicelines.
+- PROJ paces the rest of the game 60% by P6 and 40% by momentum.
+- "Waiting for…" is now said only once per team match.
+
 ### v10.4
 
 **Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.**
@@ -101,7 +115,7 @@ Newest first.
 - **CSV import** of team results, read by AI. The captain says who is who; a bot holds an absent player's results until they join.
 - **Momentum** covers the last 6 toss-ups weighted 6 down to 1, negs at half weight, on the same scale as P6.
 - The suggested lineup uses every answer and updates at once. Win probability history no longer changes when a bot's rating does.
-- Fixed: "Waiting for…" is now said once per team match, the answer box coming back after a bot buzzes, and overturned calls are now labelled.
+- Fixed: repeated "Waiting for…" messages, the answer box coming back after a bot buzzes, and overturned calls are now labelled.
 
 ### v10.3
 

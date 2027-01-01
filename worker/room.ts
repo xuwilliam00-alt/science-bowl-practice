@@ -10,6 +10,7 @@ import {
   topicEdge,
   type BotPlan,
   type BotStyle,
+  sharedRolls,
 } from '../src/botsim'
 import {
   botLvl,
@@ -36,6 +37,7 @@ type T = 'A' | 'B'
 import { aiLine, CHAT, claimsNeg, cleanLine, HEARD, LINES, say1, threadLength, type Kind } from './banter'
 import { teamRating } from '../src/winprob'
 import { groupStrength, type LPlayer } from '../src/lineup'
+import { playerRuns } from '../src/pace'
 import { pressFallback, pressParse, pressPrompt, type PressFacts, type PressLine } from '../src/press'
 const BOT_NAMES = [
   'Ada',
@@ -415,6 +417,7 @@ export class Room {
       this.judging = false
       this.reviewing = false
       this.btyping = false
+      this.pressBusy = false
       // a game in progress comes back paused, exactly where it was
       if (this.phase === 'play' && !this.paused) {
         this.paused = true
@@ -522,7 +525,13 @@ export class Room {
     this.sys(`${this.tn(inn.seat![0] as T)} substitution: ${inn.name} comes in for ${out.name}.`)
     this.dirty = true
   }
-  /** At a break, a bot captain brings its benched bot in if that makes the floor clearly stronger, going by ratings, best subjects and this match. */
+  /** How badly a player's last six toss-ups have gone: above 0 is a slump (negs), below 0 is a good run. */
+  slump(id: string) {
+    const last = playerRuns(this.qlog, id).slice(-6)
+    return -last.reduce((a, v) => a + v, 0) / 4
+  }
+  /** At every break, a bot captain picks which of its bots sits: ratings, best subjects and every answer in this match
+   *  decide how strong each floor is, and a bot on a bad run is that much more likely to be pulled. */
   botSubs(T: T) {
     if (!this.subOn(T) || this.subbed[T]) return
     this.subbed[T] = true
@@ -531,18 +540,18 @@ export class Room {
     if (!spare) return
     const log = this.qlog.filter(e => e.q).map(e => ({ sub: e.q.sub, d: e.q.d, bd: e.q.bd, void: e.void, ev: e.ev })),
       as = (p: Pl): LPlayer => ({ id: p.id, name: p.name, sr: p.bot?.sr || p.sr, base: p.bot?.level ?? p.elo }),
-      on = all.filter(p => !p.bench)
+      on = all.filter(p => !p.bench),
+      now = groupStrength(on.map(as), log)
     let best: Pl | null = null,
-      top = groupStrength(on.map(as), log) + 0.25
+      gain = 0.25
     for (const out of on) {
       if (!out.bot || out.seat!.endsWith('-C')) continue
-      const s = groupStrength(
-        on.map(p => as(p === out ? spare : p)),
-        log
-      )
-      if (s > top) ((top = s), (best = out))
+      const floor = on.map(p => as(p === out ? spare : p)),
+        g = groupStrength(floor, log) - now + 0.5 * (this.slump(out.id) - this.slump(spare.id))
+      if (g > gain) ((gain = g), (best = out))
     }
-    if (best) this.swap(spare, best)
+    if (!best) return this.sys(`${this.tn(T)} captain keeps the same lineup.`)
+    this.swap(spare, best)
   }
   /** Seats the bots saved on the captain's team, with the ratings they have earned. */
   async teamBots(p: Pl, side: T) {
@@ -600,6 +609,7 @@ export class Room {
           temp: 1,
           maxTokens: 2048,
           effort: 'low',
+          signal: AbortSignal.timeout(15000),
         })
         lines = pressParse(raw, facts)
       } catch {
@@ -3262,7 +3272,9 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     if (!this.q) return
     const rx = readText(this.q.tu, this.q.choices),
       d = this.q.dr || this.q.ai ? Number(this.q.d) : 5
-    for (const b of this.bots()) {
+    const bots = this.bots(),
+      rolls = sharedRolls(bots.length)
+    for (const [n, b] of bots.entries()) {
       const t = this.team(b)
       if (!t || b.bench || this.locked.has(t)) continue
       const lvl = botLvl(b.bot!, this.q.sub),
@@ -3271,7 +3283,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       const pl = (this.bplan[b.id] = planBot(this.q, lvl, acc, rx.words, rx.nq, {
         lead: this.score[t] - this.score[other(t)],
         left: this.tossupsLeft(),
-        live: true,
+        roll: rolls[n],
         mates: this.active(t).length,
         style: b.bot!.style,
       }))
@@ -3280,17 +3292,25 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     }
     this.botDiscipline()
   }
-  /** Bots mostly leave a question to the teammate who knows it, but a trigger-happy one sometimes jumps in first anyway. */
+  /** Only one bot a side jumps in early on a question; the rest wait until they actually know it. A late guess is mostly
+   *  left to a teammate who does know. */
   botDiscipline() {
+    const quiet = { mode: 'none' as const, at: Infinity, winT: Infinity }
     for (const T of ['A', 'B'] as T[]) {
-      const mine = this.active(T)
+      const mine = this.active(T),
+        early = mine.filter(b => {
+          const pl = this.bplan[b.id]
+          return !!pl && pl.at < pl.earliest
+        }),
+        first = early[Math.floor(Math.random() * early.length)]
+      for (const b of early) if (b !== first) Object.assign(this.bplan[b.id], this.bplan[b.id].calm ?? quiet)
       if (mine.some(b => this.bplan[b.id]?.mode === 'know'))
         for (const b of mine) {
           const pl = this.bplan[b.id]
+          if (b === first || pl?.mode !== 'gamble') continue
           const jumps = b.bot!.style === 'aggressive' ? 0.8 : b.bot!.style === 'patient' ? 0.15 : 0.55
           // only a buzz during the reading can get in first, so a guess made after it is always held
-          if (pl?.mode === 'gamble' && !(pl.at < Infinity && Math.random() < jumps))
-            Object.assign(pl, { mode: 'none', at: Infinity, winT: Infinity })
+          if (!(pl.at < Infinity && Math.random() < jumps)) Object.assign(pl, quiet)
         }
     }
   }

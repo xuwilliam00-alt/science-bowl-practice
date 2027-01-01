@@ -78,7 +78,7 @@ import {
 } from './account'
 import { KindBanner, ModBadge } from './badge'
 import { GraphPanel, ScoreByQ } from './graphs'
-import { PressCard, SubsCard } from './extras'
+import { RoomPress, SubsCard } from './extras'
 import type { PressLine } from './press'
 import { bestLineup } from './lineup'
 import { Hex } from './hex'
@@ -2430,7 +2430,7 @@ function Room({
                   <th title="P6 as it stands now: the last 6 toss-ups, the newest counting most, with negs counting half. Green: above P6. Red: below P6.">
                     Momentum
                   </th>
-                  <th title="Net points projected for the whole game at this pace">PROJ</th>
+                  <th title="Net points projected for the whole game, from P6 and momentum">PROJ</th>
                 </tr>
               </thead>
               <tbody>
@@ -2473,7 +2473,15 @@ function Room({
                       <td>
                         {S.phase === 'lobby'
                           ? '—'
-                          : signed(proj(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.left || 0, S.phase === 'over'))}
+                          : signed(
+                              proj(
+                                S.ps[p.id]?.pts || 0,
+                                S.heard?.[p.id] || 0,
+                                S.left || 0,
+                                S.phase === 'over',
+                                momentum(playerRuns(qlog, p.id), S.phase === 'over')
+                              )
+                            )}
                       </td>
                     </tr>
                   ))}
@@ -2490,8 +2498,8 @@ function Room({
           <div className="mu" style={{ fontSize: 12.5, marginTop: 6 }}>
             Net points count negs as −4. P6 is net points per 6 toss-ups the player was in for. MOMENTUM is P6 over the
             last 6 of those, each counting twice as much as the one before: green ▲ is above the player’s P6, red ▼
-            below. PROJ is the projected final net total at that pace; it shows a dash for the first {PACE_MIN - 1}{' '}
-            toss-ups and equals the real total at the end.
+            below. PROJ is the projected final net total, with the rest of the game paced 60% by P6 and 40% by momentum;
+            it shows a dash for the first {PACE_MIN - 1} toss-ups and equals the real total at the end.
           </div>
         </div>
         <ScoreByQ S={S} log={qlog} NM={NM} />
@@ -2549,8 +2557,32 @@ function Room({
       </div>
     </div>
   )
+  const pressCard = over && (
+    <RoomPress
+      lines={press.lines}
+      busy={press.busy}
+      canSpeak={!!S.players.find((p: any) => p.id === me)?.seat}
+      send={send}
+      me={S.players.find((p: any) => p.id === me)?.name || 'You'}
+      facts={{
+        teams: `${NM.A} v ${NM.B}`,
+        score: `${S.score.A}-${S.score.B}`,
+        players: S.players
+          .filter((p: any) => p.seat)
+          .map((p: any) => ({
+            name: p.name,
+            team: NM[p.seat[0]],
+            bot: p.id.startsWith('bot'),
+            pts: S.ps[p.id]?.pts || 0,
+            negs: S.ps[p.id]?.neg || 0,
+            heard: S.heard?.[p.id] || 0,
+          })),
+      }}
+    />
+  )
   const recapPage = (
     <Recap
+      press={pressCard}
       openLog={() => goPage('log')}
       S={S}
       NM={NM}
@@ -2563,15 +2595,6 @@ function Room({
       exit={exit}
       me={me}
       chat={chat}
-    />
-  )
-  const pressCard = over && (
-    <PressCard
-      lines={press.lines}
-      busy={press.busy}
-      canSpeak={!!S.ps?.[me] || !!S.heard?.[me]}
-      onStart={() => send({ t: 'press' })}
-      onSay={text => send({ t: 'press', text })}
     />
   )
 
@@ -2690,10 +2713,7 @@ function Room({
       ) : page === 'rules' ? (
         rulesPage
       ) : (
-        <>
-          {recapPage}
-          {pressCard}
-        </>
+        <>{recapPage}</>
       )}
     </div>
   )
@@ -2915,15 +2935,57 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
         subjects the same way as your overall rating. A faded number is a subject that player or team never buzzed in:
         it is scored from the questions they let go, and counts toward All.
       </div>
-      {(['A', 'B'] as const).map(T => {
-        const l = lineup(T)
-        return l ? (
-          <div key={T} style={{ padding: '0 10px 6px', fontSize: 12.5 }}>
-            <b>{NM[T]} suggested lineup:</b> {l.owners.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}
-            {l.sits.length > 0 && <span className="mu"> · best to sit: {l.sits.map(p => p.name).join(', ')}</span>}
-          </div>
-        ) : null
-      })}
+      <div className="lu">
+        {(['A', 'B'] as const).map(T => {
+          const l = lineup(T)
+          if (!l) return null
+          const benched = new Set((S.players || []).filter((p: any) => p.bench).map((p: any) => p.id))
+          // a change is suggested only when the floor can actually differ from the best four
+          const inn = l.four.filter(p => benched.has(p.id)),
+            out = l.sits.filter(p => !benched.has(p.id))
+          return (
+            <section key={T} className={'lu-team t' + T}>
+              <h4>{NM[T]}: best lineup</h4>
+              {S.phase !== 'over' && inn.length > 0 && out.length > 0 && (
+                <div className="lu-swap">
+                  Suggested sub: <b>{inn[0].name}</b> in for <b>{out[0].name}</b>
+                </div>
+              )}
+              <ul>
+                {l.four.map(p => {
+                  const mine = l.owners.filter(o => o.id === p.id)
+                  return (
+                    <li key={p.id}>
+                      <span className="lu-name">{p.name}</span>
+                      <span className="lu-subs">
+                        {mine.map(o => (
+                          <span
+                            key={o.sub}
+                            className="lu-chip"
+                            title={`${subName(o.sub as any)}: ${o.v.toFixed(2)} of 10`}
+                          >
+                            {subName(o.sub as any)} <b>{o.v.toFixed(1)}</b>
+                          </span>
+                        ))}
+                        {!mine.length && <span className="mu">Backup</span>}
+                      </span>
+                    </li>
+                  )
+                })}
+                {l.sits.map(p => (
+                  <li key={p.id} className="lu-sit">
+                    <span className="lu-name">{p.name}</span>
+                    <span className="mu">Sits</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        })}
+      </div>
+      <div className="mu lu-note">
+        Each subject goes to the player strongest in it right now (out of 10), counting every answer in this match.
+      </div>
     </div>
   )
 }
@@ -3244,6 +3306,7 @@ function LogPage({
 }
 /** Everything about the finished match in one place. */
 function Recap({
+  press,
   openLog,
   chat,
   S,
@@ -3257,6 +3320,7 @@ function Recap({
   exit,
   me,
 }: {
+  press: React.ReactNode
   openLog: () => void
   chat: any[]
   me: string
@@ -3271,6 +3335,7 @@ function Recap({
   exit: () => void
 }) {
   const [recOpen, setRecOpen] = useState(false),
+    [tab, setTab] = useState('summary'),
     A = S.score.A,
     B = S.score.B,
     win = A === B ? null : A > B ? 'A' : 'B',
@@ -3296,32 +3361,55 @@ function Recap({
   const rows = Object.entries(rd),
     avg = (k: 'from' | 'to') => (rows.length ? rows.reduce((a, [, v]) => a + v[k], 0) / rows.length : 0)
   const sw = (T: string) => ({ color: T === 'A' ? 'var(--ta)' : 'var(--tb)' })
-  const stats: [string, (T: 'A' | 'B') => string | number][] = [
-    ['Toss-ups won', tuWon],
-    ['Negs', negs],
-    ['Bonuses correct', T => `${bonusStats(T).got}/${bonusStats(T).tries}`],
-    ['Toss-up points', T => (T === 'A' ? A : B) - (S.bp?.[T] || 0)],
-    ['Bonus points', T => S.bp?.[T] || 0],
-  ]
   const extra = (S.psnap?.length || 0) - np
+  const board = [...seated].sort((a, b) => (S.ps[b.id]?.pts || 0) - (S.ps[a.id]?.pts || 0)),
+    others = awards.filter(a => a.p !== top || a.title !== 'Star player')
+  const side = (T: 'A' | 'B') => (
+    <div className={'rc-side t' + T + (win === T ? ' won' : '')}>
+      <span className="rc-team" style={sw(T)}>
+        {NM[T]}
+      </span>
+      <b className="rc-score">{S.score[T]}</b>
+      {win === T && <span className="rc-win">Winner</span>}
+    </div>
+  )
+  /** Team figures as a pair of numbers with bars meeting in the middle. */
+  const bars: [string, number, number, string?, string?][] = [
+    ['Toss-ups won', tuWon('A'), tuWon('B')],
+    ['Toss-up points', A - (S.bp?.A || 0), B - (S.bp?.B || 0)],
+    ['Bonus points', S.bp?.A || 0, S.bp?.B || 0],
+    [
+      'Bonuses correct',
+      bonusStats('A').got,
+      bonusStats('B').got,
+      `${bonusStats('A').got}/${bonusStats('A').tries}`,
+      `${bonusStats('B').got}/${bonusStats('B').tries}`,
+    ],
+    ['Negs', negs('A'), negs('B')],
+  ]
+  const tabs: [string, string][] = [
+    ['summary', 'Summary'],
+    ['press', 'Press conference'],
+    ['players', 'Players'],
+    ['graphs', 'Graphs'],
+    ['you', 'Your match'],
+  ]
   return (
     <div className="recap">
-      <div className="card orecaph">
-        <div>
-          <span className="olbl">
-            Final · {np} {periodName(np, true)}
-            {extra > 0 ? ` + ${extra} overtime` : ''} · {log.length} questions
-          </span>
-          <h1 style={{ color: win ? (win === 'A' ? 'var(--ta)' : 'var(--tb)') : undefined }}>
-            {win ? `${NM[win]} win ${Math.max(A, B)} – ${Math.min(A, B)} 🏆` : `Tie, ${A} – ${B}`}
-          </h1>
-        </div>
-        <div className="row">
-          <button onClick={openLog}>Question log</button>
-          <button aria-expanded={recOpen} onClick={() => setRecOpen(v => !v)}>
-            Save recording
-          </button>
-          <button onClick={exit}>Leave room</button>
+      <div className="card rc-hero">
+        <span className="olbl">
+          Final · {np} {periodName(np, true)}
+          {extra > 0 ? ` + ${extra} overtime` : ''} · {log.length} questions
+        </span>
+        <h1
+          className="rc-board"
+          aria-label={win ? `${NM[win]} win ${Math.max(A, B)} to ${Math.min(A, B)}` : `Tie, ${A} all`}
+        >
+          {side('A')}
+          <span className="rc-dash">{win ? '–' : 'Tie'}</span>
+          {side('B')}
+        </h1>
+        <div className="rc-actions">
           {isHost ? (
             <button
               className="p"
@@ -3333,71 +3421,129 @@ function Recap({
           ) : (
             <span className="mu">The host can start another game.</span>
           )}
+          <button onClick={openLog}>Question log</button>
+          <button aria-expanded={recOpen} onClick={() => setRecOpen(v => !v)}>
+            Save recording
+          </button>
+          <button onClick={exit}>Leave room</button>
         </div>
       </div>
       {recOpen && <SaveRecording S={S} NM={NM} np={np} log={log} chat={chat} />}
-      {awards.length > 0 && (
-        <div className="awards">
-          {awards.map(a => (
-            <div key={a.title} className="card">
-              <span className="olbl">
-                {a.icon} {a.title}
+      <div className="rc-tabs" role="tablist" aria-label="Match report">
+        {tabs.map(([k, l]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={tab === k}
+            className={tab === k ? 'on' : ''}
+            onClick={() => setTab(k)}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
+      {tab === 'summary' && (
+        <>
+          {top && (
+            <div className={'card rc-star t' + top.seat[0]}>
+              <span className="rc-icon" aria-hidden="true">
+                ⭐
               </span>
-              <b style={sw(a.p.seat[0])}>{a.p.name}</b>
-              <div className="mu">{a.why}</div>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="three3">
-        <div className="card">
-          <b>Team stats</b>
-          <table className="otable">
-            <thead>
-              <tr>
-                <th />
-                <th style={sw('A')}>{NM.A}</th>
-                <th style={sw('B')}>{NM.B}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.map(([l, f]) => (
-                <tr key={l}>
-                  <td>{l}</td>
-                  <td>{f('A')}</td>
-                  <td>{f('B')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {ch.length > 0 && (
-            <div className="mu">
-              ⚖ {ch.length} challenge{ch.length > 1 ? 's' : ''}: overturned {sus}, upheld {den}.
+              <div>
+                <span className="olbl">Star player</span>
+                <b style={sw(top.seat[0])}>{top.name}</b>
+                <div className="mu">{awards.find(a => a.title === 'Star player')?.why}</div>
+              </div>
             </div>
           )}
-        </div>
-        <div className="card">
-          <b>Players</b>
-          {seated.map(p => (
-            <div key={p.id} className="olist">
-              <div>
-                <b>
-                  {p.id === top?.id && (S.ps[p.id]?.pts || 0) > 0 ? '⭐ ' : ''}
-                  {p.name}
-                </b>
-                <div className="mu">
-                  <span style={sw(p.seat[0])}>{NM[p.seat[0]]}</span> · {S.ps[p.id]?.tu || 0} toss-ups ·{' '}
-                  {S.ps[p.id]?.neg || 0} negs
+          {others.length > 0 && (
+            <div className="awards">
+              {others.map(a => (
+                <div key={a.title} className="card">
+                  <span className="olbl">
+                    {a.icon} {a.title}
+                  </span>
+                  <b style={sw(a.p.seat[0])}>{a.p.name}</b>
+                  <div className="mu">{a.why}</div>
                 </div>
-              </div>
-              <b>{S.ps[p.id]?.pts || 0}</b>
+              ))}
             </div>
-          ))}
-        </div>
-        <div className="card">
-          <b>Your rating</b>
-          {rows.length ? (
-            <>
+          )}
+          <div className="rc-cols">
+            <div className="card">
+              <b>Team comparison</b>
+              {bars.map(([label, a, b, sa, sb]) => {
+                const max = Math.max(1, Math.abs(a), Math.abs(b))
+                return (
+                  <div key={label} className="rc-bar">
+                    <b>{sa ?? a}</b>
+                    <span className="rc-track left">
+                      <i style={{ width: `${(Math.max(0, a) / max) * 100}%`, background: 'var(--ta)' }} />
+                    </span>
+                    <span className="mu">{label}</span>
+                    <span className="rc-track">
+                      <i style={{ width: `${(Math.max(0, b) / max) * 100}%`, background: 'var(--tb)' }} />
+                    </span>
+                    <b>{sb ?? b}</b>
+                  </div>
+                )
+              })}
+              {ch.length > 0 && (
+                <div className="mu">
+                  ⚖ {ch.length} challenge{ch.length > 1 ? 's' : ''}: overturned {sus}, upheld {den}.
+                </div>
+              )}
+            </div>
+            <div className="card">
+              <b>Scoreboard</b>
+              <table className="otable rc-table">
+                <thead>
+                  <tr>
+                    <th>Player</th>
+                    <th>Toss-ups</th>
+                    <th>Negs</th>
+                    <th>Points</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.map(p => (
+                    <tr key={p.id} className={p.id === me ? 'me' : ''}>
+                      <td>
+                        <span
+                          className="rc-dot"
+                          style={{ background: p.seat[0] === 'A' ? 'var(--ta)' : 'var(--tb)' }}
+                        />
+                        {p.name}
+                        <span className="vh"> ({NM[p.seat[0]]})</span>
+                      </td>
+                      <td>{S.ps[p.id]?.tu || 0}</td>
+                      <td>{S.ps[p.id]?.neg || 0}</td>
+                      <td>
+                        <b>{S.ps[p.id]?.pts || 0}</b>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <PeriodTable S={S} NM={NM} np={np} />
+        </>
+      )}
+      {/* always mounted, so a conference isn't lost by looking at another tab */}
+      <div hidden={tab !== 'press'}>{press}</div>
+      {tab === 'players' && (
+        <>
+          <PerfTable S={S} log={log} NM={NM} me={me} />
+          <SubjectTable log={log} NM={NM} />
+        </>
+      )}
+      {tab === 'graphs' && <GraphPanel S={S} log={log} NM={NM} hex={<PerfHex S={S} log={log} NM={NM} />} />}
+      {tab === 'you' && (
+        <>
+          <div className="card">
+            <b>Your rating</b>
+            {rows.length ? (
               <table className="otable">
                 <thead>
                   <tr>
@@ -3427,24 +3573,14 @@ function Recap({
                   </tr>
                 </tbody>
               </table>
-            </>
-          ) : (
-            <p className="mu">No rating changes for you in this match.</p>
-          )}
-          <WorkOnNext log={log} me={me} />
-        </div>
-      </div>
-      <MatchAdvice S={S} log={log} me={me} NM={NM} />
-      <GraphPanel S={S} log={log} NM={NM} hex={<PerfHex S={S} log={log} NM={NM} />} />
-      <PerfTable S={S} log={log} NM={NM} me={me} />
-      <div className="two">
-        <div>
-          <PeriodTable S={S} NM={NM} np={np} />
-        </div>
-        <div>
-          <SubjectTable log={log} NM={NM} />
-        </div>
-      </div>
+            ) : (
+              <p className="mu">No rating changes for you in this match.</p>
+            )}
+            <WorkOnNext log={log} me={me} />
+          </div>
+          <MatchAdvice S={S} log={log} me={me} NM={NM} />
+        </>
+      )}
     </div>
   )
 }
