@@ -4,9 +4,7 @@ import { botAcc, qMeta, sourceGroup, sourceMatches } from './engine'
 import { planBot } from './botsim'
 import { readText, readTimes } from './read'
 import { store } from './platform'
-import { ALL_SUBJECTS, subName, type Profile, type Question, type QRec } from './types'
-import { confOf } from './engine'
-import { Hex, OverallCalc, PerfBars } from './hex'
+import { subName, type Profile, type Question, type QRec } from './types'
 import { loadHist } from './hist'
 
 const COL: Record<string, string> = {
@@ -398,7 +396,8 @@ export function Statistics({
   P: Profile
 }) {
   const bank = store.bank(),
-    [src, setSrc] = useState('')
+    [src, setSrc] = useState(''),
+    [tab, setTab] = useState<'count' | 'dist' | 'bysub' | 'source' | 'speed'>('count')
   const rawSrc = (q: Question) => qMeta(q).src,
     srcOf = (q: Question) => sourceGroup(rawSrc(q)),
     srcs = [...new Set(bank.map(srcOf))].sort()
@@ -445,138 +444,147 @@ export function Statistics({
         </div>
       ) : (
         <>
-          <div className="card">
-            <b>Questions by subject</b>
-            <div className="mu" style={{ margin: '2px 0 6px' }}>
-              {qs.length.toLocaleString()} questions{src ? ` from ${src}` : ''}
-            </div>
-            <Bars
-              rows={per.map(p => ({
-                label: subName(p.s),
-                v: p.n,
-                color: col(p.s),
-                note: `(${Math.round((p.n / qs.length) * 100)}%)`,
-              }))}
-              fmt={v => v.toLocaleString()}
-            />
+          <div className="ptabs" role="tablist" aria-label="Question statistics">
+            {(
+              [
+                ['count', 'Subjects'],
+                ['dist', 'Difficulty'],
+                ['bysub', 'By subject'],
+                ['source', 'By source'],
+                ['speed', 'Your speed'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                role="tab"
+                aria-selected={tab === k}
+                className={tab === k ? 'on' : ''}
+                onClick={() => setTab(k)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="three">
-            <div className="card">
-              <b>How the overall rating is built</b>
-              <OverallCalc P={P} />
-            </div>
-            <div className="card">
-              <b>Rating by subject</b>
-              <Hex
-                size={230}
-                series={[
-                  {
-                    name: 'You',
-                    color: 'var(--ac)',
-                    vals: Object.fromEntries(
-                      ALL_SUBJECTS.map(([k]) => [k, confOf(P.n[k] || 0) > 0 ? (P.r[k] ?? 5) : null])
-                    ),
-                  },
-                ]}
-              />
-            </div>
-            <div className="card">
-              <b>Performance by subject</b>
-              <PerfBars P={P} />
-            </div>
-          </div>
-          <LagScatter user={user} subs={store.allowed().map(x => x[0])} mine={mine} wpm={wpm} />
-          <div className="card">
-            <b>Difficulty distribution</b>
-            <div className="mu" style={{ margin: '2px 0 6px' }}>
-              {rq.length.toLocaleString()} rated questions · mean {f3(mean(all))}
-              {unrated ? ` · ${unrated.toLocaleString()} unrated (not shown)` : ''}
-            </div>
-            <Hist qs={rq} subs={subs} stack={false} />
-          </div>
-          <div className="card">
-            <b>Difficulty distribution by subject</b>
-            <div className="mu" style={{ margin: '2px 0 6px' }}>
-              Each bar is split by subject.
-            </div>
-            <Hist qs={rq} subs={subs} stack />
-            <div className="row" style={{ marginTop: 6, justifyContent: 'flex-start', gap: 14 }}>
-              {subs.map(s => (
-                <span key={s} className="mu">
-                  <svg width="12" height="12" style={{ verticalAlign: -1 }}>
-                    <rect width="12" height="12" rx="2" fill={col(s)} />
-                  </svg>{' '}
-                  {subName(s)}
-                </span>
-              ))}
-            </div>
-            <div style={{ marginTop: 10 }}>
-              {per.map(p => (
-                <div key={p.s} style={{ margin: '8px 0' }}>
-                  <div className="mu">
-                    {subName(p.s)} · {p.nr.toLocaleString()} rated
-                  </div>
-                  <Hist qs={rq.filter(q => q.sub === p.s)} subs={[p.s]} stack />
+          {tab === 'count' && (
+            <div className="statpair">
+              <div className="card">
+                <b>Questions by subject</b>
+                <div className="mu" style={{ margin: '2px 0 6px' }}>
+                  {qs.length.toLocaleString()} questions{src ? ` from ${src}` : ''}
                 </div>
-              ))}
-            </div>
-          </div>
-          <div className="card">
-            <b>Mean difficulty by subject</b>
-            <div className="mu" style={{ margin: '2px 0 6px' }}>
-              Higher = harder. “±” is the standard deviation.
-            </div>
-            <Bars
-              rows={per
-                .filter(p => p.m !== null)
-                .map(p => ({
-                  label: subName(p.s),
-                  v: p.m as number,
-                  color: col(p.s),
-                  note: `± ${f3(p.sd)} (${p.nr.toLocaleString()})`,
-                }))}
-              fmt={v => v.toFixed(3)}
-            />
-            {!per.some(p => p.m !== null) && (
-              <div className="mu">No rated questions here yet. A moderator can rate them under Moderator tools.</div>
-            )}
-          </div>
-          {!src && srcs.length > 1 && (
-            <div className="card" style={{ overflowX: 'auto' }}>
-              <b>Mean difficulty by source and subject</b>
-              <table className="sbt" style={{ marginTop: 6 }}>
-                <thead>
-                  <tr>
-                    <th>Source</th>
-                    {subs.map(s => (
-                      <th key={s}>{subName(s)}</th>
-                    ))}
-                    <th>All</th>
-                    <th>Questions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {srcs.map(sc => {
-                    const b = bank.filter(q => sourceMatches(rawSrc(q), sc)),
-                      r = b.filter(rated)
-                    return (
-                      <tr key={sc}>
-                        <td>{sc}</td>
-                        {subs.map(s => (
-                          <td key={s}>{f3(mean(r.filter(q => q.sub === s).map(q => q.d)))}</td>
-                        ))}
-                        <td className="tot">{f3(mean(r.map(q => q.d)))}</td>
-                        <td>{b.length.toLocaleString()}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-              <div className="mu" style={{ marginTop: 6 }}>
-                Pick a source above to see all the graphs for just that source.
+                <Bars
+                  rows={per.map(p => ({
+                    label: subName(p.s),
+                    v: p.n,
+                    color: col(p.s),
+                    note: `(${Math.round((p.n / qs.length) * 100)}%)`,
+                  }))}
+                  fmt={v => v.toLocaleString()}
+                />
+              </div>
+              <div className="card">
+                <b>Mean difficulty by subject</b>
+                <div className="mu" style={{ margin: '2px 0 6px' }}>
+                  Higher = harder. “±” is the standard deviation.
+                </div>
+                <Bars
+                  rows={per
+                    .filter(p => p.m !== null)
+                    .map(p => ({
+                      label: subName(p.s),
+                      v: p.m as number,
+                      color: col(p.s),
+                      note: `± ${f3(p.sd)} (${p.nr.toLocaleString()})`,
+                    }))}
+                  fmt={v => v.toFixed(3)}
+                />
+                {!per.some(p => p.m !== null) && (
+                  <div className="mu">
+                    No rated questions here yet. A moderator can rate them under Moderator tools.
+                  </div>
+                )}
               </div>
             </div>
           )}
+          {tab === 'dist' && (
+            <div className="card">
+              <b>Difficulty distribution</b>
+              <div className="mu" style={{ margin: '2px 0 6px' }}>
+                {rq.length.toLocaleString()} rated questions · mean {f3(mean(all))}
+                {unrated ? ` · ${unrated.toLocaleString()} unrated (not shown)` : ''}
+              </div>
+              <Hist qs={rq} subs={subs} stack={false} />
+            </div>
+          )}
+          {tab === 'bysub' && (
+            <div className="card">
+              <b>Difficulty distribution by subject</b>
+              <div className="mu" style={{ margin: '2px 0 6px' }}>
+                Each bar is split by subject.
+              </div>
+              <Hist qs={rq} subs={subs} stack />
+              <div className="row" style={{ marginTop: 6, justifyContent: 'flex-start', gap: 14 }}>
+                {subs.map(s => (
+                  <span key={s} className="mu">
+                    <svg width="12" height="12" style={{ verticalAlign: -1 }}>
+                      <rect width="12" height="12" rx="2" fill={col(s)} />
+                    </svg>{' '}
+                    {subName(s)}
+                  </span>
+                ))}
+              </div>
+              <div className="histgrid">
+                {per.map(p => (
+                  <div key={p.s}>
+                    <div className="mu">
+                      {subName(p.s)} · {p.nr.toLocaleString()} rated
+                    </div>
+                    <Hist qs={rq.filter(q => q.sub === p.s)} subs={[p.s]} stack />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {tab === 'source' &&
+            (!src && srcs.length > 1 ? (
+              <div className="card" style={{ overflowX: 'auto' }}>
+                <b>Mean difficulty by source and subject</b>
+                <table className="sbt" style={{ marginTop: 6 }}>
+                  <thead>
+                    <tr>
+                      <th>Source</th>
+                      {subs.map(s => (
+                        <th key={s}>{subName(s)}</th>
+                      ))}
+                      <th>All</th>
+                      <th>Questions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {srcs.map(sc => {
+                      const b = bank.filter(q => sourceMatches(rawSrc(q), sc)),
+                        r = b.filter(rated)
+                      return (
+                        <tr key={sc}>
+                          <td>{sc}</td>
+                          {subs.map(s => (
+                            <td key={s}>{f3(mean(r.filter(q => q.sub === s).map(q => q.d)))}</td>
+                          ))}
+                          <td className="tot">{f3(mean(r.map(q => q.d)))}</td>
+                          <td>{b.length.toLocaleString()}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+                <div className="mu" style={{ marginTop: 6 }}>
+                  Pick a source above to see all the graphs for just that source.
+                </div>
+              </div>
+            ) : (
+              <div className="card mu">Set Source to “All sources” to compare sources side by side.</div>
+            ))}
+          {tab === 'speed' && <LagScatter user={user} subs={store.allowed().map(x => x[0])} mine={mine} wpm={wpm} />}
         </>
       )}
     </>

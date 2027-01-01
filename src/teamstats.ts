@@ -39,20 +39,34 @@ export interface MatchRec {
   score: { A: number; B: number }
   /** seat players by side, as account names where signed in */ players: { A: string[]; B: string[] }
   np: number
+  /** game-clock minutes played; missing from matches saved before v10.3 */ mins?: number
   qs: MQ[]
 }
 
 const other = (s: Side): Side => (s === 'A' ? 'B' : 'A')
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : null)
+const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
 const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null)
 export const us = (m: MatchRec) => m.score[m.side]
 export const them = (m: MatchRec) => m.score[other(m.side)]
 export const oppName = (m: MatchRec) => m.names[other(m.side)]
 
+/** Minutes of game clock in a match. Matches saved before v10.3 did not record it, so it is estimated: the standard
+ *  8-minute periods (plus 2 per overtime) if the last period was reached, otherwise about 35 seconds a question. */
+export const matchMins = (m: { mins?: number; np?: number; qs: { half?: number }[] }): number => {
+  if (m.mins && m.mins > 0) return m.mins
+  const np = m.np || 2,
+    last = Math.max(0, ...m.qs.map(q => q.half || 0))
+  return last >= np ? np * 8 + (last - np) * 2 : (m.qs.length * 35) / 60
+}
+/** Points scaled to a 16-minute match ("points per match"), to the nearest tenth; null with no time played. */
+export const per16 = (pts: number, mins: number): number | null =>
+  mins > 0 ? Math.round((pts / mins) * 160) / 10 || 0 : null
+
 export interface PlayerStat {
   name: string
   /** matches this player was in */ games: number
-  /** net toss-up points per match */ ppg: number | null
+  /** net toss-up points per 16 minutes played */ ppg: number | null
   /** negs per toss-up heard, percent */ negRate: number | null
   heard: number
   tu: number
@@ -159,8 +173,13 @@ export function teamStats(ms: MatchRec[], roster: string[] = []): TeamStats {
   const ats: number[] = [],
     half = { h1: 0, w1: 0, h2: 0, w2: 0 },
     st = { leadH: 0, leadN: 0, backH: 0, backN: 0 }
+  const mins: Record<string, number> = {} // minutes of game clock each player was in for
   for (const m of sorted) {
     const me = m.side
+    for (const n of m.players[me]) {
+      const inFor = m.qs.filter(q => q.inn.includes(n)).length
+      if (inFor) mins[n] = (mins[n] || 0) + (matchMins(m) * inFor) / m.qs.length
+    }
     if (us(m) > them(m)) wins++
     else if (us(m) < them(m)) losses++
     else ties++
@@ -245,7 +264,7 @@ export function teamStats(ms: MatchRec[], roster: string[] = []): TeamStats {
     .map(([name, p]) => ({
       name,
       games: games[name] || 0,
-      ppg: games[name] ? (4 * p.tu - 4 * p.negs) / games[name] : null,
+      ppg: per16(4 * p.tu - 4 * p.negs, mins[name] || 0),
       negRate: pct(p.negs, p.heard),
       heard: p.heard,
       tu: p.tu,
@@ -290,8 +309,8 @@ export function teamStats(ms: MatchRec[], roster: string[] = []): TeamStats {
     ties,
     lastWon: last ? us(last) > them(last) : null,
     heard,
-    forAvg: avg(sorted.map(us)),
-    againstAvg: avg(sorted.map(them)),
+    forAvg: per16(sum(sorted.map(us)), sum(sorted.map(matchMins))),
+    againstAvg: per16(sum(sorted.map(them)), sum(sorted.map(matchMins))),
     won,
     wonPct: pct(won, heard),
     bonusN,
@@ -567,6 +586,7 @@ export interface VsRec {
   ts: number
   score: { A: number; B: number }
   players: { A: string[]; B: string[] }
+  mins?: number
   qs: Pick<MQ, 'sub' | 'ev' | 'inn'>[]
 }
 export interface Line {
@@ -575,14 +595,16 @@ export interface Line {
   tu: number
   negs: number
   net: number
+  /** minutes of game clock while in */ mins: number
 }
-const emptyLine = (): Line => ({ games: 0, heard: 0, tu: 0, negs: 0, net: 0 })
+const emptyLine = (): Line => ({ games: 0, heard: 0, tu: 0, negs: 0, net: 0, mins: 0 })
 /** Adds one player's toss-ups from one game to a line. */
-function addGameLine(line: Line, qs: Pick<MQ, 'ev' | 'inn'>[], name: string) {
+function addGameLine(line: Line, qs: Pick<MQ, 'ev' | 'inn'>[], name: string, mins: number) {
   const inGame = qs.filter(q => q.inn.includes(name))
   if (!inGame.length) return
   line.games++
   line.heard += inGame.length
+  line.mins += (mins * inGame.length) / qs.length // only the share of the game this player was in for
   for (const q of inGame)
     for (const e of q.ev)
       if (e.who === name) {
@@ -632,8 +654,8 @@ export function rivalries(recs: VsRec[], roster: string[]): Rivalry[] {
         if (d > 0) r.aWins++
         else if (d < 0) r.bWins++
         else r.ties++
-        addGameLine(r.aLine, m.qs, a)
-        addGameLine(r.bLine, m.qs, b)
+        addGameLine(r.aLine, m.qs, a, matchMins(m))
+        addGameLine(r.bLine, m.qs, b, matchMins(m))
         for (const q of m.qs)
           for (const e of q.ev)
             if (e.ok && (e.who === a || e.who === b)) (r.bySub[q.sub] ||= [0, 0])[e.who === a ? 0 : 1]++
@@ -650,13 +672,13 @@ export interface Group {
   wins: number
   losses: number
   ties: number
-  forAvg: number
-  againstAvg: number
+  forAvg: number | null
+  againstAvg: number | null
   line: Line
 }
 /** Every set of two or more teammates who have shared a side, with what they did together. */
 export function groups(ms: MatchRec[], roster: string[]): Group[] {
-  const by = new Map<string, Group & { pf: number; pa: number }>()
+  const by = new Map<string, Group & { pf: number; pa: number; mins: number }>()
   for (const m of ms) {
     const here = roster.filter(n => m.players[m.side].includes(n))
     for (let mask = 1; mask < 1 << here.length; mask++) {
@@ -678,9 +700,11 @@ export function groups(ms: MatchRec[], roster: string[]): Group[] {
             line: emptyLine(),
             pf: 0,
             pa: 0,
+            mins: 0,
           })
         )
       g.games++
+      g.mins += matchMins(m)
       g.pf += us(m)
       g.pa += them(m)
       if (us(m) > them(m)) g.wins++
@@ -688,7 +712,7 @@ export function groups(ms: MatchRec[], roster: string[]): Group[] {
       else g.ties++
       for (const n of names) {
         const l = emptyLine()
-        addGameLine(l, m.qs, n)
+        addGameLine(l, m.qs, n, matchMins(m))
         g.line.heard += l.heard
         g.line.tu += l.tu
         g.line.negs += l.negs
@@ -697,6 +721,6 @@ export function groups(ms: MatchRec[], roster: string[]): Group[] {
     }
   }
   return [...by.values()]
-    .map(({ pf, pa, ...g }) => ({ ...g, forAvg: pf / g.games, againstAvg: pa / g.games }))
+    .map(({ pf, pa, mins, ...g }) => ({ ...g, forAvg: per16(pf, mins), againstAvg: per16(pa, mins) }))
     .sort((a, b) => a.names.length - b.names.length || b.games - a.games)
 }

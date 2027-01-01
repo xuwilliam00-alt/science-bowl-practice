@@ -28,6 +28,7 @@ import {
   type Member as LMember,
   type Mode,
   type TeamStats,
+  per16,
 } from './teamstats'
 import { nearPool, tossupsOnly } from './training'
 import { isMisc, subName, type Profile, type Question, type Sub } from './types'
@@ -940,7 +941,7 @@ function Stats({ ctx, head, tabs }: PageProps) {
                     {Math.abs(p.net)}
                   </td>
                   <td className="num" title={`toss-up points only, over ${p.games} match${p.games === 1 ? '' : 'es'}`}>
-                    {p.ppg == null ? '—' : p.ppg.toFixed(2)}
+                    {p.ppg == null ? '—' : p.ppg.toFixed(1)}
                   </td>
                   <td className="num">{p6f(p.p6)}</td>
                   <td className="num">{pc(p.right)}</td>
@@ -1048,7 +1049,7 @@ function Together({ ms, names }: { ms: MatchRec[]; names: string[] }) {
                 {g.ties ? `–${g.ties}` : ''}
               </td>
               <td className="num">
-                {g.forAvg.toFixed(1)} / {g.againstAvg.toFixed(1)}
+                {g.forAvg?.toFixed(1) ?? '—'} / {g.againstAvg?.toFixed(1) ?? '—'}
               </td>
               <td className="num">{g.line.tu}</td>
               <td className="num">{g.line.negs}</td>
@@ -1065,7 +1066,7 @@ function Together({ ms, names }: { ms: MatchRec[]; names: string[] }) {
 
 function HeadToHead({ recs, names }: { recs: VsRec[]; names: string[] }) {
   const list = rivalries(recs, names)
-  const ppg = (l: { net: number; games: number }) => (l.games ? (l.net / l.games).toFixed(2) : '—')
+  const ppg = (l: { net: number; mins: number }) => per16(l.net, l.mins)?.toFixed(1) ?? '—'
   return (
     <Card title="Against each other">
       {!list.length ? (

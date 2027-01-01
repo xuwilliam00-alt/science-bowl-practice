@@ -33,7 +33,7 @@ import {
   type Timing,
 } from '../src/rules'
 type T = 'A' | 'B'
-import { aiLine, CHAT, cleanLine, HEARD, LINES, say1, threadLength, type Kind } from './banter'
+import { aiLine, CHAT, claimsNeg, cleanLine, HEARD, LINES, say1, threadLength, type Kind } from './banter'
 const BOT_NAMES = [
   'Ada',
   'Boyle',
@@ -187,6 +187,27 @@ const SUBS = ['math', 'physics', 'biology', 'chemistry', 'earth-space', 'energy'
 
 /** One Durable Object per room code. It owns the game: seats, clocks, buzz order, scoring, pause/break rules, chat. */
 /** Seconds a player gets to answer after buzzing, based on how long the answer is (never under 2). Plain numbers in math/physics: 2 s and up. Other typed answers: about 2.4 s for a one-character answer up to 10 s for a long one (+2 s for formulas). Picking a lettered choice: 2 to 5 s. */
+/** A room is kept in storage this long after its last change. */
+const KEEP_MS = 12 * 3600_000,
+  CHUNK = 30_000, // characters per stored value, well under the size limit even for non-Latin text
+  LONG = new Set(['usedTu', 'qlog', 'exMap', 'chatLog']),
+  NOT_SAVED = new Set(['state', 'env', 'pl', 'iv', 'last', 'tickN', 'dirty', 'stored', 'savedAt', 'savedSig'])
+/** JSON that keeps Sets, Maps and the Infinity used in bot plans. */
+const encode = (v: unknown) =>
+  JSON.stringify(v, (_, x) =>
+    x instanceof Set
+      ? { $set: [...x] }
+      : x instanceof Map
+        ? { $map: [...x] }
+        : x === Infinity || x === -Infinity
+          ? { $num: String(x) }
+          : x
+  )
+const decode = (s: string) =>
+  JSON.parse(s, (_, x) =>
+    x && typeof x === 'object' ? (x.$set ? new Set(x.$set) : x.$map ? new Map(x.$map) : x.$num ? Number(x.$num) : x) : x
+  )
+
 export class Room {
   pl = new Map<string, Pl>()
   host = ''
@@ -304,7 +325,98 @@ export class Room {
   constructor(
     public state: any,
     public env: any
-  ) {}
+  ) {
+    // the server can restart a room at any time (a deploy, a platform move, a crash): bring the game back first
+    if (state?.storage) state.blockConcurrencyWhile(() => this.restore())
+  }
+  /** What is already in storage, so only what changed is written again. */
+  stored = new Map<string, string>()
+  savedAt = 0
+  savedSig = ''
+  /** Writes the room to storage. The long fields have their own entries so a busy game does not rewrite them all. */
+  save() {
+    const store = this.state?.storage
+    if (!store) return
+    this.savedAt = Date.now()
+    const parts: Record<string, unknown> = { core: {} },
+      core = parts.core as Record<string, unknown>
+    for (const [k, v] of Object.entries(this)) {
+      if (NOT_SAVED.has(k)) continue
+      if (LONG.has(k)) parts[k] = v
+      else core[k] = v
+    }
+    core.pl = [...this.pl.values()].map(({ ws: _ws, ...p }) => p)
+    const put: Record<string, string> = {}
+    for (const [k, v] of Object.entries(parts)) {
+      const s = encode(v)
+      if (this.stored.get(k) === s) continue
+      this.stored.set(k, s)
+      const n = Math.ceil(s.length / CHUNK) || 1
+      for (let i = 0; i < n; i++) put[k + ':' + i] = s.slice(i * CHUNK, (i + 1) * CHUNK)
+      put[k + ':n'] = String(n)
+    }
+    if (!Object.keys(put).length) return
+    // the time is only stamped when something changed, so an idle room is not written over and over
+    put.at = String(this.savedAt)
+    const failed = (e: unknown) => {
+      this.stored.clear()
+      console.error('room save failed', e)
+    }
+    try {
+      // storage takes at most 128 entries at a time
+      const entries = Object.entries(put)
+      for (let i = 0; i < entries.length; i += 128)
+        void Promise.resolve(store.put(Object.fromEntries(entries.slice(i, i + 128)))).catch(failed)
+    } catch (e) {
+      failed(e)
+    }
+  }
+  async restore() {
+    try {
+      const all: Map<string, string> = await this.state.storage.list(),
+        at = Number(all.get('at'))
+      if (!at) return
+      if (Date.now() - at > KEEP_MS) return void (await this.state.storage.deleteAll())
+      const read = (k: string) => {
+        const n = Number(all.get(k + ':n'))
+        if (!n) return undefined
+        let s = ''
+        for (let i = 0; i < n; i++) s += all.get(k + ':' + i) || ''
+        this.stored.set(k, s)
+        return decode(s)
+      }
+      const core: any = read('core')
+      if (!core) return
+      const { pl, ...fields } = core
+      Object.assign(this, fields)
+      for (const k of LONG) {
+        const v = read(k)
+        if (v !== undefined) (this as any)[k] = v
+      }
+      // bots come straight back; people take their seats again when their browser reconnects
+      for (const p of pl as Pl[]) {
+        if (p.bot) this.pl.set(p.id, { ...p, ws: null })
+        else if (p.seat) this.gone.set(p.id, { seat: p.seat, elo: p.elo })
+      }
+      const away = Date.now() - at
+      this.last = Date.now()
+      this.ownerGone = Date.now()
+      this.judging = false
+      this.reviewing = false
+      this.btyping = false
+      // a game in progress comes back paused, exactly where it was
+      if (this.phase === 'play' && !this.paused) {
+        this.paused = true
+        this.pauseAt = at
+        this.pauseMid = ['read', 'win', 'ans', 'bonus'].includes(this.st)
+        if (this.st === 'ans' || this.st === 'bonus') this.dl = Math.max(this.dl, at + 5000)
+      } else if (this.phase === 'break') this.dl += away
+      for (const held of [this.chHold, this.decide, this.repl, this.botReq]) if (held) held.until += away
+      if (this.paused) this.req.resume.clear()
+    } catch (e) {
+      console.error('room restore failed', e)
+    }
+  }
   async team_(path: string, body: unknown): Promise<any> {
     const r = await this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName('main')).fetch(
         new Request('https://do/api/internal/team-' + path, { method: 'POST', body: JSON.stringify(body) })
@@ -459,6 +571,7 @@ export class Room {
       players,
       human,
       np: this.cfg.np,
+      mins: Math.round((this.playedMs() / 60000) * 100) / 100,
       qs,
     }
     void this.team_('match', { rec })
@@ -549,7 +662,7 @@ export class Room {
       }
     } // the same person opened a second tab or reconnected: the new connection takes over
     let back = !!prev
-    if (!prev && g && this.phase !== 'lobby') {
+    if (!prev && g) {
       const [tm, r] = g.seat.split('-')
       if ((r === 'C' ? 0 : +r) < this.size(tm as T) && ![...this.pl.values()].some(x => x.seat === g.seat)) {
         p.seat = g.seat
@@ -576,7 +689,15 @@ export class Room {
     const was = this.feed
     this.pickFeed()
     if (was === id && this.feed === id && this.st === 'load') this.need() // the same person on a new connection has not seen the request
-    if (!this.iv) this.iv = setInterval(() => this.tick(), 250)
+    if (!this.iv)
+      this.iv = setInterval(() => {
+        // one bad tick must not take the whole room down
+        try {
+          this.tick()
+        } catch (e) {
+          console.error('room tick failed', e)
+        }
+      }, 250)
     ws.addEventListener('message', (e: any) => {
       try {
         this.msg(p, JSON.parse(e.data))
@@ -590,7 +711,7 @@ export class Room {
   drop(p: Pl) {
     if (this.pl.get(p.id) !== p) return // a newer connection from the same person already replaced this one
     this.pl.delete(p.id)
-    if (this.phase !== 'lobby' && p.seat && !p.bot) this.gone.set(p.id, { seat: p.seat, elo: p.elo })
+    if (p.seat && !p.bot) this.gone.set(p.id, { seat: p.seat, elo: p.elo })
     this.sys(`${p.name} left.`)
     if (this.host === p.id) this.ownerGone = Date.now()
     if (this.botReq?.by === p.id) this.botReq = null
@@ -599,15 +720,13 @@ export class Room {
     if (!this.humans().length) {
       this.queue = []
       this.botReq = null
-      for (const b of this.bots()) if (!this.scrim || this.phase !== 'lobby') this.pl.delete(b.id)
-      if (this.phase !== 'lobby') {
-        this.scrim = null
-        this.reserved = {}
-      }
+      // nothing is thrown away: the game waits, paused, for someone to come back
+      if (this.phase === 'play' && !this.paused) this.halt()
       clearInterval(this.iv)
       this.iv = null
     }
     this.dirty = true
+    this.save()
   }
   claim(id: string) {
     this.host = id
@@ -631,6 +750,17 @@ export class Room {
   idleQn = -1
   /** The host, rather than the bot captains, decides when a break ends early. */
   hostBreak = false
+  /** What the queued packets still hold, as last reported by the browser that supplies the questions. */
+  pkInfo: { left: number; d: number; bq: number; key: string } | null = null
+  /** The packet count while it limits the game: packets are being played in order and the report matches the queue.
+   *  Once the queue is used up and AI-written questions have taken over, the clock is the only limit again. */
+  pkLive() {
+    const r = this.rules,
+      p = this.pkInfo
+    if (!r.ino || !r.pk.length || !p || p.key !== r.pk.join('\n')) return null
+    if (!p.left && this.q && !r.pk.includes(this.q.pk || '')) return null
+    return { left: p.left, d: p.d, bq: p.bq }
+  }
   /** The subject of a voided toss-up: the question that replaces it is drawn from the same one. */
   redoSub = ''
   nextSub(): string {
@@ -820,18 +950,29 @@ export class Room {
   whoIn() {
     return [...new Set([...this.qIn, ...this.ev.map(x => x.pid).filter(Boolean)])] as string[]
   }
+  /** Game-clock time used so far. */
+  playedMs() {
+    const per = this.cfg.perMin * 60000
+    return (
+      Math.min(this.half - 1, this.cfg.np) * per +
+      Math.max(0, this.half - 1 - this.cfg.np) * OT_MS +
+      Math.max(0, (this.half > this.cfg.np ? OT_MS : per) - Math.max(0, this.clock))
+    )
+  }
   /** Toss-ups still expected, for the projected score: the game's own pace once there is enough of it, otherwise about 35 s each. */
   projLeft() {
     if (this.phase === 'over' || this.phase === 'lobby') return 0
     const per = this.cfg.perMin * 60000,
       time = this.clock + Math.max(0, this.cfg.np - this.half) * per,
       n = this.qlog.length
-    const full =
-      Math.min(this.half - 1, this.cfg.np) * per +
-      Math.max(0, this.half - 1 - this.cfg.np) * OT_MS +
-      Math.max(0, (this.half > this.cfg.np ? OT_MS : per) - this.clock)
-    const each = n >= 4 && full > 0 ? Math.min(60000, Math.max(12000, full / n)) : 35000
-    return Math.round((time / each) * 10) / 10
+    const full = this.playedMs()
+    const each = n >= 4 && full > 0 ? Math.min(60000, Math.max(12000, full / n)) : 35000,
+      byClock = Math.round((time / each) * 10) / 10,
+      pk = this.pkLive()
+    if (!pk) return byClock
+    // a toss-up nobody has buzzed on yet has been drawn from the packet but is still to be played
+    const inPlay = ['read', 'win', 'ans'].includes(this.st) && !this.ev.some(x => x.kind === 'tu') ? 1 : 0
+    return Math.min(byClock, pk.left + inPlay)
   }
   add(kind: 'tu' | 'bn', t: T, pts: number) {
     this.score[t] += pts
@@ -1386,6 +1527,18 @@ export class Room {
           this.applyRepl(m.q)
         }
         return
+      case 'pk': {
+        if (!feeder || !Number.isFinite(+m.left)) return
+        const num = (v: any, lo: number, hi: number) => Math.min(hi, Math.max(lo, +v || 0))
+        this.pkInfo = {
+          left: Math.round(num(m.left, 0, 100000)),
+          d: num(m.d, 0, 10),
+          bq: num(m.bq, 0, 1),
+          key: String(m.key || ''),
+        }
+        this.dirty = true
+        return
+      }
       case 'low':
         if (feeder && Number.isFinite(+m.n)) {
           const n = Math.max(0, Math.round(+m.n))
@@ -1603,8 +1756,12 @@ export class Room {
     this.chatLog.push(`${who.replace('🤖', '').trim()}: ${text}`)
     if (this.chatLog.length > 8) this.chatLog.shift()
   }
-  line(kind: Kind, to?: Pl | null) {
-    return say1(LINES[kind], this.used, nm(to))
+  negged(p?: Pl | null) {
+    return !!p && (this.ps[p.id]?.neg || 0) > 0
+  }
+  /** `about` is who a neg in the line would refer to: the person spoken to, or the speaker for an apology. */
+  line(kind: Kind, to?: Pl | null, about = to) {
+    return say1(LINES[kind], this.used, nm(to), this.negged(about))
   }
   /** A bot says something at someone, which may turn into a long argument. Only one argument runs at a time. */
   provoke(b: Pl, to: Pl | null | undefined, kind: Kind, scope: 'main' | 'team', delay = 1200) {
@@ -1658,7 +1815,7 @@ export class Room {
       }
     } else if (kind === 'neg' || kind === 'miss') {
       const neg = kind === 'neg'
-      if (who?.bot && chance(neg ? 0.45 : 0.3)) this.say(who, mates(T), this.line('sorry'), 900)
+      if (who?.bot && chance(neg ? 0.45 : 0.3)) this.say(who, mates(T), this.line('sorry', null, who), 900)
       if (who && chance(neg ? 0.5 : 0.28)) {
         const m = one(T)
         if (m) this.provoke(m, who, neg ? 'blame' : 'blameMiss', mates(T), 2000)
@@ -1715,7 +1872,7 @@ export class Room {
     const mine = this.team(b) === this.team(p),
       rule = HEARD.find(r => r.re.test(low)),
       pool = rule ? (mine ? rule.mate : rule.foe) : mine ? CHAT.mate : CHAT.foe
-    return say1(pool, this.used, nm(p)).replace('{score}', this.scoreText(this.team(b)!))
+    return say1(pool, this.used, nm(p), this.negged(p)).replace('{score}', this.scoreText(this.team(b)!))
   }
   /** Now and then the AI writes the reply instead of a stock line. It is given the chat and the score, never a live answer. */
   aiReply(b: Pl, p: Pl, scope: 'main' | 'team', fallback: string, delay: number): boolean {
@@ -1726,13 +1883,16 @@ export class Room {
     const t = this.team(b)!,
       ac = new AbortController(),
       to = setTimeout(() => ac.abort(), 5000)
-    void gemini(this.env, aiLine(nm(b), this.team(p) === t, nm(p), this.scoreText(t), this.chatLog), {
+    const negs = [...this.pl.values()].filter(x => this.negged(x)).map(x => nm(x))
+    void gemini(this.env, aiLine(nm(b), this.team(p) === t, nm(p), this.scoreText(t), this.chatLog, negs), {
       json: true,
       temp: 1,
       maxTokens: 120,
       signal: ac.signal,
     })
       .then(r => cleanLine(JSON.parse((r.match(/\{[\s\S]*\}/) || ['{}'])[0]).line))
+      // talk of a neg is dropped unless the person replied to has one
+      .then(line => (claimsNeg(line) && !this.negged(p) ? '' : line))
       .catch(() => '')
       .then(line => {
         clearTimeout(to)
@@ -1943,7 +2103,7 @@ export class Room {
     const mine = this.team(b) === this.team(p),
       say = (line: string) => ({ scope, line })
     const heard = !asks && HEARD.slice(0, 1).find(r => r.re.test(low))
-    if (heard) return say(say1(mine ? heard.mate : heard.foe, this.used, nm(p)))
+    if (heard) return say(say1(mine ? heard.mate : heard.foe, this.used, nm(p), this.negged(p)))
     if (/\b(gg|good game)\b/.test(low)) return say(pick(REPLY.gg))
     if (/\b(good luck|glhf|gl)\b/.test(low)) return say(pick(REPLY.luck))
     if (/\b(good at|best subject|strong|mains?)\b/.test(low))
@@ -2838,7 +2998,9 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
   // ---- computer players ----
   /** Rough number of toss-ups still to come, from the time left in the game (about 35 s each). */
   tossupsLeft() {
-    return Math.max(1, Math.ceil((this.clock + Math.max(0, this.cfg.np - this.half) * this.cfg.perMin * 60000) / 35000))
+    const byClock = Math.ceil((this.clock + Math.max(0, this.cfg.np - this.half) * this.cfg.perMin * 60000) / 35000),
+      pk = this.pkLive()
+    return Math.max(1, pk ? Math.min(byClock, pk.left + 1) : byClock)
   }
   behind(T: T) {
     return this.score[T] < this.score[other(T)]
@@ -2867,14 +3029,17 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     }
     this.botDiscipline()
   }
-  /** Teammates don't neg over each other: if one bot on a side knows the answer, the others hold their guesses. */
+  /** Bots mostly leave a question to the teammate who knows it, but a trigger-happy one sometimes jumps in first anyway. */
   botDiscipline() {
     for (const T of ['A', 'B'] as T[]) {
       const mine = this.active(T)
       if (mine.some(b => this.bplan[b.id]?.mode === 'know'))
         for (const b of mine) {
           const pl = this.bplan[b.id]
-          if (pl?.mode === 'gamble') Object.assign(pl, { mode: 'none', at: Infinity, winT: Infinity })
+          const jumps = b.bot!.style === 'aggressive' ? 0.8 : b.bot!.style === 'patient' ? 0.15 : 0.55
+          // only a buzz during the reading can get in first, so a guess made after it is always held
+          if (pl?.mode === 'gamble' && !(pl.at < Infinity && Math.random() < jumps))
+            Object.assign(pl, { mode: 'none', at: Infinity, winT: Infinity })
         }
     }
   }
@@ -2918,12 +3083,17 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     this.botCaptains(now)
     if (this.st === 'read') {
       const read = this.rt.filter(x => x <= now - this.ts).length
-      for (const b of this.bots()) {
-        const pl = this.bplan[b.id]
-        if (!pl || pl.at === Infinity || read < pl.at) continue
-        const side = this.team(b)
-        if (side && this.locked.has(other(side))) continue // the other side has missed: hear the whole question, then answer
-        return void this.buzz(b)
+      const ready = this.bots().filter(b => {
+        const pl = this.bplan[b.id],
+          side = this.team(b)
+        // not if the other side has missed: then they hear the whole question and answer after it
+        return !!pl && pl.at !== Infinity && read >= pl.at && !(side && this.locked.has(other(side)))
+      })
+      if (ready.length) {
+        // whoever wanted in earliest gets it; a tie is a coin flip, so neither team is favoured by seat order
+        const first = Math.min(...ready.map(b => this.bplan[b.id].at)),
+          tied = ready.filter(b => this.bplan[b.id].at === first)
+        return void this.buzz(tied[Math.floor(Math.random() * tied.length)])
       }
     } else if (this.st === 'win') {
       for (const b of this.bots()) {
@@ -2934,7 +3104,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
         pl.wd ??=
           pl.winT !== Infinity
             ? pl.winT * 1000
-            : (700 + Math.random() * 2200) *
+            : (250 + Math.random() * 1000) *
               (1 -
                 0.3 *
                   Math.max(
@@ -3227,6 +3397,11 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       this.dirty = false
       this.broadcast()
     }
+    const sig = `${this.phase}|${this.st}|${this.qn}|${this.score.A}|${this.score.B}|${this.paused}`
+    if (sig !== this.savedSig || now - this.savedAt >= 3000) {
+      this.savedSig = sig
+      this.save()
+    }
   }
   broadcast() {
     const now = Date.now()
@@ -3303,6 +3478,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       ps: this.ps,
       heard: this.heard(),
       left: this.projLeft(),
+      pk: this.pkLive(),
       bp: this.bp,
       typed: this.typed,
       as: this.asec,

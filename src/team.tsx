@@ -26,7 +26,7 @@ import { Tex } from './tex'
 import { isRated, Match } from './match'
 import { meme } from './memes'
 import { coach, getCode, setCode, store } from './platform'
-import { fmtP6, momentum, PACE_MIN, p6, playerRuns, proj, signed } from './pace'
+import { fmtP6, momentum, PACE_MIN, p6, playerRuns, proj, signed, trend } from './pace'
 import { Advice } from './advice'
 import { analyze, fromLog } from './analysis'
 import { clamp, confOf, expected, qMeta, takeHids, topic, unrate, upd } from './engine'
@@ -50,6 +50,7 @@ import {
   periodName,
   picksPackets,
   remainingInBank,
+  packetRest,
   rulesText,
   selectFromBank,
   TIMING_FIELDS,
@@ -321,7 +322,7 @@ const sg = (x: number, d = 3) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d)
 /** Hotkeys players can change (saved in this browser). A key can be one key or two quick presses (like "cc"). */
 const HK: [string, string, string][] = [
   ['buzz', 'Buzz', ' '],
-  ['pause', 'Pause / unpause (captain)', 'p'],
+  ['pause', 'Pause / unpause (captain)', 'pp'],
   ['resume', 'Unpause (captain)', 'u'],
   ['challenge', 'Open challenge (captain)', 'cc'],
   ['endbreak', 'End break (captain)', 'e'],
@@ -346,6 +347,7 @@ const loadKeys = (): Record<string, string> => {
     /* defaults */
   }
   if (o.resume === 'r' && !o.return) delete o.resume /* the old default would swallow the first press of RR */
+  if (o.pause === 'p') delete o.pause // the old default: a single stray press paused the game
   return Object.fromEntries(
     HK.map(([k, , d]) => [k, typeof o[k] === 'string' && o[k].length >= 1 && o[k].length <= 2 ? o[k] : d])
   )
@@ -648,6 +650,22 @@ function Room({
     const g = i < 0 ? undefined : Q.splice(i, 1)[0]
     return g ? { ...g, sub } : g // whatever the AI labelled it, it was written for this subject
   }
+  /** The server has no question bank, so the browser that supplies questions tells it what the queued packets still hold. */
+  const pkSent = useRef('')
+  const sendPacketRest = () => {
+    const s = R.current.S
+    if (!s || s.feed !== R.current.me) return void (pkSent.current = '')
+    const rules = cleanRules(s.rules),
+      rest = packetRest(rules, store.roomBank(), used.current)
+    if (!rest) return void (pkSent.current = '')
+    const msg = { t: 'pk', ...rest, key: rules.pk.join('\n') },
+      sig = JSON.stringify(msg)
+    // sent again if the server lost it (a new game or a restart), not only when it changes
+    if (sig !== pkSent.current || !s.pk) {
+      pkSent.current = sig
+      send(msg)
+    }
+  }
   const hostNeed = async (rules?: any, rep?: any, sub?: string, strict?: boolean) => {
     setErr('')
     let q: any = null
@@ -671,6 +689,7 @@ function Room({
           ),
         }
       send({ t: rep ? 'rq' : 'q', q })
+      sendPacketRest()
     } else setErr('Couldn’t get a question (check your connection / Gemini setup).')
   }
   /** True when a chat message pings this player: @name, @first-name, @A-1 / @A-C / @A-Captain (your seat), or @all / @everyone / @here. */
@@ -1187,7 +1206,7 @@ function Room({
       }
       w.onclose = () => {
         if (dead || ws.current !== w) return
-        if (tries < 10) {
+        if (tries < 40) {
           tries++
           setErr(`Reconnecting… (attempt ${tries})`)
           retry = setTimeout(connect, Math.min(500 * tries, 4000))
@@ -1249,6 +1268,7 @@ function Room({
   useEffect(() => {
     if ((panel === 'ch' || panel === 'rp') && S && !['gap', 'bgap', 'bonus'].includes(S.st)) setPanel(null)
   })
+  useEffect(sendPacketRest, [S?.feed, S?.qn, S?.st, S?.phase, (S?.rules?.pk || []).join('\n'), S?.rules?.ino])
   useEffect(() => {
     if (auto && chatBox.current) chatBox.current.scrollTop = chatBox.current.scrollHeight
   }, [chat.length, tab, auto, page, S?.phase])
@@ -1592,7 +1612,23 @@ function Room({
       S.endReq === kind ? 'Ending after this one' : req.includes(mt!) ? `Keep the ${what} going` : `End ${what} early`,
       S.endReq === kind ? 'click to cancel' : `${req.length}/2 captains agree`,
       S.phase === 'play',
-      () => send({ t: 'endearly', kind })
+      async () => {
+        // asking (or agreeing) needs a second click; taking it back does not
+        const backingOut = S.endReq === kind || req.includes(mt!)
+        if (
+          !backingOut &&
+          !(await confirmBox(
+            `End ${what} early?`,
+            kind === 'game'
+              ? 'The game finishes after the current question, with the score as it then stands.'
+              : `The ${what} finishes after the current question.`,
+            `End ${what}`,
+            'Keep playing'
+          ))
+        )
+          return
+        send({ t: 'endearly', kind })
+      }
     )
   const goBonus = S.st === 'bgap' && mt === S.won
   const decideBox = S.decide && (
@@ -2221,7 +2257,10 @@ function Room({
         </div>
       </div>
       <div className="olobby-g">
-        {rosterCards}
+        <div className="olobby-l">
+          {rosterCards}
+          {S.phase === 'lobby' && chatCard}
+        </div>
         <div className="olobby-s">
           {S.phase === 'lobby' && (
             <div className="card osetup">
@@ -2320,7 +2359,7 @@ function Room({
           )}
           {over && questionArea}
           {watching}
-          {chatCard}
+          {S.phase !== 'lobby' && chatCard}
         </div>
       </div>
     </div>
@@ -2342,7 +2381,9 @@ function Room({
                   <th>Rating</th>
                   <th title="Net points: +4 for each correct toss-up, −4 for each neg">Net pts</th>
                   <th title="Average net points per 6 toss-ups played">P6</th>
-                  <th title="P6 over the last 15 toss-ups, newer ones counting more">Momentum</th>
+                  <th title="P6 over the last 6 toss-ups, the newest counting most. Green: above P6. Red: below P6.">
+                    Momentum
+                  </th>
                   <th title="Net points projected for the whole game at this pace">PROJ</th>
                 </tr>
               </thead>
@@ -2370,7 +2411,19 @@ function Room({
                         <b>{signed(S.ps[p.id]?.pts || 0)}</b>
                       </td>
                       <td>{fmtP6(p6(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.phase === 'over'))}</td>
-                      <td>{fmtP6(momentum(playerRuns(qlog, p.id), S.phase === 'over'))}</td>
+                      {(() => {
+                        const m = momentum(playerRuns(qlog, p.id), S.phase === 'over'),
+                          t = trend(m, p6(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.phase === 'over'))
+                        return (
+                          <td
+                            className={t ? 'mom ' + t : 'mom'}
+                            title={t ? (t === 'up' ? 'Above their P6' : 'Below their P6') : undefined}
+                          >
+                            {t === 'up' ? '▲ ' : t === 'down' ? '▼ ' : ''}
+                            {fmtP6(m)}
+                          </td>
+                        )
+                      })()}
                       <td>
                         {S.phase === 'lobby'
                           ? '—'
@@ -2390,8 +2443,9 @@ function Room({
           </div>
           <div className="mu" style={{ fontSize: 12.5, marginTop: 6 }}>
             Net points count negs as −4. P6 is net points per 6 toss-ups the player was in for. MOMENTUM is P6 over the
-            last 15 of those, with newer toss-ups counting more. PROJ is the projected final net total at that pace; it
-            shows a dash for the first {PACE_MIN - 1} toss-ups and equals the real total at the end.
+            last 6 of those, each counting twice as much as the one before: green ▲ is above the player’s P6, red ▼
+            below. PROJ is the projected final net total at that pace; it shows a dash for the first {PACE_MIN - 1}{' '}
+            toss-ups and equals the real total at the end.
           </div>
         </div>
         <ScoreByQ S={S} log={qlog} NM={NM} />

@@ -912,3 +912,59 @@ kbd.okbd {
   width: auto;
   flex: none;
 }
+
+/* momentum against P6 (the arrow says it too, so it never rests on colour alone) */
+td.mom {
+  white-space: nowrap;
+}
+td.mom.up {
+  color: var(--ok);
+  font-weight: 700;
+}
+td.mom.down {
+  color: var(--bad);
+  font-weight: 700;
+}
+
+/* lobby setup: compact rows, and a long dropdown never squeezes its label into a column of letters */
+.osetup label {
+  padding: 2px 0;
+}
+.osetup select {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  min-height: 0;
+}
+.osetup label.olvl {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.osetup label.olvl select {
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+}
+.oready .olist {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* rosters with the chat under them, setup beside: the lobby fits a laptop screen */
+.olobby-g {
+  grid-template-columns: minmax(0, 2fr) minmax(250px, 0.8fr);
+}
+.olobby-l {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.olobby-l > :nth-child(n + 3) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 900px) {
+  .olobby-g,
+  .olobby-l {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

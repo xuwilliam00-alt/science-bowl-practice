@@ -9,7 +9,7 @@ function roomRating(p: any) {
   const ov = overall(p)
   return { elo: ov == null ? null : Math.round(Math.min(10, Math.max(0, ov)) * 1000) / 1000, sr }
 }
-import { SUBS, type MatchRec, type Side } from '../src/teamstats'
+import { matchMins, SUBS, type MatchRec, type Side } from '../src/teamstats'
 
 export const MAX_MEMBERS = 5,
   KEEP_MATCHES = 200,
@@ -264,6 +264,7 @@ export async function roomRoutes(A: Accounts, path: string, b: any): Promise<any
       const slim = {
         ts: rec.ts,
         score: rec.score,
+        mins: matchMins(rec),
         players: rec.players,
         qs: rec.qs.map(({ sub, ev, inn }) => ({ sub, ev, inn })),
       }

@@ -14,8 +14,8 @@ Date.now = () => clock
 ;(globalThis as any).setInterval = () => 1
 ;(globalThis as any).clearInterval = () => {}
 
-function make() {
-  const room: any = new Room({}, {}),
+function make(state: any = {}) {
+  const room: any = new Room(state, {}),
     got: Record<string, any[]> = {}
   room.review = async () => room.next_ruling
   const join = (name: string, key: string) => {
@@ -314,7 +314,61 @@ function pings() {
   )
 }
 
-scoring().then(() => {
+/** A server restart must not lose the game. */
+async function restart() {
+  const disk = new Map<string, string>()
+  let ready: Promise<unknown> = Promise.resolve()
+  const state = {
+    blockConcurrencyWhile: (f: () => Promise<unknown>) => (ready = f()),
+    storage: {
+      put: async (o: Record<string, string>) => {
+        for (const [k, v] of Object.entries(o)) {
+          check('stored values stay under the size limit', v.length <= 30000)
+          disk.set(k, v)
+        }
+      },
+      list: async () => new Map(disk),
+      deleteAll: async () => disk.clear(),
+    },
+  }
+  const a = make(state),
+    host = a.join('Ann', 'ann-key-0000')
+  host({ t: 'seat', seat: 'A-C' })
+  a.room.phase = 'play'
+  a.room.st = 'gap'
+  a.room.score = { A: 24, B: 10 }
+  a.room.qn = 7
+  a.room.clock = 123000
+  a.room.dl = clock + 4000
+  a.room.usedTu = new Set(Array.from({ length: 900 }, (_, i) => 'a fairly long toss-up text number ' + i))
+  a.room.bplan = { x: { at: Infinity } }
+  const me = a.room.pl.values().next().value.id
+  a.room.ps[me] = { tu: 2, neg: 1, pts: 4 }
+  a.run(4000)
+  const b = make(state)
+  await ready
+  const r = b.room
+  check('the score survives a restart', r.score.A === 24 && r.score.B === 10, r.score)
+  check('so do the question number and clock', r.qn === 7 && r.clock <= 123000 && r.clock > 100000, [r.qn, r.clock])
+  check('and the used questions', r.usedTu.size === 900 && r.usedTu.has('a fairly long toss-up text number 5'))
+  check('and the bots’ plans', r.bplan.x.at === Infinity)
+  check('the game comes back paused', r.paused === true && r.phase === 'play')
+  b.join('Ann', 'ann-key-0000')
+  const p = [...r.pl.values()].find((x: any) => !x.bot) as any
+  check('the player gets the same seat and stats back', p.seat === 'A-C' && r.ps[p.id].pts === 4, p.seat)
+  // leaving an all-bot game does not delete the bots
+  r.pl.set('bot1', { id: 'bot1', name: 'Bot', seat: 'B-C', ws: null, elo: 5, bot: { style: 'balanced' } })
+  r.paused = false
+  r.drop(p)
+  check('bots stay and the game pauses when the last person leaves', r.pl.has('bot1') && r.paused)
+  clock += 13 * 3600_000
+  const c = make(state)
+  await ready
+  check('a room abandoned for half a day starts fresh', c.room.phase === 'lobby' && disk.size === 0)
+}
+
+scoring().then(async () => {
+  await restart()
   bonus()
   pings()
   console.log(fails ? `room: ${fails} failed` : 'room: all passed')

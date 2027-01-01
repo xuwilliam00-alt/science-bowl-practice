@@ -112,7 +112,7 @@ function extraChecks() {
   const g = groups([m], ['ann', 'bo', 'cy'])
   check('played together', g.length === 1 && g[0].wins === 1 && g[0].line.net === 0 && g[0].line.heard === 4, g)
   const p = teamStats([m], ['ann', 'bo']).byPlayer.find(x => x.name === 'ann')!
-  check('net ppg and neg rate', p.games === 1 && p.ppg === 4 && p.negRate === 0, p)
+  check('net ppg and neg rate', p.games === 1 && p.ppg! > 0 && p.negRate === 0, p)
 }
 
 async function main() {

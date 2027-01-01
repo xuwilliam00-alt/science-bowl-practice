@@ -612,166 +612,174 @@ export function PlaySetup({
       <div className="mu">A match has a length, a winner and a recap.</div>
       <div className="mgrid">
         <div className="card setup">
-          <h3>Format</h3>
-          <div className="opts five">
-            {(
-              [
-                [10, 'Sprint', '10 toss-ups'],
-                [20, 'Standard', '20 toss-ups'],
-                [30, 'Long', '30 toss-ups'],
-                [-3, 'Best of 3', '3 × 10 toss-ups'],
-                [0, 'Open', 'Until you end it'],
-              ] as const
-            ).map(([n, t, x]) => (
-              <Opt key={n} on={len === n} set={() => setLen(n)} title={t} text={x} />
-            ))}
+          <div>
+            <h3>Format</h3>
+            <div className="opts five">
+              {(
+                [
+                  [10, 'Sprint', '10 toss-ups'],
+                  [20, 'Standard', '20 toss-ups'],
+                  [30, 'Long', '30 toss-ups'],
+                  [-3, 'Best of 3', '3 × 10 toss-ups'],
+                  [0, 'Open', 'Until you end it'],
+                ] as const
+              ).map(([n, t, x]) => (
+                <Opt key={n} on={len === n} set={() => setLen(n)} title={t} text={x} />
+              ))}
+            </div>
+            <h3>Opponent level</h3>
+            <div className="opts">
+              {(
+                [
+                  ['easy', 'Easy', '3.000'],
+                  ['medium', 'Medium', '5.000'],
+                  ['hard', 'Hard', '7.000'],
+                  ['match', 'Your level', 'Rated like you'],
+                ] as const
+              ).map(([k, t, x]) => (
+                <Opt
+                  key={k}
+                  on={P.p.bot === k}
+                  set={() =>
+                    mutate(c => {
+                      c.p.bot = k
+                    })
+                  }
+                  title={t}
+                  text={x}
+                />
+              ))}
+            </div>
+            <h3>Opponent style</h3>
+            <div className="opts">
+              {(
+                [
+                  [
+                    'balanced',
+                    'Balanced',
+                    'Buzzes once it has heard enough. Protects a lead, takes risks when behind.',
+                  ],
+                  ['aggressive', 'Sprinter', 'Buzzes early and negs more. Punish its mistakes.'],
+                  ['patient', 'Steady', 'Waits for the full clue. Rarely negs.'],
+                  ['specialist', 'Specialist', 'Strong in math and physics, weak elsewhere.'],
+                ] as const
+              ).map(([k, t, x]) => (
+                <Opt
+                  key={k}
+                  on={style === k}
+                  set={() =>
+                    mutate(c => {
+                      c.p.style = k
+                    })
+                  }
+                  title={t}
+                  text={x}
+                />
+              ))}
+            </div>
+            <p className="mu">
+              Every bot has stronger and weaker topics that stay the same from match to match. It never repeats your
+              wrong choice.
+            </p>
           </div>
-          <h3>Opponent level</h3>
-          <div className="opts">
-            {(
-              [
-                ['easy', 'Easy', '3.000'],
-                ['medium', 'Medium', '5.000'],
-                ['hard', 'Hard', '7.000'],
-                ['match', 'Your level', 'Rated like you'],
-              ] as const
-            ).map(([k, t, x]) => (
-              <Opt
-                key={k}
-                on={P.p.bot === k}
-                set={() =>
+          <div>
+            <h3>Subjects</h3>
+            <div className="row chips">
+              <button
+                aria-pressed={!sel.length}
+                className={!sel.length ? 'p' : ''}
+                onClick={() =>
                   mutate(c => {
-                    c.p.bot = k
+                    c.p.subjs = []
                   })
                 }
-                title={t}
-                text={x}
-              />
-            ))}
-          </div>
-          <h3>Opponent style</h3>
-          <div className="opts">
-            {(
-              [
-                ['balanced', 'Balanced', 'Buzzes once it has heard enough. Protects a lead, takes risks when behind.'],
-                ['aggressive', 'Sprinter', 'Buzzes early and negs more. Punish its mistakes.'],
-                ['patient', 'Steady', 'Waits for the full clue. Rarely negs.'],
-                ['specialist', 'Specialist', 'Strong in math and physics, weak elsewhere.'],
-              ] as const
-            ).map(([k, t, x]) => (
-              <Opt
-                key={k}
-                on={style === k}
-                set={() =>
-                  mutate(c => {
-                    c.p.style = k
-                  })
-                }
-                title={t}
-                text={x}
-              />
-            ))}
-          </div>
-          <p className="mu">
-            Every bot has stronger and weaker topics that stay the same from match to match. It never repeats your wrong
-            choice.
-          </p>
-          <h3>Subjects</h3>
-          <div className="row chips">
-            <button
-              aria-pressed={!sel.length}
-              className={!sel.length ? 'p' : ''}
-              onClick={() =>
+              >
+                All placed
+              </button>
+              {mains.length > 0 && (
+                <button
+                  aria-pressed={same(sel, mains)}
+                  className={same(sel, mains) ? 'p' : ''}
+                  onClick={() =>
+                    mutate(c => {
+                      c.p.subjs = mains
+                    })
+                  }
+                >
+                  My mains
+                </button>
+              )}
+              {subs.length > 2 && (
+                <button
+                  aria-pressed={same(sel, weakestTwo)}
+                  className={same(sel, weakestTwo) ? 'p' : ''}
+                  onClick={() =>
+                    mutate(c => {
+                      c.p.subjs = weakestTwo
+                    })
+                  }
+                >
+                  My weakest two
+                </button>
+              )}
+            </div>
+            <div className="row chips" style={{ marginTop: 8 }}>
+              {subs.map(s => (
+                <button
+                  key={s}
+                  className={sel.includes(s) ? 'p' : ''}
+                  aria-pressed={sel.includes(s)}
+                  onClick={() =>
+                    mutate(c => {
+                      c.p.subjs = sel.includes(s) ? sel.filter(x => x !== s) : [...sel, s]
+                    })
+                  }
+                >
+                  {subName(s)}
+                </button>
+              ))}
+            </div>
+            <Seg
+              label="Reading pace"
+              value={P.p.wpm}
+              options={[
+                [120, 'Slow'],
+                [160, 'Tournament'],
+                [220, 'Fast'],
+              ]}
+              set={v =>
                 mutate(c => {
-                  c.p.subjs = []
+                  c.p.wpm = v
                 })
               }
-            >
-              All placed
-            </button>
-            {mains.length > 0 && (
-              <button
-                aria-pressed={same(sel, mains)}
-                className={same(sel, mains) ? 'p' : ''}
-                onClick={() =>
-                  mutate(c => {
-                    c.p.subjs = mains
-                  })
-                }
-              >
-                My mains
-              </button>
-            )}
-            {subs.length > 2 && (
-              <button
-                aria-pressed={same(sel, weakestTwo)}
-                className={same(sel, weakestTwo) ? 'p' : ''}
-                onClick={() =>
-                  mutate(c => {
-                    c.p.subjs = weakestTwo
-                  })
-                }
-              >
-                My weakest two
-              </button>
-            )}
+            />
+            <Seg
+              label="Bonuses"
+              value={P.p.tuOnly ? 'tu' : 'pair'}
+              options={[
+                ['pair', 'Toss-up and bonus'],
+                ['tu', 'Toss-ups only'],
+              ]}
+              set={v =>
+                mutate(c => {
+                  c.p.tuOnly = v === 'tu'
+                })
+              }
+            />
+            <Seg
+              label="Questions"
+              value={P.p.src === 'bank' ? 'bank' : 'both'}
+              options={[
+                ['bank', 'Past packets'],
+                ['both', 'Include AI-written'],
+              ]}
+              set={v =>
+                mutate(c => {
+                  c.p.src = v as 'bank' | 'both'
+                })
+              }
+            />
           </div>
-          <div className="row chips" style={{ marginTop: 8 }}>
-            {subs.map(s => (
-              <button
-                key={s}
-                className={sel.includes(s) ? 'p' : ''}
-                aria-pressed={sel.includes(s)}
-                onClick={() =>
-                  mutate(c => {
-                    c.p.subjs = sel.includes(s) ? sel.filter(x => x !== s) : [...sel, s]
-                  })
-                }
-              >
-                {subName(s)}
-              </button>
-            ))}
-          </div>
-          <Seg
-            label="Reading pace"
-            value={P.p.wpm}
-            options={[
-              [120, 'Slow'],
-              [160, 'Tournament'],
-              [220, 'Fast'],
-            ]}
-            set={v =>
-              mutate(c => {
-                c.p.wpm = v
-              })
-            }
-          />
-          <Seg
-            label="Bonuses"
-            value={P.p.tuOnly ? 'tu' : 'pair'}
-            options={[
-              ['pair', 'Toss-up and bonus'],
-              ['tu', 'Toss-ups only'],
-            ]}
-            set={v =>
-              mutate(c => {
-                c.p.tuOnly = v === 'tu'
-              })
-            }
-          />
-          <Seg
-            label="Questions"
-            value={P.p.src === 'bank' ? 'bank' : 'both'}
-            options={[
-              ['bank', 'Past packets'],
-              ['both', 'Include AI-written'],
-            ]}
-            set={v =>
-              mutate(c => {
-                c.p.src = v as 'bank' | 'both'
-              })
-            }
-          />
         </div>
         <div className="side2">
           <div className="card">

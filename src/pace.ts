@@ -13,19 +13,26 @@ export const signed = (v: number | null): string =>
 /** P6 to the thousandth, everywhere it is shown. */
 export const fmtP6 = (v: number | null | undefined): string =>
   v == null ? '—' : (Math.round(v * 1000) / 1000 || 0).toFixed(3).replace('-', '−')
-/** Momentum: P6 over the last 15 toss-ups a player was in for, with newer ones counting more (the newest 15 times as much as the oldest of a full set). */
-export const MOMENTUM_N = 15
+/** Momentum: P6 over the last 6 toss-ups a player was in for, weighted heavily towards the newest: each one counts
+ *  twice as much as the one before it, so the latest toss-up is about half of the figure. */
+export const MOMENTUM_N = 6
 export const momentum = (pts: number[], over = false): number | null => {
   const last = pts.slice(-MOMENTUM_N)
   if (last.length < (over ? 1 : PACE_MIN)) return null
   let top = 0,
     bottom = 0
   last.forEach((v, i) => {
-    const w = i + 1
+    const w = 2 ** i
     top += w * v
     bottom += w
   })
   return (top / bottom) * 6
+}
+/** Which way momentum points against the player's whole-game P6, compared at the thousandth that is shown. */
+export const trend = (mom: number | null, p6v: number | null): 'up' | 'down' | null => {
+  if (mom == null || p6v == null) return null
+  const d = Math.round(mom * 1000) - Math.round(p6v * 1000)
+  return d > 0 ? 'up' : d < 0 ? 'down' : null
 }
 /** A player's net toss-up points on each question of the log they were in for, oldest first. Voided questions are left out. */
 export function playerRuns(

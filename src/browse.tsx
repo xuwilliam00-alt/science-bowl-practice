@@ -384,7 +384,11 @@ function QCard({ r, play }: { r: Row; play: (o: any) => void }) {
 }
 
 const PAGE = 25
-function Pager({ page, pages, go }: { page: number; pages: number; go: (p: number) => void }) {
+function Pager({ page, pages, go: goTo }: { page: number; pages: number; go: (p: number) => void }) {
+  const go = (p: number) => {
+    goTo(p)
+    document.querySelector('.qbmain')?.scrollTo(0, 0)
+  }
   return (
     <div className="row" style={{ margin: '8px 0', alignItems: 'center' }}>
       <button disabled={page <= 0} onClick={() => go(page - 1)}>
@@ -509,65 +513,71 @@ export function Database({ play, exit }: { play: (o: any) => void; exit: () => v
           By packet
         </button>
       </div>
-      <FilterBar rows={rows} f={f} set={set} sort={view === 'questions'} misc />
-      <div className="card">
-        <div className="row">
-          <label className="mu" style={{ flex: 2 }}>
-            <input type="checkbox" checked={inOrder} onChange={e => setInOrder(e.target.checked)} /> Play in the order
-            shown
-          </label>
-          <button
-            className="p"
-            disabled={!playable.length}
-            onClick={() => play({ kind: 'prac', pool: playable.map(r => r.q), ordered: inOrder })}
-          >
-            Practice these {playable.length.toLocaleString()} questions
-          </button>
-          <button
-            disabled={!playable.length}
-            onClick={() => play({ kind: 'bot', pool: playable.map(r => r.q), ordered: inOrder })}
-          >
-            Vs bot
-          </button>
+      <div className="qb">
+        <div className="qbside">
+          <FilterBar rows={rows} f={f} set={set} sort={view === 'questions'} misc />
+          <div className="card">
+            <div className="row">
+              <label className="mu" style={{ flex: 2 }}>
+                <input type="checkbox" checked={inOrder} onChange={e => setInOrder(e.target.checked)} /> Play in the
+                order shown
+              </label>
+              <button
+                className="p"
+                disabled={!playable.length}
+                onClick={() => play({ kind: 'prac', pool: playable.map(r => r.q), ordered: inOrder })}
+              >
+                Practice these {playable.length.toLocaleString()} questions
+              </button>
+              <button
+                disabled={!playable.length}
+                onClick={() => play({ kind: 'bot', pool: playable.map(r => r.q), ordered: inOrder })}
+              >
+                Vs bot
+              </button>
+            </div>
+            {playable.length < shown.length && (
+              <div className="mu" style={{ marginTop: 6, fontSize: 13 }}>
+                {(shown.length - playable.length).toLocaleString()} miscellaneous question(s) are shown here but can’t
+                be played.
+              </div>
+            )}
+          </div>
         </div>
-        {playable.length < shown.length && (
-          <div className="mu" style={{ marginTop: 6, fontSize: 13 }}>
-            {(shown.length - playable.length).toLocaleString()} miscellaneous question(s) are shown here but can’t be
-            played.
-          </div>
-        )}
+        <div className="qbmain" tabIndex={-1}>
+          {!shown.length ? (
+            <div className="card mu">No questions match. A moderator can scan packets under Moderator tools.</div>
+          ) : view === 'packets' ? (
+            <>
+              <div className="row" style={{ margin: '8px 0' }}>
+                <label className="mu">
+                  Group by
+                  <select style={{ width: '100%' }} value={ord} onChange={e => setOrd(+e.target.value)}>
+                    {ORDERS.map(([l], i) => (
+                      <option key={l} value={i}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {render(shown, 0)}
+            </>
+          ) : (
+            <>
+              <div className="mu">
+                {shown.length.toLocaleString()} questions · showing {pg * PAGE + 1}–
+                {Math.min(shown.length, pg * PAGE + PAGE)}
+              </div>
+              <Pager page={pg} pages={pages} go={setPage} />
+              {shown.slice(pg * PAGE, pg * PAGE + PAGE).map((r, i) => (
+                <QCard key={pg + ':' + i + r.q.tu.slice(0, 30)} r={r} play={play} />
+              ))}
+              <Pager page={pg} pages={pages} go={setPage} />
+            </>
+          )}
+        </div>
       </div>
-      {!shown.length ? (
-        <div className="card mu">No questions match. A moderator can scan packets under Moderator tools.</div>
-      ) : view === 'packets' ? (
-        <>
-          <div className="row" style={{ margin: '8px 0' }}>
-            <label className="mu">
-              Group by
-              <select style={{ width: '100%' }} value={ord} onChange={e => setOrd(+e.target.value)}>
-                {ORDERS.map(([l], i) => (
-                  <option key={l} value={i}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {render(shown, 0)}
-        </>
-      ) : (
-        <>
-          <div className="mu">
-            {shown.length.toLocaleString()} questions · showing {pg * PAGE + 1}–
-            {Math.min(shown.length, pg * PAGE + PAGE)}
-          </div>
-          <Pager page={pg} pages={pages} go={setPage} />
-          {shown.slice(pg * PAGE, pg * PAGE + PAGE).map((r, i) => (
-            <QCard key={pg + ':' + i + r.q.tu.slice(0, 30)} r={r} play={play} />
-          ))}
-          <Pager page={pg} pages={pages} go={setPage} />
-        </>
-      )}
     </>
   )
 }

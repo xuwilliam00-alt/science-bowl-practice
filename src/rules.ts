@@ -256,6 +256,22 @@ export function remainingInBank(
   }
   return n
 }
+/** What is left in the queued packets (toss-ups not yet drawn), for win probability and projected score: how many,
+ *  their average difficulty, and the share that come with a bonus. Null unless packets are being played in order. */
+export function packetRest(
+  R: Rules,
+  bank: Question[],
+  used: Set<string>
+): { left: number; d: number; bq: number } | null {
+  if (!R.ino || !R.pk.length) return null
+  const rest = bank.filter(q => q.pk && R.pk.includes(q.pk) && !used.has(q.tu) && (!R.po || !!q.bn)),
+    rated = rest.filter(q => q.dr)
+  return {
+    left: rest.length,
+    d: rated.length ? rated.reduce((a, q) => a + q.d, 0) / rated.length : 0,
+    bq: rest.length ? rest.filter(q => q.bn).length / rest.length : 1,
+  }
+}
 export function selectFromBank(
   R: Rules,
   bank: Question[],

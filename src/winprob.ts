@@ -16,6 +16,9 @@ export interface WPIn {
   total: number // game seconds played / in the whole game
   spqPrior: number // expected seconds per question from the reading speed and timing rules
   over?: boolean
+  /** Playing packets in order: toss-ups not yet started that the queue still holds, and the share of them with a bonus. */
+  left?: number
+  bonusShare?: number
   /** The question in play right now, which will be finished even if the clock has run out: an unanswered toss-up, or the bonus a team has earned. */
   pending?: { kind: 'tu' } | { kind: 'bn'; team: 'A' | 'B' }
 }
@@ -69,7 +72,8 @@ export function winProb(i: WPIn): { p: number; mu: number; sd: number; nRem: num
   const bc = (r: number) => 0.2 + 0.65 * sig((r - i.dm) / 1.5),
     K2 = 10
   const ca = (i.bnA[0] + K2 * bc(i.rA)) / (i.bnA[1] + K2),
-    cb = (i.bnB[0] + K2 * bc(i.rB)) / (i.bnB[1] + K2)
+    cb = (i.bnB[0] + K2 * bc(i.rB)) / (i.bnB[1] + K2),
+    bq = i.bonusShare ?? 1 // a packet toss-up without a bonus is only worth its own points
   // one question: A wins it (+4, plus 10 with the bonus), B wins it, or nobody does. Some are won after the other side negs, which is worth 4 more.
   const NEG = 0.12
   const side = (p: number, c: number, sg: number): Outcome[] => [
@@ -78,13 +82,14 @@ export function winProb(i: WPIn): { p: number; mu: number; sd: number; nRem: num
     [p * NEG * c, 18 * sg],
     [p * NEG * (1 - c), 8 * sg],
   ]
-  const oc: Outcome[] = [...side(pa, ca, 1), ...side(pb, cb, -1)]
+  const oc: Outcome[] = [...side(pa, ca * bq, 1), ...side(pb, cb * bq, -1)]
   const mu = oc.reduce((s, [p, v]) => s + p * v, 0),
     v2 = oc.reduce((s, [p, v]) => s + p * v * v, 0) - mu * mu
   // Questions still to START: any question begun before time runs out is played to the end, bonus included.
   const spq = (i.spqPrior * 4 + i.elapsed) / (4 + i.done),
     left = Math.max(0, i.total - i.elapsed),
-    nRem = left > 0 ? left / spq + (i.pending ? 0 : 0.5) : 0
+    byClock = left > 0 ? left / spq + (i.pending ? 0 : 0.5) : 0,
+    nRem = i.left == null ? byClock : Math.min(byClock, i.left)
   // where the score could be once the question in play is finished
   let now = new Map<number, number>([[i.diff, 1]])
   if (i.pending?.kind === 'bn') {
@@ -107,7 +112,7 @@ export function winProb(i: WPIn): { p: number; mu: number; sd: number; nRem: num
   const edgeSd = (0.5 * Math.abs(mu) + 0.6) * nRem,
     sd = Math.sqrt(Math.max(0.01, v2) * Math.max(nRem, 0.0001) + vNow + edgeSd * edgeSd)
   // projecting the form seen so far over everything left is only trusted as far as there is form to go on
-  const mu0 = pa0 * (4 + 10 * bc(i.rA)) - pb0 * (4 + 10 * bc(i.rB)),
+  const mu0 = pa0 * (4 + 10 * bq * bc(i.rA)) - pb0 * (4 + 10 * bq * bc(i.rB)),
     m = mNow + nRem * (mu0 + ((mu - mu0) * i.done) / (i.done + 15))
   // Near the end the score moves in big steps (4, 10, 14), so the chances are counted exactly; early on a smooth curve is used, with a blend between.
   const lo = Math.floor(nRem),

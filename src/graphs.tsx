@@ -88,7 +88,10 @@ export function useSeries(S: any, log: any[]) {
     rate = (T: string) => teamRating(pl.filter(p => p.seat?.[0] === T).map(p => p.elo)),
     rA = rate('A'),
     rB = rate('B')
-  const dm = ((S.rules?.dMin ?? 1) + (S.rules?.dMax ?? 10)) / 2,
+  // packets in order: the odds look at what the queue still holds, and are redrawn when packets are added to it
+  const pk: { left: number; d: number; bq: number } | null = S.pk || null,
+    unlogged = ['read', 'win', 'ans'].includes(S.st) && !log.some(e => e.qn === S.qn) ? 1 : 0
+  const dm = pk?.d || ((S.rules?.dMin ?? 1) + (S.rules?.dMax ?? 10)) / 2,
     wpm = S.cfg?.wpm || 160,
     tm = S.timing || { gap: 10, bgap: 5, bonus: 20, win: 5 }
   const spqPrior = (45 / wpm) * 60 + 4 + tm.gap + 0.55 * (tm.bgap + (30 / wpm) * 60 + 6)
@@ -136,6 +139,9 @@ export function useSeries(S: any, log: any[]) {
       total: p.end,
       spqPrior,
       pending,
+      // at an earlier point, the questions played since then were still to come too
+      left: pk ? pk.left + Math.max(0, log.length - p.nt + unlogged - (pending?.kind === 'tu' ? 1 : 0)) : undefined,
+      bonusShare: pk?.bq,
       over: over && k === pts.length - 1,
     }).p
   })

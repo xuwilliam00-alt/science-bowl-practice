@@ -542,7 +542,7 @@ export default function App() {
         <div className="brand">
           <div>
             <b>SCIENCE BOWL</b>
-            <div className="mu">buzzer trainer · v10.2</div>
+            <div className="mu">buzzer trainer · v10.3</div>
           </div>
         </div>
         {nav('home', 'Today', home)}
@@ -1517,7 +1517,7 @@ function Profile_({ P, user, mutate }: { P: Profile; user: string; mutate: (f: (
   const st = P.st
   return (
     <>
-      <h2 className="chart-section">Current ratings</h2>
+      <h1>{user}’s ratings</h1>
       <div className="card">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 8 }}>
           {store.subjects().map(s => (

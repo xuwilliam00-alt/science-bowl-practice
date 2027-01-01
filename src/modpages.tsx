@@ -104,13 +104,11 @@ function Overview({ go, reports }: { go: (k: string) => void; reports: number })
   }, [])
   const act = [
     ...log.map(l => ({ at: l.ts, t: `@${l.who}: ${l.kind.replace(/-/g, ' ')}`, d: l.text })),
-    ...store
-      .merges()
-      .map(m => ({
-        at: m.at,
-        t: m.removed.length ? `Merged ${m.removed.length + 1} copies` : 'Combined identical copies',
-        d: m.keeperLabel,
-      })),
+    ...store.merges().map(m => ({
+      at: m.at,
+      t: m.removed.length ? `Merged ${m.removed.length + 1} copies` : 'Combined identical copies',
+      d: m.keeperLabel,
+    })),
   ]
     .sort((a, b) => b.at - a.at)
     .slice(0, 6)

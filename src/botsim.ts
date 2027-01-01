@@ -84,14 +84,14 @@ export interface BotCtx {
   /** how many bots share this side, so a full team doesn't gamble five times as often as one bot */ mates?: number
 }
 const clamp1 = (x: number) => Math.max(-1, Math.min(1, x))
-/** A bot is not equally good at everything: every topic is a little stronger or weaker for it, and stays that way, so an opponent can learn where to attack. Between -0.8 and +0.8 rating points, averaging zero. */
+/** A bot is not equally good at everything: every topic is a little stronger or weaker for it, and stays that way, so an opponent can learn where to attack. Between -0.4 and +0.4 rating points, averaging zero, so a bot still plays like its rating. */
 export function topicEdge(seed: string, sub: string, topic?: string): number {
   const t = `${seed}|${sub}|${(topic || '').toLowerCase()}`
   let h = 2166136261
   for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619)
   h = Math.imul(h ^ (h >>> 15), 2246822507)
   h ^= h >>> 13
-  return +(((h >>> 0) / 4294967295) * 1.6 - 0.8).toFixed(3)
+  return +(((h >>> 0) / 4294967295) * 0.8 - 0.4).toFixed(3)
 }
 /** Chance this bot knows a question: the same curve as a player of its rating, with its own strong and weak topics. */
 export const botKnows = (elo: number, d: number) => 0.05 + 0.9 / (1 + Math.exp(-(elo - d) / 1.5))
@@ -135,14 +135,13 @@ export function planBot(
     end = needsChoices ? total : nq
   const knows = Math.random() < acc
   if (!knows) {
-    // An interrupt that misses hands the other side 4 points and the whole question, so it is a rare, deliberate risk.
-    const mood = style === 'aggressive' ? 3.4 : style === 'patient' ? 0.6 : 1.8,
-      share = 2 / ((ctx.mates ?? 1) + 1)
-    const risk = ctx.live
-      ? Math.max(0, ((0.07 + 0.07 * (1 - elo / 10)) * mood + (urge > 0 ? 0.35 * urge : 0.16 * urge)) * share)
-      : Math.max(0, (0.03 + 0.03 * (1 - elo / 10)) * mood + (urge > 0 ? 0.12 * urge : 0.1 * urge))
+    // Bots play to win the race: a bot that only half knows it will often buzz anyway. This is where most negs come from.
+    const mood = style === 'aggressive' ? 0.6 : style === 'patient' ? 0.1 : 0.35,
+      share = 2 / ((ctx.mates ?? 1) + 1),
+      nerve = 1.3 - (0.6 * elo) / 10 // weaker players misjudge what they know more often
+    const risk = Math.max(0, (mood * nerve * (ctx.live ? 1 : 0.6) + 0.25 * urge) * share)
     if (Math.random() < risk) {
-      const at = Math.max(earliest, Math.round(earliest + (end - earliest) * (0.55 + 0.45 * Math.random())))
+      const at = Math.max(earliest, Math.round(earliest + (end - earliest) * (0.05 + 0.5 * Math.random())))
       return {
         mode: 'gamble',
         at: at < end ? at : Infinity,
@@ -164,44 +163,31 @@ export function planBot(
     )
   // 0 = right at the earliest point, 1 = only after everything has been read
   let u = Math.pow(Math.random(), 1.5 * Math.exp(1.1 * adv))
-  u += (style === 'patient' ? 0.15 : style === 'aggressive' ? -0.45 : -0.2) - (ctx.live ? 0.45 : 0.2) * urge
-  if (calc) u += 0.45 * (1 - adv) // still working it out while the question is read
+  u *= style === 'patient' ? 0.7 : style === 'aggressive' ? 0.08 : 0.25
+  u -= (ctx.live ? 0.3 : 0.15) * urge
+  if (calc) u += 0.35 * (1 - adv) // still working it out while the question is read
   u = Math.max(0, u)
-  const reaction = Math.round(Math.random() * Math.max(0, 3 - elo / 4)) // weaker bots are slower on the buzzer even once they know
+  const reaction = Math.random() < 0.5 - elo / 20 ? 1 : 0 // weaker bots are sometimes a word slower
   const at = Math.round(earliest + (end - earliest) * u) + reaction
-  const waits =
-    Math.random() <
-    Math.min(0.6, Math.max(0, 0.25 * (1 - adv) - 0.3 * urge)) *
-      (style === 'aggressive' ? 0.2 : style === 'patient' ? 1 : 0.5) // cautious bots sometimes wait until everything has been read
+  // only a steady bot ever chooses to sit through the whole question
+  const waits = style === 'patient' && Math.random() < Math.min(0.3, Math.max(0, 0.15 * (1 - adv) - 0.3 * urge))
   if (at >= end || waits) {
-    const think = 0.4 + Math.random() * 2.6 * (0.7 - 0.3 * adv) + (calc ? 0.8 * (1 - adv) : 0)
+    const think = 0.15 + Math.random() * 1.4 * (0.7 - 0.3 * adv) + (calc ? 0.6 * (1 - adv) : 0)
     return { mode: 'know', at: Infinity, winT: Math.min(4.6, think), correct: true, earliest }
   }
   if (!ctx.live) return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: true, earliest }
-  // Online play: interrupting is a risk. A bot sometimes only thinks it knows, and one that is badly behind late in the game jumps before it safely can.
-  if (urge > 0.4 && Math.random() < 0.55 * urge)
+  // Online play: jump in before the question is really answerable. A bot that does know is usually still right,
+  // more so the further it is above the question, so its accuracy follows its rating.
+  const jump = (style === 'aggressive' ? 0.65 : style === 'patient' ? 0.1 : 0.45) + (urge > 0.4 ? 0.3 * urge : 0)
+  if (Math.random() < jump)
     return {
       mode: 'know',
-      at: Math.max(3, Math.round(earliest * (0.65 + 0.3 * Math.random()))),
+      at: Math.max(3, Math.round(earliest * (0.55 + 0.35 * Math.random()))),
       winT: Infinity,
-      correct: Math.random() < 0.5,
+      correct: Math.random() < 0.82 + 0.13 * adv,
       earliest,
     }
-  // Playing aggressively also means sometimes jumping just before it is safe, lead or no lead.
-  if (Math.random() < (style === 'aggressive' ? 0.22 : style === 'patient' ? 0 : 0.08))
-    return {
-      mode: 'know',
-      at: Math.max(3, Math.round(earliest * (0.75 + 0.2 * Math.random()))),
-      winT: Infinity,
-      correct: Math.random() < 0.6,
-      earliest,
-    }
-  const slip = Math.max(
-    0.02,
-    (0.07 + 0.12 * (1 - elo / 10) - 0.05 * adv) *
-      (style === 'aggressive' ? 1.6 : style === 'patient' ? 0.4 : 1) *
-      (urge < 0 ? 1 + urge * 0.7 : 1)
-  )
+  const slip = Math.max(0.01, 0.05 - 0.05 * adv + (0.04 * (10 - elo)) / 10)
   return { mode: 'know', at: Math.max(at, earliest), winT: Infinity, correct: Math.random() >= slip, earliest }
 }
 /** The bot's turn after the other side has missed. It hears the whole question, so there is nothing to race and nothing to lose: it answers if it knows, and on multiple choice it rules out the choice just tried and guesses among the rest. */

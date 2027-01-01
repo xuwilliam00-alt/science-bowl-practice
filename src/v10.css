@@ -988,3 +988,132 @@ button.tcell.hi {
     display: none;
   }
 }
+
+/* New match: on a wide window the choices sit in two columns, so the whole form fits without scrolling */
+@media (min-width: 1181px) {
+  .card.setup {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    column-gap: 26px;
+    align-content: start;
+    max-width: none;
+  }
+  .setup h3 {
+    margin: 10px 0 6px;
+  }
+  .setup .opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .setup .opts.five {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .setup button.opt {
+    padding: 8px 11px;
+  }
+  .setup button.opt.on {
+    padding: 7px 10px;
+  }
+  .setup p.mu {
+    font-size: 12.5px;
+    margin: 8px 0 0;
+  }
+}
+
+.histgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px 18px;
+  margin-top: 10px;
+}
+.statpair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 0 14px;
+  align-items: start;
+}
+@media (max-width: 700px) {
+  .statpair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Question bank: filters stay beside the list, and only the list scrolls */
+@media (min-width: 1100px) {
+  .qb {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    gap: 14px;
+    height: max(420px, calc(100vh - 190px));
+    margin-top: 6px;
+  }
+  .qbside,
+  .qbmain {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .qbmain {
+    padding-right: 4px;
+  }
+  .qbside .row {
+    flex-wrap: wrap;
+  }
+  .qbside .row > * {
+    flex: 1 1 130px;
+  }
+  .qbside .card {
+    margin-top: 0;
+    margin-bottom: 10px;
+  }
+}
+/* Settings: two columns when there is room, so it is not one long strip */
+.chks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 8px;
+}
+@media (min-width: 900px) {
+  .sheet.wide {
+    width: min(860px, 94vw);
+    max-width: none;
+  }
+  .sheet.wide .body {
+    columns: 2;
+    column-gap: 28px;
+  }
+  .sheet.wide .body > * {
+    break-inside: avoid;
+  }
+}
+
+/* leaderboard subjects stay on one line */
+.ftabs button {
+  flex: 1 1 auto;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-size: 12.5px;
+}
+/* stat tiles are spaced by their grid only, and the range picker has air below it */
+.tiles > .card {
+  margin: 0;
+}
+.progress > .row {
+  margin-bottom: 12px;
+}
+@media (min-width: 1181px) {
+  .setup .row.chips {
+    gap: 6px;
+    margin-top: 0;
+  }
+  .setup .row.chips button {
+    padding: 5px 9px;
+    min-height: 0;
+  }
+  .setup button.opt span {
+    line-height: 1.25;
+    font-size: 12px;
+  }
+  .card.setup {
+    padding-top: 8px;
+    padding-bottom: 10px;
+  }
+}

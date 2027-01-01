@@ -419,7 +419,12 @@ export function Settings({
         if (e.target === e.currentTarget) close()
       }}
     >
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={view === 'main' ? 'Settings' : 'Themes'}>
+      <div
+        className={view === 'main' ? 'sheet wide' : 'sheet'}
+        role="dialog"
+        aria-modal="true"
+        aria-label={view === 'main' ? 'Settings' : 'Themes'}
+      >
         <header>
           {view === 'themes' && (
             <button className="ibtn" onClick={() => setView('main')}>
@@ -456,22 +461,24 @@ export function Settings({
                 </label>
                 <div className="fld">
                   <span className="mu">Subjects to practice {P.p.subjs.length ? '' : '(all placed subjects)'}</span>
-                  {placed.length ? (
-                    placed.map(s => (
-                      <label key={s} className="chk">
-                        <input
-                          type="checkbox"
-                          checked={P.p.subjs.includes(s)}
-                          onChange={() =>
-                            set('subjs', P.p.subjs.includes(s) ? P.p.subjs.filter(x => x !== s) : [...P.p.subjs, s])
-                          }
-                        />
-                        {subName(s)}
-                      </label>
-                    ))
-                  ) : (
-                    <div className="mu">Take a placement test first.</div>
-                  )}
+                  <div className="chks">
+                    {placed.length ? (
+                      placed.map(s => (
+                        <label key={s} className="chk">
+                          <input
+                            type="checkbox"
+                            checked={P.p.subjs.includes(s)}
+                            onChange={() =>
+                              set('subjs', P.p.subjs.includes(s) ? P.p.subjs.filter(x => x !== s) : [...P.p.subjs, s])
+                            }
+                          />
+                          {subName(s)}
+                        </label>
+                      ))
+                    ) : (
+                      <div className="mu">Take a placement test first.</div>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="sec">
