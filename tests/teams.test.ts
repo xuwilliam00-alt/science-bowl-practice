@@ -188,7 +188,7 @@ async function main() {
   check('only the host who is captain sets it up', !room.scrim)
   maya({ t: 'scrim', id, four: ['maya', 'priya', 'leo', 'sam'] })
   await wait()
-  check('room set up', room.scrim?.name === 'The Bots' && room.bots().length === 4 && room.names.B === 'The Bots', [
+  check('room set up', room.scrim?.name === 'The Bots' && room.bots().length === 5 && room.names.B === 'The Bots', [
     room.scrim,
     room.names,
   ])
@@ -198,6 +198,12 @@ async function main() {
     seat('Maya') === 'A-C' && seat('Priya')?.startsWith('A-') && seat('Leo')?.startsWith('A-')
   )
   check('still waiting for sam', room.waitingFor().join() === 'sam')
+  for (let i = 0; i < 4; i++) {
+    maya({ t: 'start' })
+    clock += 90_000
+  }
+  const waits = got_.Maya.filter((m: any) => JSON.stringify(m).includes('to join.')).length
+  check('the chat is told only once who is missing', room.phase === 'lobby' && waits === 1, waits)
   fake({ t: 'seat', seat: 'B-1' })
   check('the AI side is closed', seat('jordan') == null)
   const sam = join('Sam', 'sam-key-0000')
@@ -332,6 +338,86 @@ async function main() {
   check('removed', (await t('get', {}, 'sam')).team === null)
   await t('close', {}, 'maya')
   check('closed', (await t('get', {}, 'leo')).team === null)
+  // --- v10.4: invitations, team bots, imports, subs and the press ---
+  {
+    const tk: Record<string, string> = {}
+    for (const n of ['cap', 'ann', 'ben', 'cyd'])
+      tk[n] = (await call('register', { username: n, password: 'password123' })).token
+    const t2 = (p: string, b: any, n: string) => call('teams/' + p, b, tk[n])
+    await t2('create', { name: 'Subs' }, 'cap')
+    await t2('invite', { user: '@ann' }, 'cap')
+    const seen = await t2('get', {}, 'ann')
+    check('invitation is visible', seen.invites[0]?.name === 'Subs', seen)
+    const sid = seen.invites[0].squad
+    check('uninvited people cannot accept', await refused(t2('invite/accept', { squad: sid }, 'ben')))
+    await t2('invite/accept', { squad: sid }, 'ann')
+    check('only the captain invites', await refused(t2('invite', { user: 'ben' }, 'ann')))
+    await t2('bot/add', { name: 'Volt', level: 6, main: ['math'] }, 'cap')
+    let v = (
+      await t2('import', { rows: [{ csv: 'Ben', to: '', stats: { physics: { ok: 8, wrong: 2, neg: 0 } } }] }, 'cap')
+    ).team
+    check('a missing player gets a stand-in bot', v.bots.length === 2 && v.bots.some((b: any) => b.standIn === 'Ben'))
+    await t2('invite', { user: 'ben' }, 'cap')
+    await t2('invite/accept', { squad: sid }, 'ben')
+    v = (await t2('get', {}, 'cap')).team
+    check(
+      'the player takes their results over from the bot',
+      v.bots.length === 1 && v.members.find((m: any) => m.name === 'ben').r.physics > 5,
+      [v.bots, v.members]
+    )
+
+    const { room, join } = makeRoom()
+    const cap = join('cap', 'cap-key-0000'),
+      ann = join('ann', 'ann-key-0000'),
+      ben = join('ben', 'ben-key-0000'),
+      cyd = join('cyd', 'cyd-key-0000')
+    cap({ t: 'auth', tok: tk.cap })
+    await wait()
+    cap({ t: 'cfg', cfg: { ...room.cfg, sizeA: 3, sizeB: 1, sub: true } })
+    cap({ t: 'seat', seat: 'A-C' })
+    ann({ t: 'seat', seat: 'A-1' })
+    cap({ t: 'teambots' })
+    await wait()
+    const volt = room.bots()[0]
+    check('the team bot sits with its team', volt?.seat === 'A-2' && !!volt.bot.tid, volt)
+    ben({ t: 'seat', seat: 'B-C' })
+    cap({ t: 'start' })
+    ben({ t: 'start' })
+    check('one of three sits out', room.phase === 'play' && volt.bench === true, [room.phase, volt?.bench])
+    const annP: any = [...room.pl.values()].find((p: any) => p.name === 'ann')
+    cap({ t: 'sub', in: 'A-2', out: 'A-1' })
+    check('no substitutions during play', volt.bench === true)
+    room.phase = 'break'
+    cap({ t: 'sub', in: 'A-2', out: 'A-1' })
+    check('the captain swaps at the break', volt.bench === false && annP.bench === true)
+    room.phase = 'play'
+    room.st = 'read'
+    room.buzz(annP)
+    check('a benched player cannot buzz', room.st === 'read')
+    cyd({ t: 'sub', in: 'A-1', out: 'A-2' })
+    check('outsiders cannot substitute', annP.bench === true)
+
+    // a bot answers: its saved rating moves
+    const was = (await t2('get', {}, 'cap')).team.bots[0]
+    room.sat = { [volt.id]: 'A' }
+    room.satTid = { [volt.id]: volt.bot.tid }
+    room.qlog = [
+      { q: { sub: 'physics', d: 9 }, in: [volt.id], ev: [{ kind: 'tu', team: 'A', pid: volt.id, ok: true }] },
+    ]
+    room.recordBots()
+    await wait()
+    const now = (await t2('get', {}, 'cap')).team.bots[0]
+    check('the team bot learns', now.r.physics > was.r.physics && now.n.physics === 1, [was.r, now.r])
+
+    room.phase = 'over'
+    cap({ t: 'press' })
+    await wait()
+    check('the press asks a question', room.press.length > 0 && room.press.at(-1).press === true, room.press)
+    const n = room.press.length
+    cyd({ t: 'press', text: 'I was not even playing' })
+    await wait()
+    check('only players answer the press', room.press.length === n)
+  }
   console.log(fails ? `teams: ${fails} failed` : 'teams: all passed')
   process.exit(fails ? 1 : 0)
 }

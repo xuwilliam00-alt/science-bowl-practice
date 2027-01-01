@@ -25,6 +25,7 @@ jobs:
       - run: npx --yes tsx tests/teams.test.ts
       - run: npx --yes tsx tests/usage.test.ts
       - run: npx --yes tsx tests/scoring.test.ts
+      - run: npx --yes tsx tests/v104.test.ts
       - run: npx --yes tsx tests/stats.test.ts
       - run: npx --yes tsx tests/verify.test.ts
       - run: npx --yes tsx tests/explain.test.ts

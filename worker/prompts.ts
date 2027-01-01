@@ -17,6 +17,8 @@ const OPENINGS: (string | RegExp)[] = [
   'You are an analytical Science Bowl coach reviewing ',
   'You are a Science Bowl coach.',
   'Explain to a high-school Science Bowl student how to solve this ',
+  'You write a post-game press conference for a Science Bowl practice app.',
+  'You are reading a file of Science Bowl results to import into a team.',
 ]
 export const appPrompt = (p: string): boolean =>
   p === 'Reply with the single word OK.' || OPENINGS.some(o => (typeof o === 'string' ? p.startsWith(o) : o.test(p)))

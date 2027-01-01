@@ -85,7 +85,7 @@ export function useSeries(S: any, log: any[]) {
     })
   // team strength: the seated players' overall ratings (bots count at their level)
   const pl: any[] = S.players || [],
-    rate = (T: string) => teamRating(pl.filter(p => p.seat?.[0] === T).map(p => p.elo)),
+    rate = (T: string) => teamRating(pl.filter(p => p.seat?.[0] === T && !p.bench).map(p => p.elo)),
     rA = rate('A'),
     rB = rate('B')
   // packets in order: the odds look at what the queue still holds, and are redrawn when packets are added to it
@@ -125,9 +125,12 @@ export function useSeries(S: any, log: any[]) {
           : p.live && ['read', 'win', 'ans'].includes(S.st)
             ? { kind: 'tu' }
             : undefined
+    // the teams as they were at that moment: changing a rating later doesn't redraw the past
+    const then: [number, number] | undefined =
+      p.live || (over && k === pts.length - 1) ? undefined : log[Math.max(0, p.nt - 1)]?.rt
     return winProb({
-      rA,
-      rB,
+      rA: then?.[0] ?? rA,
+      rB: then?.[1] ?? rB,
       dm,
       diff: p.a - p.b,
       done: p.nt,

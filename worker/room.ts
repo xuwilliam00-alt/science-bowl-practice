@@ -34,6 +34,9 @@ import {
 } from '../src/rules'
 type T = 'A' | 'B'
 import { aiLine, CHAT, claimsNeg, cleanLine, HEARD, LINES, say1, threadLength, type Kind } from './banter'
+import { teamRating } from '../src/winprob'
+import { groupStrength, type LPlayer } from '../src/lineup'
+import { pressFallback, pressParse, pressPrompt, type PressFacts, type PressLine } from '../src/press'
 const BOT_NAMES = [
   'Ada',
   'Boyle',
@@ -169,6 +172,8 @@ interface Pl {
     sr?: Record<string, number>
     style?: BotStyle
     chat?: 'off' | 'quiet' | 'chatty'
+    /** A bot that belongs to a saved team: its rating is kept there and moves with what it answers. */
+    tid?: { squad: number; id: string }
   }
   bench?: boolean
 }
@@ -211,7 +216,13 @@ const decode = (s: string) =>
 export class Room {
   pl = new Map<string, Pl>()
   host = ''
-  cfg = { sizeA: 5, sizeB: 5, perMin: 8, np: 2, wpm: 160 }
+  cfg: { sizeA: number; sizeB: number; perMin: number; np: number; wpm: number; sub?: boolean } = {
+    sizeA: 5,
+    sizeB: 5,
+    perMin: 8,
+    np: 2,
+    wpm: 160,
+  }
   phase = 'lobby'
   half = 1
   clock = 0
@@ -474,8 +485,135 @@ export class Room {
   waitingFor() {
     const here = new Set([...this.pl.values()].map(x => x.seat))
     return Object.entries(this.reserved)
-      .filter(([, seat]) => !here.has(seat))
+      .filter(([n, seat]) => !here.has(seat) && n !== this.alt)
       .map(([n]) => n)
+  }
+  /** With a sub, one seat of the team sits out: five seats mean four on the floor. On by default for five a side. */
+  subOn(t: T) {
+    const n = this.size(t)
+    return n >= 2 && (this.cfg.sub ?? n === 5)
+  }
+  onTeam(t: T) {
+    const no = (s: string) => (s[2] === 'C' ? 0 : +s[2])
+    return [...this.pl.values()].filter(p => p.seat?.[0] === t).sort((a, b) => no(a.seat!) - no(b.seat!))
+  }
+  /** Keeps the floor at one fewer than the seats: the last seat sits if everyone is there, and comes straight in if someone leaves. */
+  fixBench(t: T) {
+    if (!this.subOn(t)) return
+    const all = this.onTeam(t),
+      limit = this.size(t) - 1
+    let on = all.filter(p => !p.bench).length
+    for (const p of [...all].reverse())
+      if (on > limit && !p.bench && !p.seat!.endsWith('-C')) {
+        p.bench = true
+        on--
+        this.sys(`${p.name} starts on the bench.`)
+      }
+    for (const p of all)
+      if (on < limit && p.bench) {
+        p.bench = false
+        on++
+        this.sys(`${p.name} comes in.`)
+      }
+  }
+  swap(inn: Pl, out: Pl) {
+    inn.bench = false
+    out.bench = true
+    this.sys(`${this.tn(inn.seat![0] as T)} substitution: ${inn.name} comes in for ${out.name}.`)
+    this.dirty = true
+  }
+  /** At a break, a bot captain brings its benched bot in if that makes the floor clearly stronger, going by ratings, best subjects and this match. */
+  botSubs(T: T) {
+    if (!this.subOn(T) || this.subbed[T]) return
+    this.subbed[T] = true
+    const all = this.onTeam(T),
+      spare = all.find(p => p.bench && p.bot)
+    if (!spare) return
+    const log = this.qlog.filter(e => e.q).map(e => ({ sub: e.q.sub, d: e.q.d, bd: e.q.bd, void: e.void, ev: e.ev })),
+      as = (p: Pl): LPlayer => ({ id: p.id, name: p.name, sr: p.bot?.sr || p.sr, base: p.bot?.level ?? p.elo }),
+      on = all.filter(p => !p.bench)
+    let best: Pl | null = null,
+      top = groupStrength(on.map(as), log) + 0.25
+    for (const out of on) {
+      if (!out.bot || out.seat!.endsWith('-C')) continue
+      const s = groupStrength(
+        on.map(p => as(p === out ? spare : p)),
+        log
+      )
+      if (s > top) ((top = s), (best = out))
+    }
+    if (best) this.swap(spare, best)
+  }
+  /** Seats the bots saved on the captain's team, with the ratings they have earned. */
+  async teamBots(p: Pl, side: T) {
+    const user = this.accOf[p.id]
+    if (!user) return this.send(p, { t: 'err', text: 'Sign in to bring your team’s bots.' })
+    let j: any
+    try {
+      j = await this.team_('bots', { user })
+    } catch (e: any) {
+      return this.send(p, { t: 'err', text: String(e?.message || e) })
+    }
+    if (this.phase !== 'lobby') return
+    if (!j.bots.length)
+      return this.send(p, { t: 'err', text: 'Your team has no bots yet. Add them on the Teams page.' })
+    for (const b of j.bots) {
+      if (this.bots().some(x => x.bot!.tid?.id === b.id)) continue
+      const seat = this.openSeats([side])[0]
+      if (!seat) break
+      this.seatTeamBot(seat, j.squad, b)
+    }
+    this.req.start.clear()
+    this.dirty = true
+  }
+  seatTeamBot(seat: string, squad: number, b: any) {
+    this.addBot(seat, b.level, b.main, b.name)
+    const x = [...this.pl.values()].find(x => x.seat === seat)
+    if (!x?.bot) return
+    x.bot.tid = { squad, id: b.id }
+    x.bot.sr = { ...x.bot.sr, ...b.r }
+    x.elo = b.level
+  }
+  /** The next round of the post-game press conference. */
+  async pressNext() {
+    if (this.pressBusy || this.phase !== 'over') return
+    this.pressBusy = true
+    const gid = this.gid
+    this.sendPress()
+    const facts: PressFacts = {
+      teams: `${this.tn('A')} v ${this.tn('B')}`,
+      score: `${this.score.A}-${this.score.B}`,
+      players: Object.entries(this.sat).map(([id, t]) => ({
+        name: this.satName[id] || this.name(id),
+        team: this.tn(t),
+        bot: id.startsWith('bot'),
+        pts: this.ps[id]?.pts || 0,
+        negs: this.ps[id]?.neg || 0,
+        heard: this.heard()[id] || 0,
+      })),
+    }
+    let lines: PressLine[] = []
+    if (hasAiKey(this.env) && this.pressCalls++ < 30)
+      try {
+        const raw = await gemini(this.env, pressPrompt(facts, this.press), {
+          json: true,
+          temp: 1,
+          maxTokens: 2048,
+          effort: 'low',
+        })
+        lines = pressParse(raw, facts)
+      } catch {
+        /* the canned questions below */
+      }
+    if (this.gid !== gid) return
+    this.press = [...this.press, ...(lines.length ? lines : pressFallback(facts, this.press))].slice(-60)
+    this.pressBusy = false
+    this.sendPress()
+  }
+  sendPress(p?: Pl) {
+    const m = { t: 'press', lines: this.press, busy: this.pressBusy }
+    if (p) this.send(p, m)
+    else this.all(m)
   }
   /** Sets the room up as a match against a moderator-built AI team. */
   async setScrim(p: Pl, m: any) {
@@ -493,13 +631,14 @@ export class Room {
     this.scrim = { id: t.id, name: t.name, test }
     for (const b of this.bots()) this.pl.delete(b.id)
     for (const x of this.pl.values()) x.seat = null
-    this.cfg = { ...this.cfg, sizeA: test ? 1 : 4, sizeB: 4 }
+    const spare = !test && t.players.length > 4
+    this.cfg = { ...this.cfg, sizeA: test ? 1 : 5, sizeB: spare ? 5 : 4, sub: !test }
     this.names = {
       A: j.squad.toLowerCase() === t.name.toLowerCase() ? j.squad.slice(0, 20) + ' (us)' : j.squad.slice(0, 24),
       B: t.name.slice(0, 24),
     }
     t.players
-      .slice(0, 4)
+      .slice(0, spare ? 5 : 4)
       .forEach((x: any, i: number) =>
         this.addBot(i ? 'B-' + i : 'B-C', x.level, x.main, x.name, { style: t.buzz, chat: t.chat })
       )
@@ -508,6 +647,11 @@ export class Room {
     this.reserved = {}
     let i = 1
     for (const n of four) this.reserved[n] = n === lead ? 'A-C' : 'A-' + i++
+    this.alt = four[4] || ''
+    for (const b of (j.bots || []) as any[]) {
+      if (i > 4) break
+      this.seatTeamBot('A-' + i++, j.squadId, b)
+    }
     for (const x of this.humans()) this.seatReserved(x)
     this.req.start.clear()
     this.dirty = true
@@ -515,6 +659,7 @@ export class Room {
   /** Saves a finished game for any team with two or more members on a side. */
   record() {
     if (!this.env.ACCOUNTS || this.scrim?.test) return
+    this.recordBots()
     // only a signed-in account is recorded under a bare username; everyone else is labelled, so a typed or bot name can't stand in for a teammate
     const at = (id: string) => {
       if (this.accOf[id]) return this.accOf[id]
@@ -581,6 +726,46 @@ export class Room {
       .catch(() => this.sys('This match could not be saved to team stats.'))
   }
   satName: Record<string, string> = {}
+  teamR: [number, number] = [5, 5]
+  satTid: Record<string, { squad: number; id: string }> = {}
+  /** A teammate holding the fifth seat of a team match: they can join, but the game doesn't wait for them. */
+  alt = ''
+  subbed: Partial<Record<T, boolean>> = {}
+  press: PressLine[] = []
+  pressBusy = false
+  pressCalls = 0
+  /** The chat is told once per team match who is missing; the lobby shows the live list. */
+  waitSaid = false
+  /** Sends what each saved-team bot answered, so its ratings move. A bonus is a team answer: shared by everyone on the floor. */
+  recordBots() {
+    if (!Object.keys(this.satTid).length) return
+    const answers: any[] = []
+    for (const e of this.qlog) {
+      if (e.void || !e.q) continue
+      for (const x of e.ev) {
+        if (x.ch === 'voided') continue
+        const bn = x.kind === 'bn',
+          d = bn ? (e.q.bd ?? e.q.d) : e.q.d
+        if (typeof d !== 'number') continue
+        const floor = (e.in as string[]).filter(id => this.sat[id] === x.team),
+          who = bn ? floor : [x.pid]
+        for (const id of who) {
+          const tid = this.satTid[id]
+          if (!tid) continue
+          answers.push({
+            ...tid,
+            sub: e.q.sub,
+            d,
+            ok: !!x.ok,
+            mc: !!(bn ? bonusChoices(e.q) : e.q.choices),
+            w: bn ? 0.6 / Math.max(1, floor.length) : 1,
+            speed: bn ? 0.5 : x.intr ? 1 - Math.min(1, x.early ?? 1) : 0,
+          })
+        }
+      }
+    }
+    if (answers.length) void this.team_('botans', { answers }).catch(() => {})
+  }
   tmo_: Record<number, T> = {}
 
   async fetch(req: Request): Promise<Response> {
@@ -638,7 +823,7 @@ export class Room {
   }
 
   /** Players on a browser that sends its private key come back as the same person (same id, so the same stats and, if it is still free, the same seat). The id shown to others is only a hash of that key. */
-  gone = new Map<string, { seat: string; elo: number | null }>()
+  gone = new Map<string, { seat: string; elo: number | null; bench?: boolean }>()
   attach(ws: any, name: string, key = '', duel = '') {
     ws.accept()
     const ok = /^[A-Za-z0-9_-]{8,64}$/.test(key)
@@ -653,6 +838,7 @@ export class Room {
       seat: prev?.seat ?? null,
       ws,
       elo: prev?.elo ?? g?.elo ?? null,
+      bench: prev?.bench ?? g?.bench,
     }
     if (prev) {
       try {
@@ -682,6 +868,7 @@ export class Room {
     }
     this.send(p, { t: 'hello', id })
     this.send(p, { t: 'logs', list: this.qlog.map(e => this.pub(e)) })
+    if (this.press.length) this.sendPress(p)
     this.sys(
       `${p.name} ${back ? 'is back' : 'joined'}${back && p.seat ? ' in ' + p.seat.replace('-C', '-Captain') : ''}.`
     )
@@ -711,7 +898,7 @@ export class Room {
   drop(p: Pl) {
     if (this.pl.get(p.id) !== p) return // a newer connection from the same person already replaced this one
     this.pl.delete(p.id)
-    if (p.seat && !p.bot) this.gone.set(p.id, { seat: p.seat, elo: p.elo })
+    if (p.seat && !p.bot) this.gone.set(p.id, { seat: p.seat, elo: p.elo, bench: p.bench })
     this.sys(`${p.name} left.`)
     if (this.host === p.id) this.ownerGone = Date.now()
     if (this.botReq?.by === p.id) this.botReq = null
@@ -827,7 +1014,7 @@ export class Room {
       list.push((this.kbCur = { k, pid: p.id, name: p.name, t0: Date.now(), at: Date.now() - this.q0, f: [] }))
     v = v.slice(0, 120)
     if (this.kbCur.f.length < 600) this.kbCur.f.push([Date.now() - this.kbCur.t0, v])
-    this.all({ t: 'kb', v, name: p.name, qn: this.qn, k }, x => x.id !== p.id)
+    this.all({ t: 'kb', v, name: p.name, qn: this.qn, k, pid: p.id }, x => x.id !== p.id)
   }
   /** What a client may see of a finished question. */
   exMap: Record<number, string> = {} // AI explanations by question number
@@ -855,6 +1042,7 @@ export class Room {
       ba: q.ba ?? null,
       won: e.won,
       in: e.in,
+      rt: e.rt,
       void: !!e.void,
       msg: e.msg,
       bto: !!e.bto,
@@ -905,6 +1093,7 @@ export class Room {
       bto: this.tmo.some(x => x.kind === 'bn'),
       score: { ...this.score },
       in: this.whoIn(),
+      rt: this.teamR,
       void: this.qVoid,
     }
     const i = this.qlog.findIndex(x => x.qn === this.qn)
@@ -1004,6 +1193,7 @@ export class Room {
         if (this.scrim && !this.scrim.test && tm === 'B')
           return this.send(p, { t: 'err', text: 'That side belongs to the AI team.' })
         p.seat = m.seat
+        p.bench = false
         this.req.start.clear()
         this.dirty = true
         return
@@ -1033,6 +1223,37 @@ export class Room {
           name: seats.length === 1 ? m.name : '',
         })
       }
+      case 'teambots':
+        if (this.phase === 'lobby' && (host || isCap) && !(this.scrim && !this.scrim.test))
+          void this.teamBots(p, t || 'A')
+        return
+      case 'sub': {
+        // one player off, the benched one on: before the game and at breaks
+        const side = (String(m.out)[0] === 'B' ? 'B' : 'A') as T,
+          all = this.onTeam(side),
+          off = all.find(x => x.seat === m.out),
+          on = all.find(x => x.seat === m.in)
+        if (!((isCap && side === t) || boss) || !this.subOn(side)) return
+        if (this.phase !== 'lobby' && this.phase !== 'break')
+          return this.send(p, { t: 'err', text: 'Substitutions happen at the break.' })
+        if (!on?.bench || !off || off.bench || off.seat!.endsWith('-C')) return
+        this.swap(on, off)
+        return
+      }
+      case 'press': {
+        if (this.phase !== 'over') return
+        const said = String(m.text || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 300)
+        if (said) {
+          if (!this.sat[p.id] || this.pressBusy) return
+          this.press = [...this.press, { who: this.satName[p.id] || p.name, text: said }].slice(-60)
+          void this.pressNext()
+        } else if (!this.press.length) void this.pressNext()
+        else this.sendPress(p)
+        return
+      }
       case 'botname':
       case 'botset':
       case 'rmbot':
@@ -1046,6 +1267,8 @@ export class Room {
         if (!seats.length || !(host || mine)) return
         if (m.t === 'botname') return this.askBots(p, { op: 'set', seats: seats.slice(0, 1), name: m.name })
         if (m.t === 'bench') {
+          if (this.phase !== 'lobby' && this.phase !== 'break' && seats.some(x => this.subOn(x[0] as T)))
+            return this.send(p, { t: 'err', text: 'Substitutions happen at the break.' })
           // benching is for teammates: a captain cannot sit down the captain
           const tm = seats.filter(x => !x.endsWith('-C'))
           if (!tm.length) return
@@ -1145,7 +1368,9 @@ export class Room {
           perMin: cl(c.perMin, 1, 30),
           np: cl(c.np, 2, 6),
           wpm: cl(c.wpm, 80, 320),
+          sub: this.scrim ? this.cfg.sub : typeof c.sub === 'boolean' ? c.sub : this.cfg.sub,
         }
+        for (const x of this.humans()) x.bench = false
         for (const x of [...this.pl.values()])
           if (x.seat && (x.seat[2] === 'C' ? 0 : +x.seat[2]) >= this.size(x.seat[0] as T)) {
             if (x.bot) this.pl.delete(x.id)
@@ -2179,7 +2404,11 @@ export class Room {
     const missing = this.waitingFor()
     if (missing.length) {
       this.req.start.clear()
-      this.sys(`Waiting for ${missing.map(n => '@' + n).join(', ')} to join.`)
+      const who = missing.map(n => '@' + n).join(', ')
+      if (!this.waitSaid) {
+        this.waitSaid = true
+        this.sys(`Waiting for ${who} to join.`)
+      }
       return
     }
     for (const T of ['A', 'B'] as T[]) if (this.cap(T)?.bot) this.req.start.add(T)
@@ -2190,6 +2419,13 @@ export class Room {
     this.idleQn = -1
     this.clearEnd()
     this.gone.clear()
+    this.satTid = {}
+    this.subbed = {}
+    this.press = []
+    this.pressBusy = false
+    this.pressCalls = 0
+    this.fixBench('A')
+    this.fixBench('B')
     this.ev = []
     this.qIn = []
     this.sat = {}
@@ -2241,12 +2477,20 @@ export class Room {
     this.clk0 = this.clock // a replacement toss-up puts the period clock back to where it stood when the flawed one began to be read
     this.qn++
     this.qVoid = false
+    this.fixBench('A')
+    this.fixBench('B')
     this.qIn = [...this.pl.values()].filter(p => p.seat && !p.bench).map(p => p.id)
     for (const id of this.qIn) {
       const x = this.pl.get(id)!
       this.sat[id] = this.team(x)!
       this.satName[id] = x.name
+      if (x.bot?.tid) this.satTid[id] = x.bot.tid
     }
+    this.teamR = (['A', 'B'] as T[]).map(t =>
+      teamRating(
+        [...this.pl.values()].filter(p => p.seat?.[0] === t && !p.bench).map(p => (p.bot ? p.bot.level : p.elo))
+      )
+    ) as [number, number]
     this.q0 = Date.now()
     delete this.kb[this.qn]
     this.kbCur = null
@@ -2332,7 +2576,7 @@ export class Room {
   }
   buzz(p: Pl) {
     const t = this.team(p)
-    if (!t || this.paused || !['read', 'win'].includes(this.st) || this.locked.has(t)) return
+    if (!t || p.bench || this.paused || !['read', 'win'].includes(this.st) || this.locked.has(t)) return
     this.bzAt = Date.now()
     this.buzzer = p.id
     this.turn = t
@@ -2565,10 +2809,16 @@ export class Room {
       ei: this.ei,
       nw: this.nw,
       nq: this.nqw,
+      in: this.qIn,
+      floor: {
+        A: this.qIn.filter(id => this.sat[id] === 'A').length,
+        B: this.qIn.filter(id => this.sat[id] === 'B').length,
+      },
       evs: this.ev
         .filter(e => e.ch !== 'voided')
         .map(e => ({
           kind: e.kind,
+          team: e.team,
           k: e.k,
           pid: e.pid,
           ok: e.ok,
@@ -2650,6 +2900,7 @@ export class Room {
     const np = this.cfg.np,
       sc = `${this.tn('A')} ${this.score.A} – ${this.tn('B')} ${this.score.B}`
     this.psnap.push({ ...this.score })
+    this.subbed = {}
     if (this.half < np || this.score.A === this.score.B) {
       if (this.half >= np)
         this.sys(
@@ -3153,6 +3404,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     if (this.phase === 'break') {
       this.brkSeen ||= now
       this.idleTalk()
+      for (const T of ['A', 'B'] as T[]) if (this.cap(T)?.bot) this.botSubs(T)
       if (this.hostBreak) return
       for (const T of ['A', 'B'] as T[])
         if (this.cap(T)?.bot && !this.req.brk.has(T) && now - this.brkSeen > 2500) {

@@ -370,6 +370,14 @@ export default function App() {
         toast(`⚔️ @${i.frm} challenges you to a 1v1. Accept it on the home or Friends screen.`)
       }
   }, [soc])
+  const teamSeen = useRef(new Set<number>())
+  useEffect(() => {
+    for (const i of soc?.teamInvites || [])
+      if (!teamSeen.current.has(i.squad)) {
+        teamSeen.current.add(i.squad)
+        toast(`@${i.captain} invited you to join ${i.name}. Accept it on the Teams page.`)
+      }
+  }, [soc])
   const acceptInvite = async (i: { id: number; room: string; kind?: string }) => {
     if (i.kind !== 'duel') {
       dismissInvite(i.id)
@@ -542,7 +550,7 @@ export default function App() {
         <div className="brand">
           <div>
             <b>SCIENCE BOWL</b>
-            <div className="mu">buzzer trainer · v10.3</div>
+            <div className="mu">buzzer trainer · v10.4</div>
           </div>
         </div>
         {nav('home', 'Today', home)}

@@ -1,6 +1,8 @@
 // The Teams tab: one place for a captain and up to four teammates. Every figure comes from src/teamstats.ts.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { askScrim, teamApi } from './account'
+import { TeamInvites, TeamPeople } from './extras'
+import type { Imported, TeamBot } from './teambots'
 import { askText, confirmBox, toast } from './dialog'
 import { weightedElo } from './overall'
 import { coach, store } from './platform'
@@ -64,6 +66,9 @@ export interface Team {
   code: string
   you: string
   members: Member[]
+  bots: Omit<TeamBot, 'h'>[]
+  invited: string[]
+  imports: Imported[]
   note: string
   lineup: string[]
   plan: string[]
@@ -190,11 +195,13 @@ export function Teams({
       /* private mode */
     }
   }
+  const [invites, setInvites] = useState<{ squad: number; name: string; captain: string }[]>([])
   const load = useCallback(
     () =>
-      teamApi<{ team: Team | null }>('get')
+      teamApi<{ team: Team | null; invites?: { squad: number; name: string; captain: string }[] }>('get')
         .then(j => {
           setT(j.team)
+          setInvites(j.invites || [])
           setErr('')
         })
         .catch(e => setErr(e.message)),
@@ -207,7 +214,9 @@ export function Teams({
     try {
       const j = await teamApi<any>(path, body)
       setErr('')
-      if ('team' in j) setT(j.team)
+      if (j.left?.length)
+        toast(`No seat left for ${j.left.join(', ')}: remove a bot or invite them, then import again.`, false)
+      if ('team' in j) (setT(j.team), setInvites(j.invites || []))
       else if (j.chat) setT(x => x && { ...x, chat: j.chat })
       else await load()
       return true
@@ -270,6 +279,7 @@ export function Teams({
             {err}
           </div>
         )}
+        <TeamInvites list={invites} call={call} />
         <Join call={call} />
       </div>
     )
@@ -541,6 +551,7 @@ function Home({ ctx, head, tabs, start }: PageProps & { start: () => void }) {
               )}
             </div>
           </Card>
+          <TeamPeople t={t} cap={cap} call={call} />
           <div className="tm-two">
             <Card title="Coach’s top call">
               {top ? (

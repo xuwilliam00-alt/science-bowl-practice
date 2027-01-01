@@ -9,6 +9,16 @@ function roomRating(p: any) {
   const ov = overall(p)
   return { elo: ov == null ? null : Math.round(Math.min(10, Math.max(0, ov)) * 1000) / 1000, sr }
 }
+import {
+  botAnswer,
+  cleanStats,
+  newBot,
+  plainName,
+  tallyRating,
+  totals,
+  type Imported,
+  type TeamBot,
+} from '../src/teambots'
 import { matchMins, SUBS, type MatchRec, type Side } from '../src/teamstats'
 
 export const MAX_MEMBERS = 5,
@@ -47,14 +57,32 @@ const parse = <T>(s: string | undefined, d: T): T => {
 
 export const teamOf = (A: Accounts, me: string) =>
   A.one('SELECT s.* FROM squadm m JOIN squads s ON s.id = m.squad WHERE m.name = ?', me)
-const extra = (A: Accounts, id: number): { note: string; lineup: string[]; plan: string[] } => ({
+interface Extra {
+  note: string
+  lineup: string[]
+  plan: string[]
+  bots: TeamBot[]
+  invites: string[]
+  imports: Imported[]
+}
+const extra = (A: Accounts, id: number): Extra => ({
   note: '',
   lineup: [],
   plan: [],
+  bots: [],
+  invites: [],
+  imports: [],
   ...parse(A.one('SELECT data FROM teamx WHERE squad = ?', id)?.data, {}),
 })
 const setExtra = (A: Accounts, id: number, p: object) =>
   A.run('INSERT OR REPLACE INTO teamx(squad, data) VALUES(?,?)', id, JSON.stringify({ ...extra(A, id), ...p }))
+/** Invitations waiting for this account. */
+export const invitesFor = (A: Accounts, me: string): { squad: number; name: string; captain: string }[] =>
+  A.rows(
+    'SELECT s.id, s.name, s.captain, x.data FROM squads s JOIN teamx x ON x.squad = s.id ORDER BY s.name LIMIT 2000'
+  )
+    .filter((r: any) => (parse<any>(r.data, {}).invites || []).includes(me))
+    .map((r: any) => ({ squad: r.id, name: r.name, captain: r.captain }))
 const names = (A: Accounts, id: number): string[] =>
   A.rows('SELECT name FROM squadm WHERE squad = ? ORDER BY name', id).map((r: any) => r.name)
 function drop(A: Accounts, id: number) {
@@ -66,6 +94,27 @@ function leave(A: Accounts, id: number, name: string) {
   A.run('DELETE FROM squadm WHERE name = ? AND squad = ?', name, id)
   const x = extra(A, id)
   setExtra(A, id, { lineup: x.lineup.filter(n => n !== name) })
+}
+/** Seats that are taken for good. A bot standing in for someone in an imported file gives its place up when they arrive. */
+const seatsTaken = (A: Accounts, id: number) => names(A, id).length + extra(A, id).bots.filter(b => !b.standIn).length
+/** Moves a stand-in bot's results to the teammate it was holding them for, and retires the bot. */
+function claim(A: Accounts, id: number, botId: string, user: string) {
+  const x = extra(A, id)
+  setExtra(A, id, {
+    bots: x.bots.filter(b => b.id !== botId),
+    imports: x.imports.map(i => (i.who === botId ? { ...i, who: user } : i)),
+  })
+}
+function addMember(A: Accounts, id: number, me: string) {
+  A.run('INSERT INTO squadm VALUES(?,?)', me, id)
+  const x = extra(A, id),
+    mine = x.bots.find(b => b.standIn && plainName(b.standIn) === plainName(me))
+  setExtra(A, id, { invites: x.invites.filter(n => n !== me) })
+  post(A, id, me, 'sys', { text: `@${me} joined the team.` })
+  if (mine) {
+    claim(A, id, mine.id, me)
+    post(A, id, me, 'sys', { text: `The results held for ${mine.standIn} are now @${me}’s.` })
+  }
 }
 /** An account is being deleted: captaincy passes on, and an empty team closes. */
 export function teamForget(A: Accounts, name: string) {
@@ -120,6 +169,13 @@ function member(A: Accounts, name: string, captain: string) {
       r[k] = +p.r[k]
       n[k] = +p.n[k]
     }
+  const squad = A.one('SELECT squad FROM squadm WHERE name = ?', name)?.squad
+  // a subject never practised here is filled in from imported results, if there are any
+  for (const [k, t] of Object.entries(totals(extra(A, squad).imports, name)))
+    if (k !== 'all' && !n[k]) {
+      r[k] = tallyRating(t)
+      n[k] = t.ok + t.wrong + t.neg
+    }
   const snap = parse<any>(A.one('SELECT data FROM snap WHERE name = ? AND wk = ?', name, WEEK(Date.now()))?.data, null)
   return {
     name,
@@ -136,7 +192,11 @@ const allowed = (t: any, squad: number) =>
   t.status === 'published' && (t.to === 'all' || (Array.isArray(t.to) && t.to.includes(squad)))
 function view(A: Accounts, me: string) {
   const s = teamOf(A, me)
-  if (!s) return { team: null }
+  if (!s)
+    return {
+      team: null,
+      invites: invitesFor(A, me),
+    }
   const x = extra(A, s.id),
     members = names(A, s.id).map(n => member(A, n, s.captain))
   return {
@@ -147,6 +207,9 @@ function view(A: Accounts, me: string) {
       code: s.code,
       you: me,
       members,
+      bots: x.bots.map(({ h: _h, ...b }) => b),
+      invited: s.captain === me ? x.invites : [],
+      imports: x.imports,
       note: x.note,
       lineup: x.lineup,
       plan: x.plan,
@@ -206,6 +269,25 @@ export async function roomRoutes(A: Accounts, path: string, b: any): Promise<any
     }
     return { rating: roomRating(p) }
   }
+  if (path === 'bots') {
+    const s = teamOf(A, uname(b.user))
+    if (!s) throw new Fail(404, 'You’re not on a team.')
+    return { squad: s.id, bots: extra(A, s.id).bots.map(({ h: _h, ...x }) => x) }
+  }
+  if (path === 'botans') {
+    const by = new Map<number, any[]>()
+    for (const a of (b.answers || []).slice(0, 2000)) by.set(+a.squad, [...(by.get(+a.squad) || []), a])
+    for (const [squad, list] of by) {
+      if (!A.one('SELECT 1 AS x FROM squads WHERE id = ?', squad)) continue
+      const bots = extra(A, squad).bots
+      for (const a of list) {
+        const bot = bots.find(x => x.id === a.id)
+        if (bot) botAnswer(bot, a)
+      }
+      setExtra(A, squad, { bots })
+    }
+    return { ok: true }
+  }
   if (path === 'scrim') {
     // may this player start a match against this AI team, and with whom?
     const me = uname(b.user),
@@ -222,8 +304,11 @@ export async function roomRoutes(A: Accounts, path: string, b: any): Promise<any
       four = (Array.isArray(b.four) ? b.four : [])
         .map(uname)
         .filter((n: string, i: number, a: string[]) => mine.includes(n) && a.indexOf(n) === i)
-        .slice(0, 4)
-    return { team: row, squad: s.name, four: four.length ? four : mine.slice(0, 4), captain: me }
+        .slice(0, 4),
+      // the four who start, then whoever else is on the team as the sub; team bots fill what is left
+      first = four.length ? four : mine.slice(0, 4),
+      five = [...first, ...mine.filter(n => !first.includes(n))].slice(0, 5)
+    return { team: row, squad: s.name, squadId: s.id, four: five, captain: me, bots: extra(A, s.id).bots }
   }
   if (path === 'match') {
     // a finished game: saved for each side that has at least two members of one team on it
@@ -234,6 +319,11 @@ export async function roomRoutes(A: Accounts, path: string, b: any): Promise<any
       for (const n of rec?.players?.[side] || []) {
         const id = A.one('SELECT squad FROM squadm WHERE name = ?', n)?.squad
         if (id != null) count.set(id, (count.get(id) || 0) + 1)
+      }
+      // the team's own bots count as teammates alongside at least one real member
+      for (const [id, n] of count) {
+        const bots = new Set(extra(A, id).bots.map(x => plainName(x.name)))
+        count.set(id, n + (rec.players[side] || []).filter(p => p.startsWith('🤖') && bots.has(plainName(p))).length)
       }
       const top = [...count].sort((a, b2) => b2[1] - a[1])[0]
       if (!top || top[1] < 2) continue
@@ -344,9 +434,105 @@ export async function teams(A: Accounts, path: string, b: any, auth: string): Pr
       if (s) throw new Fail(409, 'You’re already on a team. Leave it first.')
       const t = A.one('SELECT id FROM squads WHERE code = ?', clean(b.code, 12).toUpperCase())
       if (!t) throw new Fail(404, 'No team has that code.')
-      if (names(A, t.id).length >= MAX_MEMBERS) throw new Fail(429, 'That team is full (five players).')
-      A.run('INSERT INTO squadm VALUES(?,?)', me, t.id)
-      post(A, t.id, me, 'sys', { text: `@${me} joined the team.` })
+      if (seatsTaken(A, t.id) >= MAX_MEMBERS) throw new Fail(429, 'That team is full (five players).')
+      addMember(A, t.id, me)
+      return view(A, me)
+    }
+    case 'invite': {
+      const t = needCaptain(),
+        n = uname(b.user).replace(/^@/, ''),
+        x = extra(A, t.id)
+      if (!A.one('SELECT 1 AS x FROM users WHERE name = ?', n)) throw new Fail(404, `There is no account called @${n}.`)
+      if (teamOf(A, n)) throw new Fail(409, `@${n} is already on a team.`)
+      if (x.invites.length >= 10 && !x.invites.includes(n))
+        throw new Fail(429, 'Too many invitations are waiting. Withdraw one first.')
+      setExtra(A, t.id, { invites: [...x.invites.filter(v => v !== n), n] })
+      return view(A, me)
+    }
+    case 'uninvite': {
+      const t = needCaptain()
+      setExtra(A, t.id, { invites: extra(A, t.id).invites.filter(v => v !== uname(b.user)) })
+      return view(A, me)
+    }
+    case 'invite/accept':
+    case 'invite/decline': {
+      if (s) throw new Fail(409, 'You’re already on a team. Leave it first.')
+      const id = +b.squad || 0,
+        x = extra(A, id)
+      if (!A.one('SELECT 1 AS x FROM squads WHERE id = ?', id) || !x.invites.includes(me))
+        throw new Fail(404, 'That invitation was withdrawn.')
+      if (path === 'invite/decline') setExtra(A, id, { invites: x.invites.filter(v => v !== me) })
+      else {
+        if (seatsTaken(A, id) >= MAX_MEMBERS) throw new Fail(429, 'That team is full (five players).')
+        addMember(A, id, me)
+      }
+      return view(A, me)
+    }
+    case 'bot/add': {
+      const t = needCaptain(),
+        x = extra(A, t.id),
+        name = clean(b.name, 16).replace('🤖', '').trim()
+      if (names(A, t.id).length + x.bots.length >= MAX_MEMBERS)
+        throw new Fail(429, 'That team is full (five players and bots).')
+      if (!name) throw new Fail(400, 'Give the bot a name.')
+      if (x.bots.some(v => plainName(v.name) === plainName(name))) throw new Fail(409, 'A bot already has that name.')
+      setExtra(A, t.id, {
+        bots: [...x.bots, newBot(newCode(), name, +b.level, Array.isArray(b.main) ? b.main : [])],
+      })
+      return view(A, me)
+    }
+    case 'bot/remove': {
+      const t = needCaptain(),
+        x = extra(A, t.id)
+      setExtra(A, t.id, {
+        bots: x.bots.filter(v => v.id !== b.id),
+        imports: x.imports.filter(i => i.who !== b.id),
+      })
+      return view(A, me)
+    }
+    case 'import': {
+      const t = needCaptain(),
+        mine = names(A, t.id),
+        ts = Date.now()
+      const left: string[] = []
+      for (const row of (Array.isArray(b.rows) ? b.rows : []).slice(0, 12)) {
+        const csv = clean(row?.csv, 30),
+          stats = cleanStats(row?.stats),
+          to = uname(row?.to)
+        if (!csv || !Object.keys(stats).length || row?.to === 'skip') continue
+        const x = extra(A, t.id)
+        let who = mine.includes(to) ? to : ''
+        if (!who) {
+          // not on the team yet: a bot holds the results until they are
+          let bot = x.bots.find(v => v.standIn && plainName(v.standIn) === plainName(csv))
+          if (!bot) {
+            if (mine.length + x.bots.length >= MAX_MEMBERS) {
+              left.push(csv)
+              continue
+            }
+            bot = { ...newBot(newCode(), csv.slice(0, 16), 5, []), standIn: csv }
+            x.bots.push(bot)
+          }
+          who = bot.id
+          const imports = [...x.imports, { ts, who, csv, stats }]
+          for (const [k, tally] of Object.entries(totals(imports, who)))
+            if (k !== 'all') {
+              bot.r[k] = tallyRating(tally)
+              bot.n[k] = tally.ok + tally.wrong + tally.neg
+              delete bot.h[k]
+            }
+          bot.level = Math.round((SUBS.reduce((a, k) => a + (bot!.r[k] ?? 5), 0) / SUBS.length) * 2) / 2
+        }
+        setExtra(A, t.id, { bots: x.bots, imports: [...x.imports, { ts, who, csv, stats }].slice(-100) })
+      }
+      return { ...view(A, me), left }
+    }
+    case 'import/claim': {
+      const t = needCaptain(),
+        n = uname(b.user)
+      if (!names(A, t.id).includes(n) || !extra(A, t.id).bots.some(v => v.id === b.bot && v.standIn))
+        throw new Fail(400, 'Pick a teammate.')
+      claim(A, t.id, String(b.bot), n)
       return view(A, me)
     }
     case 'leave': {

@@ -394,3 +394,6 @@ form.tm-card label {
 .tm-acts button.link {
   margin-right: 12px;
 }
+.row.tm-chips > * {
+  flex: 0 0 auto;
+}

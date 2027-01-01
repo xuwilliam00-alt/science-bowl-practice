@@ -89,6 +89,20 @@ Moderator tools > Players > **Guest codes**. A moderator types the code they wan
 
 Newest first.
 
+### v10.4
+
+**Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.**
+
+- **Teams:** the captain invites by username (friends are one tap); the invitation appears on that person's Teams page. Online rooms no longer have a "Copy invite link" button.
+- **AI teammates:** a team can have bots whose ratings move with their answers, updated when a game ends.
+- **Bonuses** count for every player on the floor, each at 0.6 divided by the number of players.
+- **4 v 4 with a sub:** on by default in 5-a-side. Captains (people or bots) swap players at breaks.
+- **Press conference** after a match report, with three reporters. It mocks the quizzing only.
+- **CSV import** of team results, read by AI. The captain says who is who; a bot holds an absent player's results until they join.
+- **Momentum** covers the last 6 toss-ups weighted 6 down to 1, negs at half weight, on the same scale as P6.
+- The suggested lineup uses every answer and updates at once. Win probability history no longer changes when a bot's rating does.
+- Fixed: "Waiting for…" is now said once per team match, the answer box coming back after a bot buzzes, and overturned calls are now labelled.
+
 ### v10.3
 
 - **Points per match** is now scaled to 16 minutes of game clock (team for and against, player and pair net points), to the nearest tenth. Matches now record their length; for matches saved earlier it is estimated (the standard 8-minute periods if the last period was reached, otherwise about 35 s a question).

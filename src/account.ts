@@ -34,6 +34,7 @@ export interface Social {
   incoming: string[]
   outgoing: string[]
   invites: { id: number; frm: string; room: string; kind?: string }[]
+  teamInvites?: { squad: number; name: string; captain: string }[]
   duels?: { id: number; too: string; room: string; ok: number }[]
 }
 /** Sign-in state. The session token lives in this browser (or just this tab if the browser blocks storage). */

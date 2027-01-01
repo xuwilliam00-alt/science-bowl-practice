@@ -968,3 +968,26 @@ td.mom.down {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* a ruling that a challenge reversed */
+.ovt {
+  font-weight: 700;
+}
+
+.press-log {
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 8px 0;
+}
+.press-log p {
+  margin: 0 0 6px;
+}
+.press-log p.press-q {
+  font-style: italic;
+}
+.press form input {
+  flex: 1;
+}
+.press form button {
+  flex: 0 0 auto;
+}

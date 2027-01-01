@@ -26,7 +26,7 @@ async function pbkdf2(pw: string, saltHex: string) {
 }
 const sha = async (s: string) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
 import { gemini } from './gemini'
-import { teams, teamForget, roomRoutes, TEAM_TABLES } from './teams'
+import { teams, teamForget, roomRoutes, TEAM_TABLES, teamOf, invitesFor } from './teams'
 import { addStats, bump, measures, STAT_TABLES } from './stats'
 import { addUse, aiUsage, cfUsage, USAGE_TABLES } from './usage'
 import { explain, EX_TABLES } from './explain'
@@ -1555,6 +1555,7 @@ export class Accounts {
       incoming: all.filter(x => x.status === 'pending' && x.b === me).map(x => x.a),
       outgoing: all.filter(x => x.status === 'pending' && x.a === me).map(x => x.b),
       invites: this.rows('SELECT id, frm, room, kind FROM invites WHERE too = ? AND ok = 0 ORDER BY ts DESC', me),
+      teamInvites: teamOf(this, me) ? [] : invitesFor(this, me),
       duels: this.rows("SELECT id, too, room, ok FROM invites WHERE frm = ? AND kind = 'duel'", me),
     }
   }

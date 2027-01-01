@@ -14,10 +14,12 @@ const check = (name: string, ok: unknown, got?: unknown) => {
   }
 }
 
-check('momentum uses only the last six', momentum([4, 4, 4, 0, 0, 0, 0, 0, 0]) === 0)
+check('with no negs, momentum looks only at the last six', momentum([4, 4, 4, 0, 0, 0, 0, 0, 0]) === 0)
 const late = momentum([0, 0, 0, 0, 0, 4])!
-check('the newest toss-up is about half of it', late > 11 && late < 13, late)
+check('the newest toss-up counts most, without taking over', late > 6 && late < 8, late)
 check('newer counts more', momentum([4, 0, 0, 0, 0, 0])! < late)
+check('one late neg is a dip, not a collapse', momentum([4, 0, 4, 0, 4, -4])! > 0)
+check('a player performing as usual shows their P6', Math.abs(momentum([-4, -4, -4, -4, -4, -4])! + 24) < 1e-9)
 check('too little to go on', momentum([4, 4]) === null)
 check('trend', trend(2, 1) === 'up' && trend(1, 2) === 'down' && trend(1, 1.0001) === null && trend(null, 1) === null)
 

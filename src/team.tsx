@@ -78,6 +78,9 @@ import {
 } from './account'
 import { KindBanner, ModBadge } from './badge'
 import { GraphPanel, ScoreByQ } from './graphs'
+import { PressCard, SubsCard } from './extras'
+import type { PressLine } from './press'
+import { bestLineup } from './lineup'
 import { Hex } from './hex'
 import { keepAll } from './hist'
 import { mySummary, putSnapshot, takeSnapshot } from './snapshots'
@@ -549,6 +552,7 @@ function Room({
     [qd, setQd] = useState<Record<number, any>>({}),
     [bres, setBres] = useState<any>(null),
     [kbLive, setKbLive] = useState<any>(null),
+    [press, setPress] = useState<{ lines: PressLine[]; busy: boolean }>({ lines: [], busy: false }),
     [keys, setKeys] = useState(loadKeys),
     [reported, setReported] = useState<number[]>([]),
     [auto, setAuto] = useState(() => {
@@ -808,8 +812,13 @@ function Room({
   /** The game's ruling on a question arrived (sent when the question ends, and again if a challenge changes it): update THIS player's ratings from what they did on it, and keep the match in History. */
   const applyElo = (m: any) => {
     const id = R.current.me,
-      mineEv = (m.evs || []).filter((e: any) => e.pid === id),
-      mineMiss = (m.miss || []).filter((e: any) => e.pid === id),
+      // a bonus is a team answer: everyone who was on the floor shares it, each getting a smaller share the more there were
+      myTeam = (R.current.S?.players.find((p: any) => p.id === id)?.seat || '')[0],
+      onFloor = !!myTeam && !!m.in?.includes(id),
+      share = (e: any) => (e.kind === 'bn' ? onFloor && e.team === myTeam : e.pid === id),
+      floor = Math.max(1, m.floor?.[myTeam] || 1),
+      mineEv = (m.evs || []).filter(share),
+      mineMiss = (m.miss || []).filter(share),
       q = m.q,
       wpm = R.current.S?.cfg?.wpm || 160
     if (m.gid !== gidRef.current) {
@@ -883,7 +892,7 @@ function Room({
         } else {
           const ok = !!e.ok
           if (q.bt) topic(P, q.sub, q.bt, ok)
-          if (rated) upd(P, q.sub, bonusD(q), ok ? 1 : 0, 0, { w: 0.6, mc: !!bonusChoices(q) })
+          if (rated) upd(P, q.sub, bonusD(q), ok ? 1 : 0, 0, { w: 0.6 / floor, mc: !!bonusChoices(q) })
           step.bn = { e0: r0, e1: P.r[q.sub] ?? 5, ok, k: e.k ?? null, hid: takeHids() }
         }
         last = P.r[q.sub] ?? 5
@@ -1156,6 +1165,7 @@ function Room({
         saveNow()
       } else if (m.t === 'repq') doReport(m)
       else if (m.t === 'reset') {
+        setPress({ lines: [], busy: false })
         exLatest.current = {}
         exRef.current = {}
         qdRef.current = {}
@@ -1175,6 +1185,7 @@ function Room({
         gameRef.current = null
         setPage('game')
       } else if (m.t === 'kb') setKbLive(m)
+      else if (m.t === 'press') setPress({ lines: m.lines, busy: m.busy })
       else if (m.t === 'chat') {
         const ping = !m.sys && m.from !== name && mine(m.text),
           other = R.current.tab !== m.scope || R.current.page !== 'game'
@@ -1376,7 +1387,12 @@ function Room({
             : true)
   const shown =
     pvOk && ['read', 'win', 'ans', 'bgap', 'bonus', 'gap'].includes(S.st) ? showWords(words, n, rx.starts) : ''
-  const canBuzz = !!seat && ['read', 'win'].includes(S.st) && !S.locked.includes(mt) && !S.paused
+  const canBuzz =
+    !!seat &&
+    !S.players.find((p: any) => p.id === me)?.bench &&
+    ['read', 'win'].includes(S.st) &&
+    !S.locked.includes(mt) &&
+    !S.paused
   const cfg = (k: string, v: number) => send({ t: 'cfg', cfg: { ...S.cfg, [k]: v } })
   const dot = ping < 100 ? '#2fb344' : ping < 250 ? '#e0a800' : '#d64545'
   const seatsOf = (T: string) =>
@@ -1513,31 +1529,43 @@ function Room({
     else if (a === 'bsub' && capBonus && S.bsa && readDone && !S.bt) send({ t: 'bsub' })
   }
   const kn = (k: string) => keyName(keys[k] || '').toUpperCase()
+  // a challenge can reverse a ruling after its banner was shown: the banner follows the log and says so
+  const flipped = (kind: 'tu' | 'bn', name: string) =>
+    logRef.current
+      .find(e => e.qn === S.qn)
+      ?.ev.find((x: any) => x.kind === kind && x.name === name && x.ch === 'overturned')
+  const resFlip = res && flipped('tu', res.name),
+    resOk = resFlip ? resFlip.ok : res?.ok
+  const bresFlip = bres && flipped('bn', bres.name),
+    bresOk = bresFlip ? bresFlip.ok : bres?.ok
+  const overturnedNote = <div className="ovt">⚖ Challenge overturned this ruling.</div>
   const resBanner = res && res.qn === S.qn && S.phase === 'play' && (
-    <div className={'card ' + (res.ok ? 'ok' : 'no')} style={{ margin: '0 0 8px' }}>
+    <div className={'card ' + (resOk ? 'ok' : 'no')} style={{ margin: '0 0 8px' }}>
       <b>
-        {res.ok ? '✅ ' : '❌ '}
+        {resOk ? '✅ ' : '❌ '}
         {who(res.name)}
-        {res.ok ? ' got the toss-up right' : res.neg ? ' negged' : ' missed'}
+        {resOk ? ' got the toss-up right' : res.neg && !resFlip ? ' negged' : ' missed'}
       </b>{' '}
       — answered{' '}
       <b>
         <Tex s={given(res.k, res.ch)} />
       </b>
-      {res.ok && S.st === 'bgap' && <div className="mu">The bonus starts in {secs()}s.</div>}
+      {res.ok && S.st === 'bgap' && !resFlip && <div className="mu">The bonus starts in {secs()}s.</div>}
+      {resFlip && overturnedNote}
     </div>
   )
   const bresBanner = bres && bres.qn === S.qn && S.phase === 'play' && ['gap'].includes(S.st) && (
-    <div className={'card ' + (bres.ok ? 'ok' : 'no')} style={{ margin: '0 0 8px' }}>
+    <div className={'card ' + (bresOk ? 'ok' : 'no')} style={{ margin: '0 0 8px' }}>
+      {bresFlip && overturnedNote}
       <b>
-        {bres.ok ? '✅' : '❌'} {who(bres.name)}’s bonus answer
+        {bresOk ? '✅' : '❌'} {who(bres.name)}’s bonus answer
       </b>
       :{' '}
       <b>
         <Tex s={given(bres.k, bres.ch)} />
       </b>{' '}
       —{' '}
-      {bres.ok ? (
+      {bresOk ? (
         'correct'
       ) : (
         <>
@@ -1855,6 +1883,7 @@ function Room({
             <Tex s={rv.q.choices ? `${rv.q.ans}) ${rv.q.choices[rv.q.ans]}` : rv.q.ans} />
           </b>
           {gapWin ? ` (${gapWin.name})` : ''}
+          {logE?.ev.some((x: any) => x.ch === 'overturned') && <span className="ovt"> · ⚖ Challenge overturned</span>}
           {rv.q.bn && S.won ? (
             <>
               {' '}
@@ -1972,6 +2001,7 @@ function Room({
       {kbLive &&
         kbLive.qn === S.qn &&
         !amAns &&
+        (kbLive.k !== 'tu' || kbLive.pid === S.buzzer) &&
         !capBonus &&
         ((kbLive.k === 'tu' && S.st === 'ans') || (kbLive.k === 'bn' && S.st === 'bonus')) && (
           <div className="card obox">
@@ -2176,15 +2206,14 @@ function Room({
     <>
       <RosterCard T="A" {...rosterProps} />
       <RosterCard T="B" {...rosterProps} />
+      {mt && <SubsCard S={S} mt={mt} can={isCap || direct} send={send} />}
+      {S.phase === 'lobby' && user && (isHost || isCap) && (
+        <button onClick={() => send({ t: 'teambots' })} title="The bots saved on your team, with their own ratings">
+          Add team bots
+        </button>
+      )}
     </>
   )
-  const copyLink = () => {
-    const u = `${location.origin}${location.pathname}?room=${code.toUpperCase()}`
-    navigator.clipboard?.writeText(u).then(
-      () => toast('Invite link copied.'),
-      () => toast(u)
-    )
-  }
   const leaveBtn = seat ? null : (
     <button onClick={exit} title="Leave the room for good">
       Leave room <Kbd k={kn('leave')} />
@@ -2251,7 +2280,6 @@ function Room({
           </div>
         </div>
         <div className="row">
-          {S.phase === 'lobby' && <button onClick={copyLink}>Copy invite link</button>}
           {user && S.phase === 'lobby' && <button onClick={() => setPanel('inv')}>Invite friends</button>}
           {leaveBtn}
         </div>
@@ -2291,6 +2319,24 @@ function Room({
                   {S.cfg.sizeA}v{S.cfg.sizeB} · {np} {periodName(np, true)} of {S.cfg.perMin} minutes · {S.cfg.wpm} wpm
                   (set by the host).
                 </div>
+              )}
+              {isHost && !S.scrim && (
+                <label>
+                  <span>Subs</span>
+                  <select
+                    value={S.cfg.sub === undefined ? '' : S.cfg.sub ? '1' : '0'}
+                    onChange={e =>
+                      send({
+                        t: 'cfg',
+                        cfg: { ...S.cfg, sub: e.target.value === '' ? undefined : e.target.value === '1' },
+                      })
+                    }
+                  >
+                    {S.cfg.sub === undefined && <option value="">Standard (5 a side: 4 play, 1 sits)</option>}
+                    <option value="1">One player per team sits out</option>
+                    <option value="0">Everyone plays</option>
+                  </select>
+                </label>
               )}
               {(isHost || isCap) && (
                 <label>
@@ -2381,7 +2427,7 @@ function Room({
                   <th>Rating</th>
                   <th title="Net points: +4 for each correct toss-up, −4 for each neg">Net pts</th>
                   <th title="Average net points per 6 toss-ups played">P6</th>
-                  <th title="P6 over the last 6 toss-ups, the newest counting most. Green: above P6. Red: below P6.">
+                  <th title="P6 as it stands now: the last 6 toss-ups, the newest counting most, with negs counting half. Green: above P6. Red: below P6.">
                     Momentum
                   </th>
                   <th title="Net points projected for the whole game at this pace">PROJ</th>
@@ -2519,6 +2565,15 @@ function Room({
       chat={chat}
     />
   )
+  const pressCard = over && (
+    <PressCard
+      lines={press.lines}
+      busy={press.busy}
+      canSpeak={!!S.ps?.[me] || !!S.heard?.[me]}
+      onStart={() => send({ t: 'press' })}
+      onSay={text => send({ t: 'press', text })}
+    />
+  )
 
   return (
     <div className={'oroom' + ((inGame || over) && !hidden ? ' on' : '')}>
@@ -2624,17 +2679,22 @@ function Room({
           {err} {S.feed === me && S.st === 'load' && <button onClick={() => hostNeed()}>Retry question</button>}
         </div>
       )}
-      {page === 'game'
-        ? gamePage
-        : page === 'score'
-          ? scorePage
-          : page === 'perf'
-            ? perfPage
-            : page === 'log'
-              ? logPage
-              : page === 'rules'
-                ? rulesPage
-                : recapPage}
+      {page === 'game' ? (
+        gamePage
+      ) : page === 'score' ? (
+        scorePage
+      ) : page === 'perf' ? (
+        perfPage
+      ) : page === 'log' ? (
+        logPage
+      ) : page === 'rules' ? (
+        rulesPage
+      ) : (
+        <>
+          {recapPage}
+          {pressCard}
+        </>
+      )}
     </div>
   )
 }
@@ -2797,20 +2857,17 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
       </>
     )
   }
-  /** Who should own each subject: the teammate with the best rating in it, counting only those with at least 3 answers there, and only where there is someone to compare with on the team. */
-  const lineup = (players: { name: string; rs: R[] }[]) =>
-    players.length < 2
-      ? []
-      : subs.flatMap(sub => {
-          const best = players
-            .map(p => {
-              const l = p.rs.filter(r => r.sub === sub)
-              return { name: p.name, v: l.length >= 3 ? perfRating(l) : null }
-            })
-            .filter(p => p.v != null)
-            .sort((a, b) => b.v! - a.v!)[0]
-          return best ? [{ sub, name: best.name }] : []
-        })
+  /** Who should be on the floor and who takes each subject: saved ratings moved by every answer so far, so it updates at once. */
+  const lineup = (T: string) => {
+    const team: any[] = (S.players || []).filter((p: any) => p.seat?.[0] === T)
+    if (team.length < 2) return null
+    const floor = team.filter(p => !p.bench).length
+    return bestLineup(
+      team.map(p => ({ id: p.id, name: p.name, sr: p.sr, base: p.elo })),
+      log,
+      Math.min(4, floor)
+    )
+  }
   if (!by.size) return <div className="card mu">Performance ratings appear after the first answers.</div>
   return (
     <div className="card sbt2 perf">
@@ -2859,10 +2916,11 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
         it is scored from the questions they let go, and counts toward All.
       </div>
       {(['A', 'B'] as const).map(T => {
-        const l = lineup([...by.values()].filter(v => v.team === T).sort((a, b) => seatNo(a.seat) - seatNo(b.seat)))
-        return l.length ? (
+        const l = lineup(T)
+        return l ? (
           <div key={T} style={{ padding: '0 10px 6px', fontSize: 12.5 }}>
-            <b>{NM[T]} suggested lineup:</b> {l.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}
+            <b>{NM[T]} suggested lineup:</b> {l.owners.map(x => `${subName(x.sub as any)} → ${x.name}`).join(' · ')}
+            {l.sits.length > 0 && <span className="mu"> · best to sit: {l.sits.map(p => p.name).join(', ')}</span>}
           </div>
         ) : null
       })}

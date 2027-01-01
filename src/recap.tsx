@@ -5,6 +5,7 @@ import { Tex } from './tex'
 import { threeFixes } from './training'
 import { subName, type Profile, type QRec } from './types'
 import type { LogRow } from './match'
+import { SoloPress } from './extras'
 
 export interface Ended {
   n: number
@@ -214,6 +215,19 @@ export function MatchRecap({
           )}
         </div>
       </div>
+      {bot && (
+        <SoloPress
+          me="You"
+          facts={{
+            teams: 'You v the bot',
+            score: `${sc[0]}-${sc[1]}`,
+            players: [
+              { name: 'You', team: 'You', bot: false, pts: sc[0], negs: ended.neg, heard: ended.n },
+              { name: 'The bot', team: 'Bot', bot: true, pts: sc[1], negs: 0, heard: ended.n },
+            ],
+          }}
+        />
+      )}
       <Advice title="Analysis of this match" what="one solo match" a={analyze(qs)} />
       {missed.length > 0 && (
         <div className="card misses">

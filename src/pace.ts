@@ -13,20 +13,21 @@ export const signed = (v: number | null): string =>
 /** P6 to the thousandth, everywhere it is shown. */
 export const fmtP6 = (v: number | null | undefined): string =>
   v == null ? '—' : (Math.round(v * 1000) / 1000 || 0).toFixed(3).replace('-', '−')
-/** Momentum: P6 over the last 6 toss-ups a player was in for, weighted heavily towards the newest: each one counts
- *  twice as much as the one before it, so the latest toss-up is about half of the figure. */
+/** Momentum: P6 as it stands right now. The last 6 toss-ups a player was in for are weighted 1 to 6, oldest to newest,
+ *  and a neg counts half as much as it does in P6, so one bad interrupt doesn't wipe out a good run. The half a neg is
+ *  worth on average is put back, which keeps the figure on P6's scale: a player performing as usual shows their P6. */
 export const MOMENTUM_N = 6
+const soft = (v: number) => (v < 0 ? v / 2 : v)
 export const momentum = (pts: number[], over = false): number | null => {
-  const last = pts.slice(-MOMENTUM_N)
-  if (last.length < (over ? 1 : PACE_MIN)) return null
+  if (pts.length < (over ? 1 : PACE_MIN)) return null
   let top = 0,
     bottom = 0
-  last.forEach((v, i) => {
-    const w = 2 ** i
-    top += w * v
-    bottom += w
+  pts.slice(-MOMENTUM_N).forEach((v, i) => {
+    top += (i + 1) * soft(v)
+    bottom += i + 1
   })
-  return (top / bottom) * 6
+  const usual = pts.reduce((a, v) => a + v - soft(v), 0) / pts.length
+  return (top / bottom + usual) * 6
 }
 /** Which way momentum points against the player's whole-game P6, compared at the thousandth that is shown. */
 export const trend = (mom: number | null, p6v: number | null): 'up' | 'down' | null => {
