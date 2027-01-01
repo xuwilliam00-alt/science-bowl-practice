@@ -587,7 +587,8 @@ export interface VsRec {
   score: { A: number; B: number }
   players: { A: string[]; B: string[] }
   mins?: number
-  qs: Pick<MQ, 'sub' | 'ev' | 'inn'>[]
+  np?: number
+  qs: (Pick<MQ, 'sub' | 'ev' | 'inn'> & Partial<Pick<MQ, 'half'>>)[]
 }
 export interface Line {
   games: number
