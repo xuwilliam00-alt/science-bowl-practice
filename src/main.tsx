@@ -19,15 +19,8 @@ function Bank({ children }: { children: ReactNode }) {
   useEffect(() => {
     void bank.then(() => setReady(true))
   }, [])
-  return ready ? (
-    <>{children}</>
-  ) : (
-    <div className="gate">
-      <div className="gate-card" role="status">
-        Loading questions…
-      </div>
-    </div>
-  )
+  // blank until the questions are in
+  return ready ? <>{children}</> : null
 }
 // No StrictMode: match timers/rooms start in effects and must run once.
 createRoot(document.getElementById('root')!).render(

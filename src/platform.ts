@@ -1073,15 +1073,16 @@ async function gem(
       const m =
         (r.status === 401
           ? 'The AI server rejected the access password.'
-          : r.status === 403 && why
+          : (r.status === 403 || r.status === 400) && why
             ? why
             : r.status === 403
               ? 'This website isn’t on the AI server’s allowed list (ALLOWED_ORIGINS in wrangler.toml).'
               : r.status === 429
                 ? 'The AI provider is rate-limiting requests right now. The keys are fine; try again in a moment.'
                 : 'The AI server is running, but the AI provider refused the request. Re-run “npx wrangler secret put GEMINI_API_KEY” (or GROQ_API_KEY) with a valid key.') +
-        (why && r.status !== 401 && r.status !== 403 ? '\nThe provider says: ' + why : '')
-      setAs(r.status === 429 ? 'ok' : 'bad', m)
+        (why && ![400, 401, 403].includes(r.status) ? '\nThe provider says: ' + why : '')
+      // a 400 is about this one request, not the server or its keys
+      setAs(r.status === 429 || r.status === 400 ? 'ok' : 'bad', m)
       throw Object.assign(new Error(m), { status: r.status })
     }
     const j = await r.json(),
