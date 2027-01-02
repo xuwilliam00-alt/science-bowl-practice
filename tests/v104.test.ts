@@ -4,6 +4,8 @@ import { matchAwards } from '../src/awards'
 import { bestLineup } from '../src/lineup'
 import { proj } from '../src/pace'
 import { statLines } from '../worker/botstats'
+import { LINES, fresh, say1, shape } from '../worker/banter'
+import { defect } from '../worker/botcheck'
 import { botKnows, planBot, sharedRolls } from '../src/botsim'
 import { readText } from '../src/read'
 import { pressFallback, pressParse, type PressFacts } from '../src/press'
@@ -236,4 +238,33 @@ const subbed = async (negs: number) => {
     !statLines('brag', them, me, -12, 'biology').some(l => /^up /.test(l)),
     statLines('brag', them, me, -12, 'biology')
   )
+}
+
+// no bot line comes round again while others are left, whoever it was said about
+{
+  const used: string[] = [],
+    said = Array.from({ length: 40 }, (_, k) => say1(LINES.brag, used, k % 2 ? 'Ada' : 'Ben', true, 'up'))
+  const shapes = said.map(l => shape(l, ['Ada', 'Ben']))
+  check('forty brags, all different', new Set(shapes).size === 40, said)
+  const two: string[] = []
+  check('a small pool alternates', fresh(['gg!', 'good game'], two) !== fresh(['gg!', 'good game'], two))
+  check(
+    'the same stat line with another number or name is still the same line',
+    shape('that’s 3 toss-ups for me this game') === shape('that’s 1 toss-up for me this game') &&
+      shape('first neg of the game for Ada. frame it', ['Ada']) ===
+        shape('first neg of the game for Ben. frame it', ['Ben'])
+  )
+  for (const k of ['chWin', 'chLose', 'chMock', 'chGrumble'] as const) check('lines for ' + k, LINES[k].length >= 6)
+}
+// only plainly broken questions are challenged without asking the AI
+{
+  const mc = { W: 'iron', X: 'gold', Y: 'tin', Z: 'lead' }
+  check('a sound question', !defect('Which of the following is a noble metal?', mc, 'X'))
+  check(
+    'a sound short answer list',
+    !defect('Which of the following is a metal: 1) iron; 2) argon; 3) neon?', null, '1')
+  )
+  check('key not among the choices', !!defect('Which of the following is a noble metal?', mc, 'Q'))
+  check('two choices alike', !!defect('Which of the following is a noble metal?', { ...mc, Z: 'Gold' }, 'X'))
+  check('no list to choose from', !!defect('Which of the following is a noble metal?', null, 'gold'))
 }

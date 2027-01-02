@@ -76,7 +76,7 @@ import {
   type Friend,
 } from './account'
 import { KindBanner, ModBadge } from './badge'
-import { GraphPanel, ScoreByQ } from './graphs'
+import { GraphPanel, Momentum, ScoreByQ, WinProb } from './graphs'
 import { RoomPress, SubsCard } from './extras'
 import { pressStats, type PressLine } from './press'
 import { bestLineup, LSUBS, readySubjects, topTwo } from './lineup'
@@ -2421,7 +2421,7 @@ function Room({
   // the finished questions plus the one in progress, so the figures move as soon as a buzz is ruled on
   const glog = S.live && !qlog.some(x => x.qn === S.live.qn) ? [...qlog, S.live] : qlog
   const scorePage = (
-    <div className="osb">
+    <div className="osb sbfit">
       <div>
         <div className="card">
           <b>Players</b>
@@ -2505,16 +2505,11 @@ function Room({
               </tbody>
             </table>
           </div>
-          <div className="mu" style={{ fontSize: 12.5, marginTop: 6 }}>
-            Net points count negs as −4. P6 is net points per 6 toss-ups the player was in for. MOMENTUM is P6 over the
-            last 6 of those, each counting twice as much as the one before: green ▲ is above the player’s P6, red ▼
-            below. PROJ is the projected final net total, with the rest of the game paced 60% by P6 and 40% by momentum;
-            it shows a dash for the first {PACE_MIN - 1} toss-ups and equals the real total at the end.
-          </div>
         </div>
-        <ScoreByQ S={S} log={glog} NM={NM} />
+        <ScoreByQ S={S} log={glog} NM={NM} narrow />
       </div>
       <div>
+        <Momentum S={S} log={glog} NM={NM} />
         <PeriodTable S={S} NM={NM} np={np} />
         <SubjectTable log={glog} NM={NM} />
       </div>
@@ -2784,25 +2779,22 @@ const teamRating = (answers: PAns[], log: any[], team: string, sub: string) => {
 }
 /** Each player's performance rating in this match so far, overall and by subject, from the answers they gave (toss-ups and bonuses) against the difficulty of each question. */
 type PerfProps = { S: any; log: any[]; NM: Record<string, string>; me: string }
-/** The whole Performance tab on one page: the two graphs across the top, then the ratings with the subject chart under
- *  them and the lineup beside. One against one has no lineup, so the chart takes its place. */
+/** The whole Performance tab on one screen: win probability over the ratings table on the left, the subject chart over
+ *  the lineup on the right. One against one has no lineup, so the chart has that side to itself. */
 function PerfPage(p: PerfProps) {
   const duel = ['A', 'B'].every(T => (p.S.players || []).filter((x: any) => x.seat?.[0] === T).length < 2)
-  const chart = (
-    <div className="card gcard pv-sub">
-      <b>Performance by subject</b>
-      <PerfHex S={p.S} log={p.log} NM={p.NM} />
-    </div>
-  )
   return (
     <div className={'pv' + (duel ? ' duel' : '')}>
-      <GraphPanel S={p.S} log={p.log} NM={p.NM} noScore />
-      <div className="pv-low">
-        <div className="pv-side">
-          <PerfTable {...p} part="table" />
-          {!duel && chart}
+      <div className="pv-col">
+        <WinProb S={p.S} log={p.log} NM={p.NM} />
+        <PerfTable {...p} part="table" />
+      </div>
+      <div className="pv-col">
+        <div className="card gcard pv-sub">
+          <b>Performance by subject</b>
+          <PerfHex S={p.S} log={p.log} NM={p.NM} />
         </div>
-        {duel ? chart : <PerfTable {...p} part="lineup" />}
+        {!duel && <PerfTable {...p} part="lineup" />}
       </div>
     </div>
   )

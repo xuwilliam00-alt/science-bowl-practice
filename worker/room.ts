@@ -46,7 +46,10 @@ import {
   threadLength,
   type Kind,
   type Standing,
+  fresh,
+  shape,
 } from './banter'
+import { defect } from './botcheck'
 import { statLines, type Fig } from './botstats'
 import { subName } from '../src/types'
 import { teamRating } from '../src/winprob'
@@ -133,9 +136,9 @@ interface Spat {
   left: number
 }
 const REPLY = {
-  gg: ['gg!', 'gg, well played'],
-  hi: ['hey 👋', 'hi!', 'yo'],
-  luck: ['you too!', 'good luck, you’ll need it 😄'],
+  gg: ['gg!', 'gg, well played', 'good game', 'gg, that was fun', 'ggs all round'],
+  hi: ['hey 👋', 'hi!', 'yo', 'hello hello', 'sup', 'hey, ready when you are'],
+  luck: ['you too!', 'good luck, you’ll need it 😄', 'same to you', 'luck is for the other team', 'have a good one'],
   rival: [
     'bring it on 😄',
     'talk is cheap, buzz faster',
@@ -156,9 +159,9 @@ const REPLY = {
     'no question in play yet',
     'i’ll tell you when there’s something to answer',
   ],
-  thanks: ['anytime!', 'np 👍', '🙌'],
+  thanks: ['anytime!', 'np 👍', '🙌', 'you got it', 'happy to help', 'all in a day’s buzzing'],
   listening: ['listening… i’ll buzz if i know it', 'can’t confer on a toss-up 🤐', 'on it, waiting for the clue'],
-  soon: ['let’s hear the bonus first'],
+  soon: ['let’s hear the bonus first', 'wait for the read', 'bonus first, then opinions'],
   mate: [
     'on it',
     'sounds good',
@@ -279,6 +282,9 @@ export class Room {
   pauseMid = false
   bRush = 0
   botCh = new Set<string>()
+  /** Questions a bot captain has already considered, and how many it has had checked this game. */
+  screened = new Set<string>()
+  screens = 0
   gr = 0
   ei = 0
   nw = 0
@@ -2117,11 +2123,10 @@ export class Room {
         to ? this.fig(to, sub) : null,
         this.score[t] - this.score[other(t)],
         sub ? subName(sub).toLowerCase() : ''
-      ).filter(l => !this.used.includes(l))
-    if (!lines.length) return ''
-    const l = pick(lines)
-    this.used.push(l)
-    return l
+      ),
+      names = [...this.pl.values()].map(p => nm(p)),
+      free = lines.filter(l => !this.used.includes(shape(l, names)))
+    return free.length ? fresh(free, this.used, names) : ''
   }
   line(by: Pl, kind: Kind, to?: Pl | null, about = to) {
     const stat = Math.random() < 0.6 ? this.statLine(by, kind, to) : ''
@@ -2286,6 +2291,17 @@ export class Room {
       .then(r => cleanLine(JSON.parse((r.match(/\{[\s\S]*\}/) || ['{}'])[0]).line))
       // talk of a neg is dropped unless the person replied to has one, and gloating unless the bot's team is ahead
       .then(line => ((claimsNeg(line) && !this.negged(p)) || !fitsScore(line, this.standing(b)) ? '' : line))
+      .then(line => {
+        const k =
+          line &&
+          shape(
+            line,
+            [...this.pl.values()].map(x => nm(x))
+          )
+        if (!k || this.used.includes(k)) return ''
+        this.used.push(k)
+        return line
+      })
       .catch(() => '')
       .then(line => {
         clearTimeout(to)
@@ -2351,13 +2367,13 @@ export class Room {
     speakers.forEach((b, i) => {
       const s = this.bsug[b.id]
       let line: string
-      if (backs[b.id]) line = pick(SAY.back).replace('{n}', backs[b.id])
-      else if (s.idk) line = pick(SAY.idk)
+      if (backs[b.id]) line = fresh(SAY.back, this.used).replace('{n}', backs[b.id])
+      else if (s.idk) line = fresh(SAY.idk, this.used)
       else {
-        line = pick(!said.length ? SAY.first : said.includes(s.k.toLowerCase()) ? SAY.agree : SAY.differ).replace(
-          '{a}',
-          this.sugText(s)
-        )
+        line = fresh(
+          !said.length ? SAY.first : said.includes(s.k.toLowerCase()) ? SAY.agree : SAY.differ,
+          this.used
+        ).replace('{a}', this.sugText(s))
         said.push(s.k.toLowerCase())
       }
       this.say(b, 'team', line, wait + 700 + i * 1500 + Math.random() * 600, 0)
@@ -2447,7 +2463,7 @@ export class Room {
       ) {
         // a teammate offered an answer: a bot that has none may back it
         const b = active.find(x => this.bsug[x.id]?.idk && !x.seat!.endsWith('-C'))
-        if (b) this.say(b, 'team', pick(SAY.back).replace('{n}', p.name), 1200, 1500)
+        if (b) this.say(b, 'team', fresh(SAY.back, this.used).replace('{n}', p.name), 1200, 1500)
         return
       } else if (!low.includes('@')) {
         // nobody was pinged: somebody answers anyway
@@ -2497,21 +2513,27 @@ export class Room {
       say = (line: string) => ({ scope, line })
     const heard = !asks && HEARD.slice(0, 1).find(r => r.re.test(low))
     if (heard) return say(say1(mine ? heard.mate : heard.foe, this.used, nm(p), this.negged(p), this.standing(b)))
-    if (/\b(gg|good game)\b/.test(low)) return say(pick(REPLY.gg))
-    if (/\b(good luck|glhf|gl)\b/.test(low)) return say(pick(REPLY.luck))
+    if (/\b(gg|good game)\b/.test(low)) return say(fresh(REPLY.gg, this.used))
+    if (/\b(good luck|glhf|gl)\b/.test(low)) return say(fresh(REPLY.luck, this.used))
     if (/\b(good at|best subject|strong|mains?)\b/.test(low))
       return say(
         b.bot!.main?.length ? `my best: ${b.bot!.main.join(' and ')}` : 'no favourite subject, a bit of everything'
       )
-    if (/\b(wait|slow down|careful|hold|don'?t)\b/.test(low) && mine) return say(pick(REPLY.careful))
-    if (/\b(thanks|thank you|ty|nice|great|good job)\b/.test(low)) return say(pick(REPLY.thanks))
-    if (/\b(hi|hey|hello|yo)\b/.test(low) && !asks) return say(pick(REPLY.hi))
-    if (!mine) return say(pick(REPLY.rival.filter(l => fitsScore(l, this.standing(b)))))
+    if (/\b(wait|slow down|careful|hold|don'?t)\b/.test(low) && mine) return say(fresh(REPLY.careful, this.used))
+    if (/\b(thanks|thank you|ty|nice|great|good job)\b/.test(low)) return say(fresh(REPLY.thanks, this.used))
+    if (/\b(hi|hey|hello|yo)\b/.test(low) && !asks) return say(fresh(REPLY.hi, this.used))
+    if (!mine)
+      return say(
+        fresh(
+          REPLY.rival.filter(l => fitsScore(l, this.standing(b))),
+          this.used
+        )
+      )
     if (asks) {
       if (this.st === 'bonus' && this.won === this.team(b) && this.q?.bn) {
         if (!this.bsug[b.id]) this.suggest()
         const s = this.bsug[b.id],
-          line = !s || s.idk ? pick(SAY.idk) : pick(SAY.asked).replace('{a}', this.sugText(s))
+          line = !s || s.idk ? fresh(SAY.idk, this.used) : fresh(SAY.asked, this.used).replace('{a}', this.sugText(s))
         return scope === 'team' ? say(line) : { scope, line: 'answering in team chat', also: line } // never give the other side the answer
       }
       if (this.st === 'gap' && this.q) {
@@ -2520,11 +2542,11 @@ export class Room {
           `the toss-up answer was ${ch?.[this.q.ans] ? `${this.q.ans}) ${plain(String(ch[this.q.ans]))}` : plain(String(this.q.ans))}`
         )
       }
-      if (['read', 'win', 'ans'].includes(this.st)) return say(pick(REPLY.listening))
-      if (this.st === 'bgap') return say(pick(REPLY.soon))
-      return say(pick(REPLY.question))
+      if (['read', 'win', 'ans'].includes(this.st)) return say(fresh(REPLY.listening, this.used))
+      if (this.st === 'bgap') return say(fresh(REPLY.soon, this.used))
+      return say(fresh(REPLY.question, this.used))
     }
-    return say(/\b(hi|hey|hello|yo)\b/.test(low) ? pick(REPLY.hi) : pick(REPLY.mate))
+    return say(fresh(/\b(hi|hey|hello|yo)\b/.test(low) ? REPLY.hi : REPLY.mate, this.used))
   }
   openSeats(teams: T[]) {
     const taken = new Set([...this.pl.values()].map(x => x.seat))
@@ -2616,6 +2638,8 @@ export class Room {
     this.finalQ = 0
     this.exMap = {}
     this.gid++
+    this.screens = 0
+    this.screened.clear()
     this.all({ t: 'logs', list: [] })
     this.sys(`Game started. ${periodLabel(this.cfg.np, 1)}!`)
     this.next()
@@ -3410,6 +3434,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
       e.chWhy = r.reason
       this.sys(`Initial ruling UPHELD: ${r.reason}${fail()}`)
     }
+    if (!r.err && p.bot) this.chTalk(p, r.overturn)
     this.dirty = true
     this.touchLog()
     if (!moved) {
@@ -3628,27 +3653,83 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
         this.sys(`${this.tn(T)} captain is ready to move on.`)
       }
   }
-  /** A bot captain that is behind sometimes challenges: a ruling against its own team, or (rarely) a ruling for the other, or the question's format. At most one challenge per bot per question. */
+  /** After a bot's challenge is ruled on: it has its say, and the other side may answer. */
+  chTalk(p: Pl, won: boolean) {
+    const t = this.team(p)
+    if (!t || !this.botTalk) return
+    const foes = this.active(other(t)),
+      foe = foes.length ? pick(foes) : null
+    this.say(p, 'main', this.line(p, won ? 'chWin' : 'chLose', this.cap(other(t))), 900, 0)
+    if (foe && Math.random() < 0.55) this.say(foe, 'main', this.line(foe, won ? 'chGrumble' : 'chMock', p), 2400, 0)
+  }
+  /** Bot captains challenge only when something really looks wrong. A question that is plainly broken is challenged
+   *  outright; a ruling or a subtler flaw is first checked by the AI, once per question and team. Without an AI key no
+   *  challenge can be ruled on, so none is made. */
   botChallenge() {
+    if (!this.q || !hasAiKey(this.env || {})) return
     for (const T of ['A', 'B'] as T[]) {
       const c = this.cap(T)
       if (!c?.bot || this.botCh.has(T) || this.chFail[T] >= 2 || this.reviewing || this.repl) continue
-      if (!(this.score[T] < this.score[other(T)] || Math.random() < 0.05)) continue
-      this.botCh.add(T)
-      const own = this.ev.find(x => x.kind === 'tu' && x.team === T && !x.ok && !x.ch),
-        theirs = this.ev.find(x => x.kind === 'tu' && x.team !== T && x.ok && !x.ch)
-      if (own && Math.random() < 0.3) {
-        void this.challenge(c, { mode: 'ruling', id: own.id, reason: 'Our answer should be accepted.' })
+      const got = this.ev.some(x => x.kind === 'tu' && x.team === T && x.ok)
+      const broken = this.fmtDone.has('tu') || got ? '' : defect(this.q.tu, this.q.choices, this.q.ans)
+      if (broken) {
+        this.botCh.add(T)
+        void this.challenge(c, { mode: 'format', part: 'tu', reason: broken })
         return
       }
-      if (theirs && Math.random() < 0.12) {
-        void this.challenge(c, { mode: 'ruling', id: theirs.id, reason: 'That answer should not have been accepted.' })
-        return
+      const items = this.ev.filter(x => {
+        if (x.ch || (x.kind !== 'tu' && x.kind !== 'bn') || !x.k) return false
+        const ch = x.kind === 'tu' ? this.q.choices : bonusChoices(this.q)
+        // its own side's answers marked wrong, and typed answers the other side was given credit for
+        return x.team === T ? !x.ok : x.ok && !ch?.[x.k]
+      })
+      const lost = !got && this.ev.some(x => x.kind === 'tu' && x.team !== T && x.ok)
+      const key = `${this.gid}:${this.qn}:${T}`
+      if (this.screened.has(key)) continue
+      this.screened.add(key)
+      // with no answer in dispute, the question is only now and then worth a second look
+      if (!items.length && !(lost && !this.fmtDone.has('tu') && Math.random() < 0.25)) continue
+      if (this.screens >= 40) continue
+      this.screens++
+      this.dl = Math.max(this.dl, Date.now() + 5000) // give the captain time to decide
+      void this.botScreen(T, c, items)
+    }
+  }
+  async botScreen(T: T, c: Pl, items: any[]) {
+    const gid = this.gid,
+      qn = this.qn,
+      q = this.q,
+      ac = new AbortController(),
+      to = setTimeout(() => ac.abort(), 6000)
+    const list = items.map((e, i) => {
+      const tu = e.kind === 'tu',
+        ch: any = (tu ? q.choices : bonusChoices(q)) || {}
+      return `${i + 1}. ${tu ? 'Toss-up' : 'Bonus'} (key: ${tu ? q.ans : q.ba}). ${e.team === T ? 'Our' : 'Their'} answer "${ch[e.k] ? `${e.k}) ${ch[e.k]}` : e.k}" was ruled ${e.ok ? 'CORRECT' : 'INCORRECT'}.`
+    })
+    try {
+      const txt = await gemini(
+          this.env,
+          `You are a strict, fair Science Bowl moderator advising a captain on whether a challenge would SUCCEED.\nToss-up: ${q.tu}\nChoices: ${JSON.stringify(q.choices || {})}\nKey: ${q.ans}${q.ax?.length ? ' (also accepted: ' + q.ax.join(', ') + ')' : ''}\n${q.bn ? `Bonus: ${q.bn}\nChoices: ${JSON.stringify(bonusChoices(q) || {})}\nKey: ${q.ba}\n` : ''}Disputable rulings:\n${list.join('\n') || 'none'}\n${this.judgeRules(false)}\nSolve the question yourself first. Advise "ruling" only if one of the numbered rulings is clearly wrong or its answer key is wrong. Advise "question" only if the toss-up itself is defective (wrong key, more than one correct answer, missing or garbled part). Otherwise "none". Being hard is not a defect.\nReturn ONLY JSON {"challenge":"ruling"|"question"|"none","item":1,"reason":"one short sentence"}.`,
+          { json: true, temp: 0.1, maxTokens: 2048, effort: 'low', signal: ac.signal }
+        ),
+        o = JSON.parse((txt.match(/\{[\s\S]*\}/) || ['{}'])[0])
+      if (this.gid !== gid || this.qn !== qn || this.st !== 'gap' || this.paused) return
+      if (this.reviewing || this.repl || this.sr || this.chHold || this.decide || this.botCh.has(T)) return
+      // a stronger captain is quicker to spot that it has a case
+      if (Math.random() >= Math.min(0.97, 0.45 + 0.055 * (c.bot?.level ?? 5))) return
+      const reason = String(o.reason || '').slice(0, 300),
+        e = items[Number(o.item) - 1]
+      if (o.challenge === 'ruling' && e) {
+        this.botCh.add(T)
+        void this.challenge(c, { mode: 'ruling', id: e.id, reason })
+      } else if (o.challenge === 'question' && !this.fmtDone.has('tu')) {
+        this.botCh.add(T)
+        void this.challenge(c, { mode: 'format', part: 'tu', reason })
       }
-      if (!this.fmtDone.has('tu') && Math.random() < 0.04) {
-        void this.challenge(c, { mode: 'format', part: 'tu', reason: 'The question looks poorly formatted.' })
-        return
-      }
+    } catch {
+      /* no advice, no challenge */
+    } finally {
+      clearTimeout(to)
     }
   }
   /** A bot captain agrees to whatever the other captain asks for (start, break, pause, unpause, moving on, rule and timing proposals, replacements). */

@@ -2435,138 +2435,139 @@ button:focus-visible {
   margin: 0 0 10px;
 }
 
-/* performance tab: one page, larger type */
+/* performance tab: two columns that fit one screen */
 .pv {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
   max-width: 1500px;
   margin: 0 auto;
 }
+@media (min-width: 1000px) {
+  .pv {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.pv-col {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pv .card {
+  margin: 0;
+  min-width: 0;
+}
 .pv .gcard {
-  padding: 16px 18px;
+  padding: 12px 16px;
 }
 .pv .gcard .mu {
-  font-size: 14px !important;
+  font-size: 13.5px !important;
 }
 .pv-scroll {
   overflow-x: auto;
 }
 .pv .sbt2.perf table {
-  min-width: 520px;
+  min-width: 480px;
 }
 .pv .sbt2.perf th,
 .pv .sbt2.perf td {
-  font-size: 16px;
-  padding-top: 10px;
-  padding-bottom: 10px;
+  font-size: 15px;
+  /* rows grow with the height of the screen, so the table fills a tall window and still fits a short one */
+  padding-top: clamp(1px, calc((100vh - 770px) / 22), 7px);
+  padding-bottom: clamp(1px, calc((100vh - 770px) / 22), 7px);
+  line-height: 1.4;
 }
 .pv .sbt2.perf th:not(:first-child),
 .pv .sbt2.perf td:not(:first-child) {
-  width: 58px;
+  width: 52px;
+}
+.pv.duel .sbt2.perf th,
+.pv.duel .sbt2.perf td {
+  padding-top: clamp(6px, calc((100vh - 700px) / 8), 16px);
+  padding-bottom: clamp(6px, calc((100vh - 700px) / 8), 16px);
+}
+/* players who have left a one against one still have rows: keep those tight */
+.pv.duel .sbt2.perf table:has(tbody tr:nth-child(4)) td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.pv .sbt2.perf tr.sit td {
+  opacity: 0.6;
+}
+.pv-seat {
+  display: inline-block;
+  width: 18px;
+  font-weight: 800;
+  color: var(--mu);
+}
+.pv-sub > :not(b) {
+  max-width: 560px;
+  margin: 0 auto;
+}
+/* the chart sets its own size inline, so these have to win */
+.pv-sub svg {
+  display: block;
+  width: 100% !important;
+  max-width: none !important;
+  height: clamp(230px, calc(100vh - 520px), 380px) !important;
+  margin: 0 auto;
+}
+.pv-sub svg text {
+  font-size: 13px;
+  font-weight: 700;
+}
+.pv .card.sbt2:has(.lu) {
+  padding: 0;
 }
 .pv .lu {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 8px;
-  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  padding: 10px;
 }
 .pv .lu-team {
-  padding: 6px 8px;
+  --team: var(--ta);
+  padding: 6px 10px;
+}
+.pv .lu-team.tB {
+  --team: var(--tb);
 }
 .pv .lu-team h4 {
-  font-size: 13.5px;
+  font-size: 15px;
   margin-bottom: 2px;
 }
 .pv .lu-team li {
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-  padding: 3px 0;
+  grid-template-columns: 96px minmax(0, 1fr);
+  padding: 4px 0;
   gap: 6px;
 }
-.pv .lu-name,
-.pv .lu-swap,
-.pv .lu-subs {
-  font-size: 12.5px;
+.pv .lu-name {
+  font-size: 14px;
+}
+.pv .lu-swap {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pv .lu-subs {
-  justify-content: flex-end;
-  gap: 3px;
+  justify-content: flex-start;
+  gap: 4px;
+  font-size: 12.5px;
 }
 .pv .lu-chip {
   font-size: 11.5px;
+  font-weight: 700;
   padding: 1px 7px;
 }
-.pv .lu-open {
-  font-size: 11.5px;
+.pv .lu-chip.first {
+  background: var(--team);
+  color: #fff;
 }
-.pv-side {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
-}
-.pv-side > .card {
-  margin: 0;
-}
-.pv .pv-sub {
-  padding: 10px 14px;
-}
-.pv-sub > :not(b) {
-  max-width: 260px;
-  margin: 4px auto 0;
-}
-.pv-sub svg {
-  max-width: 100%;
-  height: auto;
-}
-.pv-low {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-.pv-low > .card {
-  margin: 0;
-  min-width: 0;
-}
-@media (min-width: 900px) {
-  .pv .gpanel .gpair {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-    align-items: stretch;
-  }
-  .pv .gpanel .gpair > .gcard {
-    margin: 0;
-  }
-}
-@media (min-width: 1100px) {
-  .pv-low {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  }
-}
-@media (max-width: 700px) {
-  .pv .sbt2.perf table {
-    min-width: 600px;
-    table-layout: auto;
-  }
-  .pv .sbt2.perf th:first-child,
-  .pv .sbt2.perf td:first-child {
-    min-width: 128px;
-    max-width: none;
-    white-space: nowrap;
-  }
-}
-.pv .gpanel,
-.pv .gpanel .gpair > .gcard {
-  max-width: none;
-  width: auto;
-  min-width: 0;
-  box-sizing: border-box;
-}
-.pv .gpanel .gwrap {
-  max-width: none;
-}
-.pv-sub > :not(b) {
-  zoom: 0.75;
-  max-width: 300px;
+.pv .lu-chip.second {
+  background: color-mix(in srgb, var(--team) 22%, transparent);
+  color: var(--tx);
 }
 .pv .lu .mu {
   font-size: 11.5px;
@@ -2594,99 +2595,29 @@ button:focus-visible {
 .gchips span {
   min-width: 68px;
 }
-/* performance page: a compact table, more room for the lineup */
-.pv .sbt2.perf th,
-.pv .sbt2.perf td {
-  font-size: 14px;
-  padding-top: 5px;
-  padding-bottom: 5px;
-}
-.pv .sbt2.perf th:not(:first-child),
-.pv .sbt2.perf td:not(:first-child) {
-  width: 48px;
-}
-.pv .sbt2.perf table {
-  min-width: 480px;
-}
-.pv-seat {
-  display: inline-block;
-  width: 18px;
-  font-weight: 800;
-  color: var(--mu);
-}
-@media (min-width: 1100px) {
-  .pv-low {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+/* scoreboard tab: players and score by question on the left, margin and period tables on the right */
+@media (min-width: 1000px) {
+  .osb.sbfit {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 12px;
+    max-width: 1500px;
+    margin: 0 auto;
   }
 }
-.pv .pv-sub {
-  padding: 6px 12px;
+.sbfit .card {
+  margin: 0 0 10px;
+  padding: 10px 14px;
 }
-.pv-sub > :not(b) {
-  max-width: 320px;
-  margin-top: 0;
+.sbfit .otable td {
+  padding: 4px 6px;
 }
-.pv .lu {
-  grid-template-columns: minmax(0, 1fr);
+.sbfit .sbt2 {
+  padding: 0;
 }
-.pv .lu-team h4 {
-  font-size: 15px;
-}
-.pv .lu-team li {
-  grid-template-columns: 130px minmax(0, 1fr);
-  padding: 4px 0;
-}
-.pv .lu-name {
-  font-size: 14px;
-}
-.pv .lu-swap {
+.sbfit .sbt2 table {
   font-size: 13.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.pv .lu-subs {
-  justify-content: flex-start;
-  gap: 4px;
-}
-.pv .lu-chip {
-  font-size: 12px;
-  font-weight: 700;
-  padding: 2px 9px;
-}
-.pv .lu-team {
-  --team: var(--ta);
-}
-.pv .lu-team.tB {
-  --team: var(--tb);
-}
-.pv .lu-chip.first {
-  background: var(--team);
-  color: #fff;
-}
-.pv .lu-chip.second {
-  background: color-mix(in srgb, var(--team) 22%, transparent);
-  color: var(--tx);
-}
-.pv .gpanel {
-  margin: 0;
-  width: 100%;
-}
-.pv-sub svg {
-  max-height: 180px;
-}
-.pv-sub svg text {
-  font-size: 16px;
-  font-weight: 700;
-}
-.pv .sbt2.perf tr.sit td {
-  opacity: 0.6;
-}
-
-/* teams of two or more: a shorter table */
-.pv:not(.duel) .sbt2.perf th,
-.pv:not(.duel) .sbt2.perf td {
-  padding-top: 2px;
-  padding-bottom: 2px;
-  line-height: 1.35;
+.sbfit .sbt2 th,
+.sbfit .sbt2 td {
+  padding: 3px 10px;
 }

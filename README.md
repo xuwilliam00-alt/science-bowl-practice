@@ -102,7 +102,7 @@ Newest first.
 - The lineup uses the same performance ratings as the table, shows first and second choices by subject in team colours without figures, and includes a subject after two answered questions.
 - The moderator star is emerald green. Graphs no longer change shape while hovered.
 - The performance table lists the whole team, with the subject chart under it.
-- Bot chat and the press conference quote the match's real figures. One against one shows the subject chart where the lineup would be.
+- Bot chat and the press conference quote the match's real figures. One against one shows the subject chart where the lineup would be. The score margin graph is on the Scoreboard tab, and both tabs are laid out to fit one screen. Bots no longer repeat one another’s lines, have more of them (including after challenges), and a bot captain only challenges once something looks really wrong, which needs an AI key.
 - Press conference: bot replies are no longer lost over a name mismatch, players can put questions to bots, and it says why when it falls back to stock lines.
 - Bots only gloat about the score when their team is ahead.
 - On multiple choice, no bot buzzes before the first choice is nearly read. Bots are bold on questions below their rating and careful at or above it.

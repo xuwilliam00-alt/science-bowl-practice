@@ -26,7 +26,10 @@ export function statLines(kind: Kind, me: Fig, them: Fig | null, margin: number,
         me.subOk > 1 && `${me.subOk} ${subject} toss-ups now. keep asking`,
         !!ahead && `me: ${me.pts} points. you: ${them!.pts}. any questions, ${n}?`,
         !!them && me.tu > them.tu && `${me.tu} toss-ups to your ${them.tu}, ${n}`,
-        margin > 0 && `up ${gap} now. keep up, ${n}`
+        margin > 0 && `up ${gap} now. keep up, ${n}`,
+        me.pts > 0 && `${me.pts} points and climbing`,
+        me.tu > 2 && me.neg === 0 && `${me.tu} toss-ups, clean sheet`,
+        me.heard > 3 && me.tu * 2 >= me.heard && `${me.tu} of ${me.heard} toss-ups are mine. do the math`
       )
       break
     case 'mockNeg':
@@ -34,7 +37,9 @@ export function statLines(kind: Kind, me: Fig, them: Fig | null, margin: number,
         !!them && them.neg > 1 && `that’s ${s(them.neg, 'neg')} for you, ${n}. collecting them?`,
         !!them && them.neg === 1 && `first neg of the game for ${n}. frame it`,
         !!them && them.subNeg > 1 && `${them.subNeg} ${subject} negs, ${n}. maybe sit those out`,
-        !!them && them.neg > 0 && `${n}: ${s(them.neg, 'neg')}, ${s(them.pts, 'point')}. rough`
+        !!them && them.neg > 0 && `${n}: ${s(them.neg, 'neg')}, ${s(them.pts, 'point')}. rough`,
+        !!them && them.neg > 2 && `${them.neg} negs, ${n}. that’s a habit`,
+        !!them && them.neg > 0 && me.neg === 0 && `${n} has ${s(them.neg, 'neg')}. i have none`
       )
       break
     case 'blame':
@@ -42,7 +47,9 @@ export function statLines(kind: Kind, me: Fig, them: Fig | null, margin: number,
       out.push(
         !!them && them.neg > 1 && `${n}, that’s ${them.neg} negs. we’re bleeding points`,
         !!them && them.heard > 2 && `${n} you’ve got ${them.tu} of ${them.heard} toss-ups. help me out`,
-        margin < 0 && `we’re down ${gap}, ${n}. that one hurt`
+        margin < 0 && `we’re down ${gap}, ${n}. that one hurt`,
+        !!them && them.subNeg > 1 && `${n}, ${them.subNeg} ${subject} negs. let someone else`,
+        !!them && them.neg > me.neg && me.neg > 0 && `${them.neg} negs to my ${me.neg}, ${n}`
       )
       break
     case 'sorry':
@@ -53,7 +60,8 @@ export function statLines(kind: Kind, me: Fig, them: Fig | null, margin: number,
       out.push(
         !!them && them.pts > 0 && `${n} is on ${them.pts} points. keep going`,
         !!them && them.tu > 1 && `${s(them.tu, 'toss-up')} for ${n} already`,
-        !!them && them.subOk > 1 && `${n} has ${them.subOk} ${subject} toss-ups. give them those`
+        !!them && them.subOk > 1 && `${n} has ${them.subOk} ${subject} toss-ups. give them those`,
+        !!them && them.tu > 2 && them.neg === 0 && `${them.tu} toss-ups and spotless, ${n}`
       )
       break
     case 'bonusYay':
@@ -65,6 +73,15 @@ export function statLines(kind: Kind, me: Fig, them: Fig | null, margin: number,
         margin > 0 && `free points left on the table and you’re down ${gap}`,
         margin === 0 && 'all tied and you leave that bonus?'
       )
+      break
+    case 'chWin':
+      out.push(margin > 0 && `ruling fixed. we’re up ${gap}`, margin < 0 && `ruling fixed. only ${gap} to go`)
+      break
+    case 'chLose':
+      out.push(margin < 0 && `still down ${gap}. had to try`)
+      break
+    case 'chMock':
+    case 'chGrumble':
       break
     default:
       out.push(

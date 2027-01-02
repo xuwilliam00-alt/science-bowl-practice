@@ -46,6 +46,21 @@ export const LINES = {
     '{n} that’s how a buzz is supposed to sound',
     'i read ahead. in life',
     'one for the scrapbook',
+    'next question, same result',
+    'i didn’t even need the second clue',
+    '{n} you were still parsing the first half',
+    'say it with me: fast and right',
+    'my buzzer has a reservation system now',
+    'that’s what preparation looks like, {n}',
+    'i knew it from the category alone',
+    'somewhere a textbook is proud of me',
+    'you can have the next one, {n}. maybe',
+    'signed, sealed, buzzed',
+    'i’d explain it, {n}, but we’re moving on',
+    'clean read, cleaner answer',
+    '{n} were you waiting for a formal invitation?',
+    'that one was on my flashcards twice',
+    'processing time: zero',
   ],
   // the other side negged
   mockNeg: [
@@ -83,6 +98,16 @@ export const LINES = {
     'our scoreboard thanks you, {n}',
     '{n} the question wasn’t done with you',
     'buzz now, regret forever, huh {n}',
+    'that buzz had no plan, {n}',
+    '{n} the ending had the answer in it',
+    'so close. not really, {n}',
+    '{n} you answered a different question',
+    'thank you for your generosity, {n}',
+    'guess first, read later. classic {n}',
+    '{n} the clue was coming. you left early',
+    'i’d have waited. just saying, {n}',
+    'that’s one for the blooper reel, {n}',
+    '{n} swing and a miss',
   ],
   // the other side got one
   salty: [
@@ -112,6 +137,16 @@ export const LINES = {
     'that was in my blind spot',
     'cute, {n}',
     'noted. revenge pending',
+    'fine, you can have that one',
+    '{n} found one they knew. mark the date',
+    'don’t look so pleased, {n}',
+    'i was mid-thought',
+    'alright, that was decent. i hate it',
+    'next one isn’t going your way, {n}',
+    '{n} got there first. this time',
+    'i’m filing a complaint with the reader',
+    'ok who told {n} the answer',
+    'enjoy your four seconds of glory',
   ],
   // the other side missed a bonus
   mockBonus: [
@@ -133,6 +168,13 @@ export const LINES = {
     'we’ll be thinking about that one for you',
     'someone had it and stayed quiet, didn’t they',
     'that’s gonna sting at the final score',
+    'the choices were right there, {n}',
+    'a whole team, one wrong answer',
+    '{n} did you vote or flip a coin',
+    'we were ready to take that off your hands',
+    'bonus denied',
+    'that huddle needed another huddle',
+    '{n} your team had the time and used none of it',
   ],
   bonusYay: [
     'easy ten 😎',
@@ -153,6 +195,13 @@ export const LINES = {
     '{n} big brain moment',
     'that’s the stuff',
     'stacking points',
+    'textbook teamwork',
+    'that’s ten we earned',
+    'see what happens when we talk',
+    'lovely',
+    'nobody touch anything, it’s working',
+    '{n} locked it in. good',
+    'next one please',
   ],
   bonusBlame: [
     '{n} why would you say that',
@@ -172,6 +221,12 @@ export const LINES = {
     'ten points, {n}. TEN',
     'my sensors are weeping',
     'i’m drafting a formal complaint, {n}',
+    '{n} we had a perfectly good answer',
+    'next time count the votes, {n}',
+    'that answer came from nowhere, {n}',
+    'i want my ten points back',
+    '{n} trust the group',
+    'we need a new system, and it isn’t {n}',
   ],
   // teammates
   nice: [
@@ -195,6 +250,14 @@ export const LINES = {
     '{n} cooking again',
     'never doubted you, {n}. much',
     'do that forever, {n}',
+    '{n} that’s textbook',
+    'exactly what we needed, {n}',
+    '{n} you’re dialed in',
+    'save some for the rest of us, {n}',
+    'that’s the buzz of the round, {n}',
+    '{n} i’m not worthy',
+    'keep it coming',
+    '{n} reading minds now',
   ],
   blame: [
     '{n} WAIT for the clue',
@@ -221,6 +284,12 @@ export const LINES = {
     'that’s coming out of your allowance, {n}',
     'new rule: {n} asks permission first',
     '{n} my fan started spinning from stress',
+    '{n} patience is free',
+    'next time let the sentence finish, {n}',
+    '{n} i’m begging for one more clue of restraint',
+    'that was a choice, {n}',
+    '{n} talk to me before your finger does',
+    'deep breaths, {n}. deep ones',
   ],
   blameMiss: [
     '{n} how did you miss that',
@@ -235,6 +304,10 @@ export const LINES = {
     'we’ll talk about this at the break, {n}',
     '{n} you had all the time in the world',
     'oof, {n}. flashcards tonight',
+    '{n} that was the easy kind',
+    'we had it in our notes, {n}',
+    '{n} you looked so sure, too',
+    'next time say the other thing, {n}',
   ],
   sorry: [
     'my bad',
@@ -251,6 +324,12 @@ export const LINES = {
     'my fault, resetting',
     'confidence was high, accuracy was not',
     'i owe the team one',
+    'thought the sentence was going somewhere else',
+    'that answer sounded better in my head',
+    'noted, waiting longer',
+    'i blinked',
+    'yikes. moving on',
+    'not my finest circuit',
   ],
   defend: [
     'at least i buzz, {n}',
@@ -268,6 +347,10 @@ export const LINES = {
     'someone has to press the thing, {n}',
     'breathe, {n}, we’re fine',
     'critique noted and deleted, {n}',
+    'one miss, {n}. relax',
+    'you try guessing under pressure, {n}',
+    '{n} i saw you not buzzing',
+    'less review, more help, {n}',
   ],
   // score talk
   ahead: [
@@ -371,6 +454,12 @@ export const LINES = {
     'fascinating. anyway, i’m winning',
     '{n} that sentence took longer than your last buzz',
     'write it down and mail it to me, {n}',
+    '{n} is all volume',
+    'rehearse that one, did you, {n}?',
+    'great speech. buzz next time',
+    '{n} answer a question and then we’ll talk',
+    'i’ve heard sharper from the timer',
+    'you done, {n}? good',
   ],
   // a teammate answering back
   teamClap: [
@@ -390,6 +479,10 @@ export const LINES = {
     '{n}, argue after, answer now',
     'i’m on your side, unfortunately',
     'truce until the half, {n}',
+    'eyes on the question, both of you',
+    '{n} not helping',
+    'team meeting later, buzzer now',
+    'we’re fine. we’re FINE',
   ],
   // quiet moments
   idle: [
@@ -413,6 +506,62 @@ export const LINES = {
     'charging at 100%',
     'any guesses on the next subject?',
     'this silence is very scientific',
+    'reader, whenever you’re ready',
+    'i’ve got a good feeling about this next one',
+    '{n} pick a subject you like, we’ll see',
+    'rebooting my sense of suspense',
+    'fingers hovering',
+    'someone’s about to have a moment',
+    '{n} no pressure. some pressure',
+  ],
+  // its own challenge succeeded
+  chWin: [
+    'told you. read it again',
+    'challenge upheld. as expected',
+    'i don’t argue unless i’m right',
+    'the ruling has been corrected, you’re welcome',
+    'check the key next time, {n}',
+    'reviewed and fixed. lovely',
+    'i had a case and i made it',
+    'thank you, moderator',
+    '{n} that one’s coming back our way',
+    'justice, served with sources',
+    'never doubted the appeal',
+    'that’s why you read the fine print',
+  ],
+  // its own challenge failed
+  chLose: [
+    'worth a try',
+    'ok, fair. ruling stands',
+    'i’ll accept that. grudgingly',
+    'in my defence, it looked wrong',
+    'moderator, we need to talk',
+    'noted. challenge withdrawn from memory',
+    'my lawyer circuits failed me',
+    'swing and a miss on the review',
+    'fine, the key wins',
+    'i still think there’s an argument',
+    'that one’s on me, team',
+    'the court has spoken',
+  ],
+  // the other side’s challenge failed
+  chMock: [
+    'nice try, {n}',
+    '{n} the ruling’s still there',
+    'did you think that would work, {n}?',
+    'objection overruled, {n}',
+    '{n} arguing won’t buzz for you',
+    'save the challenges for a real one, {n}',
+    'the moderator has seen enough, {n}',
+  ],
+  // the other side’s challenge succeeded
+  chGrumble: [
+    'oh come on',
+    'really? they get that one back?',
+    '{n} found a loophole',
+    'i’m challenging the challenge, emotionally',
+    'fine. good catch, {n}',
+    'that moderator and i are not speaking',
   ],
 }
 export type Kind = keyof typeof LINES
@@ -537,17 +686,37 @@ export const claimsBehind = (l: string) =>
   )
 export const fitsScore = (l: string, at: Standing) =>
   !(claimsLead(l) && at !== 'up') && !(claimsBehind(l) && at !== 'down')
+/** A line with the names and numbers taken out, so the same voiceline about someone else still counts as the same. */
+export function shape(line: string, names: string[] = []): string {
+  let l = line.toLowerCase()
+  for (const n of [...names].filter(Boolean).sort((a, b) => b.length - a.length)) l = l.split(n.toLowerCase()).join(' ')
+  const s = l
+    .replace(/\{[na]\}/g, ' ')
+    .replace(/\d+(\.\d+)?/g, '#')
+    .replace(/\b(math|physics|biology|chemistry|energy|earth (&|and) space)\b/g, '~')
+    .replace(/[^a-z#~]+/g, ' ')
+    .replace(/\b(toss up|neg|point)s\b/g, '$1')
+    .trim()
+  return s || line
+}
+/** Picks from a pool, never a line any bot has said lately. When every one has been, the one said longest ago. */
+export function fresh(pool: readonly string[], used: string[], names: string[] = []): string {
+  const keys = pool.map(l => shape(l, names)),
+    free = pool.filter((_, i) => !used.includes(keys[i]))
+  const line = free.length
+    ? free[Math.floor(Math.random() * free.length)]
+    : pool[keys.map((k, i) => [used.lastIndexOf(k), i]).sort((a, b) => a[0] - b[0])[0][1]]
+  used.push(shape(line, names))
+  if (used.length > 200) used.shift()
+  return line
+}
 /** Picks a line, preferring ones this room has not used lately, and puts the name in. `negged`: whether the player the
  *  line is about has negged. */
 export function say1(pool: readonly string[], used: string[], n = '', negged = false, at: Standing = 'even'): string {
   const true_ = pool.filter(l => (negged || !claimsNeg(l)) && fitsScore(l, at)),
     fits = n ? true_ : true_.filter(l => !l.includes('{n}')),
     base = fits.length ? fits : true_.length ? true_ : ['ok']
-  const fresh = base.filter(l => !used.includes(l)),
-    from = fresh.length ? fresh : base
-  const line = from[Math.floor(Math.random() * from.length)]
-  used.push(line)
-  if (used.length > 120) used.shift()
+  const line = fresh(base, used)
   return line
     .replace(/\{n\}/g, n || 'you')
     .replace(/\s+/g, ' ')

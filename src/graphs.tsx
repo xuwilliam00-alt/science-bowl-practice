@@ -403,18 +403,21 @@ function ScoreChart({
   S,
   log,
   video,
+  narrow,
 }: {
   ser: ReturnType<typeof useSeries>
   NM: Record<string, string>
   S: any
   log: any[]
   video?: Vid
+  /** drawn for a column rather than the full page, so the labels stay readable */
+  narrow?: boolean
 }) {
   const { pts } = ser,
     [hov, setHov] = useState<number | null>(null),
     svg = useRef<SVGSVGElement>(null)
-  const W = video?.w || 1280,
-    H0 = video?.h || 175,
+  const W = video?.w || (narrow ? 860 : 1280),
+    H0 = video?.h || (narrow ? 185 : 175),
     SY = H0 + 6,
     H = video ? H0 : H0 + 46,
     L = 36,
@@ -628,9 +631,21 @@ function ScoreChart({
     </div>
   )
 }
-export const ScoreByQ = ({ S, log, NM, video }: { S: any; log: any[]; NM: Record<string, string>; video?: Vid }) => {
+export const ScoreByQ = ({
+  S,
+  log,
+  NM,
+  video,
+  narrow,
+}: {
+  S: any
+  log: any[]
+  NM: Record<string, string>
+  video?: Vid
+  narrow?: boolean
+}) => {
   const ser = useSeries(S, log)
-  return <ScoreChart ser={ser} NM={NM} S={S} log={log} video={video} />
+  return <ScoreChart ser={ser} NM={NM} S={S} log={log} video={video} narrow={narrow} />
 }
 /** Win probability and momentum side by side, with the score-by-question graph underneath. */
 export const GraphPanel = ({
@@ -638,13 +653,11 @@ export const GraphPanel = ({
   log,
   NM,
   hex,
-  noScore,
 }: {
   S: any
   log: any[]
   NM: Record<string, string>
   hex?: ReactNode
-  noScore?: boolean
 }) => (
   <div className="gpanel">
     <div className={hex ? 'gtop' : 'gpair'}>
@@ -671,6 +684,6 @@ export const GraphPanel = ({
         </>
       )}
     </div>
-    {!noScore && <ScoreByQ S={S} log={log} NM={NM} />}
+    <ScoreByQ S={S} log={log} NM={NM} />
   </div>
 )
