@@ -1201,3 +1201,10 @@ td.mom.down {
   border-top: 1px solid var(--bd);
   font-size: 12.5px;
 }
+.press form select {
+  flex: 0 1 180px;
+  min-width: 0;
+}
+.press-note {
+  font-size: 12.5px;
+}

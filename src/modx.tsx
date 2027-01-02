@@ -618,7 +618,7 @@ export function ModAccess() {
   )
 }
 
-/** Moderators promote or remove other moderator accounts (they get the gold badge and the moderator tools). */
+/** Moderators promote or remove other moderator accounts (they get the emerald badge and the moderator tools). */
 export function ModAccounts() {
   const [list, setList] = useState<{ name: string; owner: boolean }[]>([]),
     [u, setU] = useState(''),
@@ -637,7 +637,7 @@ export function ModAccounts() {
       !on &&
       !(await confirmBox(
         `Remove @${n} as a moderator?`,
-        'They keep their account but lose the gold badge and the moderator tools.',
+        'They keep their account but lose the emerald badge and the moderator tools.',
         'Remove'
       ))
     )
@@ -656,8 +656,8 @@ export function ModAccounts() {
   return (
     <div>
       <div className="mu">
-        Moderator accounts get a gold <span className="gold">★</span> next to their name and can use everything a normal
-        account can, plus these tools. The server checks this on every moderator action.
+        Moderator accounts get an emerald <span className="gold">★</span> next to their name and can use everything a
+        normal account can, plus these tools. The server checks this on every moderator action.
       </div>
       <div className="row" style={{ marginTop: 8 }}>
         <input

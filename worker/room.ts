@@ -47,10 +47,12 @@ import {
   type Kind,
   type Standing,
 } from './banter'
+import { statLines, type Fig } from './botstats'
+import { subName } from '../src/types'
 import { teamRating } from '../src/winprob'
 import { groupStrength, type LPlayer } from '../src/lineup'
 import { playerRuns } from '../src/pace'
-import { pressFallback, pressParse, pressPrompt, type PressFacts, type PressLine } from '../src/press'
+import { pressFallback, pressParse, pressPrompt, pressStats, type PressFacts, type PressLine } from '../src/press'
 const BOT_NAMES = [
   'Ada',
   'Boyle',
@@ -613,9 +615,14 @@ export class Room {
         pts: this.ps[id]?.pts || 0,
         negs: this.ps[id]?.neg || 0,
         heard: this.heard()[id] || 0,
+        ...pressStats(
+          this.qlog.map(e => ({ sub: e.q.sub, ev: e.ev })),
+          id
+        ),
       })),
     }
-    let lines: PressLine[] = []
+    let lines: PressLine[] = [],
+      note = hasAiKey(this.env) ? '' : 'no AI key is set on the server'
     if (hasAiKey(this.env) && this.pressCalls++ < 30)
       try {
         const raw = await gemini(this.env, pressPrompt(facts, this.press), {
@@ -626,16 +633,19 @@ export class Room {
           signal: AbortSignal.timeout(15000),
         })
         lines = pressParse(raw, facts)
-      } catch {
-        /* the canned questions below */
+        if (!lines.length) note = 'the AI reply couldn’t be read'
+      } catch (e) {
+        note = String((e as Error)?.message || e).slice(0, 160)
       }
+    else if (!note) note = 'this conference has used its AI allowance'
     if (this.gid !== gid) return
     this.press = [...this.press, ...(lines.length ? lines : pressFallback(facts, this.press))].slice(-60)
     this.pressBusy = false
+    this.pressNote = note
     this.sendPress()
   }
   sendPress(p?: Pl) {
-    const m = { t: 'press', lines: this.press, busy: this.pressBusy }
+    const m = { t: 'press', lines: this.press, busy: this.pressBusy, note: this.pressNote }
     if (p) this.send(p, m)
     else this.all(m)
   }
@@ -760,6 +770,7 @@ export class Room {
   press: PressLine[] = []
   pressBusy = false
   pressCalls = 0
+  pressNote = ''
   /** The chat is told once per team match who is missing; the lobby shows the live list. */
   waitSaid = false
   /** Sends what each saved-team bot answered, so its ratings move. A bonus is a team answer: shared by everyone on the floor. */
@@ -1336,8 +1347,14 @@ export class Room {
           .trim()
           .slice(0, 300)
         if (said) {
-          if (!this.sat[p.id] || this.pressBusy) return
-          this.press = [...this.press, { who: this.satName[p.id] || p.name, text: said }].slice(-60)
+          if (!this.sat[p.id] && !p.seat)
+            return this.send(p, { t: 'err', text: 'Only people who played can speak at the press conference.' })
+          if (this.pressBusy)
+            return this.send(p, { t: 'err', text: 'Someone is still speaking. Send it again in a moment.' })
+          const to = [...this.pl.values()].find(x => x.bot && x.name === m.to)?.name
+          this.press = [...this.press, { who: this.satName[p.id] || p.name, text: said, ...(to ? { to } : {}) }].slice(
+            -60
+          )
           void this.pressNext()
         } else if (!this.press.length) void this.pressNext()
         else this.sendPress(p)
@@ -2074,7 +2091,41 @@ export class Room {
     return !!p && (this.ps[p.id]?.neg || 0) > 0
   }
   /** `about` is who a neg in the line would refer to: the person spoken to, or the speaker for an apology. */
+  /** A player's real figures so far, with their record in the subject of the latest question. */
+  fig(p: Pl, subject?: string): Fig {
+    const s = this.ps[p.id] || { tu: 0, neg: 0, pts: 0 }
+    let subOk = 0,
+      subNeg = 0
+    const now = this.q && !this.qlog.some(e => e.qn === this.qn) ? [{ sub: this.q.sub, ev: this.ev }] : []
+    for (const e of [...this.qlog.map(e => ({ sub: e.q.sub, ev: e.ev })), ...now])
+      if (e.sub === subject)
+        for (const x of e.ev)
+          if (x.kind === 'tu' && x.pid === p.id && x.ch !== 'voided') {
+            if (x.ok) subOk++
+            else if (x.neg) subNeg++
+          }
+    return { name: nm(p), tu: s.tu, neg: s.neg, pts: s.pts, heard: this.heard()[p.id] || 0, subOk, subNeg }
+  }
+  /** A line quoting a real figure from this match, if there is a true one that hasn't been used. */
+  statLine(by: Pl, kind: Kind, to?: Pl | null): string {
+    const t = this.team(by)
+    if (!t) return ''
+    const sub = this.q?.sub,
+      lines = statLines(
+        kind,
+        this.fig(by, sub),
+        to ? this.fig(to, sub) : null,
+        this.score[t] - this.score[other(t)],
+        sub ? subName(sub).toLowerCase() : ''
+      ).filter(l => !this.used.includes(l))
+    if (!lines.length) return ''
+    const l = pick(lines)
+    this.used.push(l)
+    return l
+  }
   line(by: Pl, kind: Kind, to?: Pl | null, about = to) {
+    const stat = Math.random() < 0.6 ? this.statLine(by, kind, to) : ''
+    if (stat) return stat
     return say1(LINES[kind], this.used, nm(to), this.negged(about), this.standing(by))
   }
   /** Whether the speaker's team is ahead, so that nobody gloats from behind. */
@@ -2194,6 +2245,8 @@ export class Room {
     const mine = this.team(b) === this.team(p),
       rule = HEARD.find(r => r.re.test(low)),
       pool = rule ? (mine ? rule.mate : rule.foe) : mine ? CHAT.mate : CHAT.foe
+    const stat = Math.random() < 0.5 ? this.statLine(b, mine ? 'nice' : 'salty', p) : ''
+    if (stat) return stat
     return say1(pool, this.used, nm(p), this.negged(p), this.standing(b)).replace(
       '{score}',
       this.scoreText(this.team(b)!)
@@ -2211,7 +2264,18 @@ export class Room {
     const negs = [...this.pl.values()].filter(x => this.negged(x)).map(x => nm(x))
     void gemini(
       this.env,
-      aiLine(nm(b), this.team(p) === t, nm(p), this.scoreText(t), this.chatLog, negs, this.standing(b)),
+      aiLine(
+        nm(b),
+        this.team(p) === t,
+        nm(p),
+        this.scoreText(t),
+        this.chatLog,
+        negs,
+        this.standing(b),
+        [this.fig(b, this.q?.sub), this.fig(p, this.q?.sub)].map(
+          x => `${x.name}: ${x.tu} toss-ups, ${x.neg} negs, ${x.pts} points, ${x.heard} heard`
+        )
+      ),
       {
         json: true,
         temp: 1,
@@ -2529,6 +2593,7 @@ export class Room {
     this.press = []
     this.pressBusy = false
     this.pressCalls = 0
+    this.pressNote = ''
     this.fixBench('A')
     this.fixBench('B')
     this.ev = []

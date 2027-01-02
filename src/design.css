@@ -1197,19 +1197,19 @@ details.mcard:not([open]) > summary::after {
   }
 }
 
-/* gold moderator badge */
+/* emerald moderator badge */
 .gold {
   display: inline-block;
   margin-left: 4px;
   padding: 0 5px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #f6d365, #e0a82e);
-  color: #5a3d00;
+  background: linear-gradient(135deg, #34d399, #059669);
+  color: #fff;
   font-size: 0.78em;
   font-weight: 700;
   line-height: 1.5;
   vertical-align: baseline;
-  box-shadow: 0 0 0 1px #b98a1c inset;
+  box-shadow: 0 0 0 1px #047857 inset;
 }
 
 /* question format pill */
@@ -2516,22 +2516,6 @@ button:focus-visible {
   max-width: 100%;
   height: auto;
 }
-.pv-side .pv-how {
-  padding: 4px 10px 8px;
-  font-size: 12.5px;
-}
-.pv-how {
-  padding: 10px 14px;
-  font-size: 14px;
-  color: var(--mu);
-}
-.pv-how summary {
-  cursor: pointer;
-}
-.pv-how p {
-  margin: 8px 0 0;
-  line-height: 1.5;
-}
 .pv-low {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2586,4 +2570,123 @@ button:focus-visible {
 }
 .pv .lu .mu {
   font-size: 11.5px;
+}
+
+/* graphs keep their shape while hovered: nothing in the header or readout may wrap or change width */
+.gcard {
+  min-width: 0;
+}
+.ghead {
+  flex-wrap: nowrap;
+}
+.ghead > div:first-child {
+  min-width: 0;
+}
+.ghead > div:first-child > .mu,
+.greadout {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gchips {
+  flex: 0 0 auto;
+}
+.gchips span {
+  min-width: 68px;
+}
+/* performance page: a compact table, more room for the lineup */
+.pv .sbt2.perf th,
+.pv .sbt2.perf td {
+  font-size: 14px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.pv .sbt2.perf th:not(:first-child),
+.pv .sbt2.perf td:not(:first-child) {
+  width: 48px;
+}
+.pv .sbt2.perf table {
+  min-width: 480px;
+}
+.pv-seat {
+  display: inline-block;
+  width: 18px;
+  font-weight: 800;
+  color: var(--mu);
+}
+@media (min-width: 1100px) {
+  .pv-low {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.pv .pv-sub {
+  padding: 6px 12px;
+}
+.pv-sub > :not(b) {
+  max-width: 320px;
+  margin-top: 0;
+}
+.pv .lu {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pv .lu-team h4 {
+  font-size: 15px;
+}
+.pv .lu-team li {
+  grid-template-columns: 130px minmax(0, 1fr);
+  padding: 4px 0;
+}
+.pv .lu-name {
+  font-size: 14px;
+}
+.pv .lu-swap {
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv .lu-subs {
+  justify-content: flex-start;
+  gap: 4px;
+}
+.pv .lu-chip {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 9px;
+}
+.pv .lu-team {
+  --team: var(--ta);
+}
+.pv .lu-team.tB {
+  --team: var(--tb);
+}
+.pv .lu-chip.first {
+  background: var(--team);
+  color: #fff;
+}
+.pv .lu-chip.second {
+  background: color-mix(in srgb, var(--team) 22%, transparent);
+  color: var(--tx);
+}
+.pv .gpanel {
+  margin: 0;
+  width: 100%;
+}
+.pv-sub svg {
+  max-height: 180px;
+}
+.pv-sub svg text {
+  font-size: 16px;
+  font-weight: 700;
+}
+.pv .sbt2.perf tr.sit td {
+  opacity: 0.6;
+}
+
+/* teams of two or more: a shorter table */
+.pv:not(.duel) .sbt2.perf th,
+.pv:not(.duel) .sbt2.perf td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  line-height: 1.35;
 }

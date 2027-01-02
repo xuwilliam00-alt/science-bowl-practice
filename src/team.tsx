@@ -2,7 +2,7 @@ import { ExView } from './exview'
 import { otherAnswers } from './distractors'
 import { Eye, useRoomPresence } from './live'
 import { sourceGroup, hasRating } from './engine'
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { stemOnly, listed, bonusChoices, bonusD, qtypeLabel, qtypeOf, readText, readTimes, showWords } from './read'
 import { TypedBox } from './typed'
 import {
@@ -78,8 +78,8 @@ import {
 import { KindBanner, ModBadge } from './badge'
 import { GraphPanel, ScoreByQ } from './graphs'
 import { RoomPress, SubsCard } from './extras'
-import type { PressLine } from './press'
-import { bestLineup } from './lineup'
+import { pressStats, type PressLine } from './press'
+import { bestLineup, LSUBS, readySubjects, topTwo } from './lineup'
 import { answerD, perfRating, type PAns } from './perf'
 import { Hex } from './hex'
 import { keepAll } from './hist'
@@ -102,6 +102,14 @@ const clientKey = () => {
 }
 /** What this browser already did to its ratings in a room's game, so coming back to the room never counts a question twice. */
 const ROOMMEM = new Map<string, { gid: number; applied: any; recQ: any; game: any; qd: any }>()
+const short: Record<string, string> = {
+  math: 'MATH',
+  physics: 'PHYS',
+  biology: 'BIO',
+  chemistry: 'CHEM',
+  'earth-space': 'E&S',
+  energy: 'NRG',
+}
 const ab: Record<string, string> = {
   math: 'math',
   physics: 'physics',
@@ -552,7 +560,7 @@ function Room({
     [qd, setQd] = useState<Record<number, any>>({}),
     [bres, setBres] = useState<any>(null),
     [kbLive, setKbLive] = useState<any>(null),
-    [press, setPress] = useState<{ lines: PressLine[]; busy: boolean }>({ lines: [], busy: false }),
+    [press, setPress] = useState<{ lines: PressLine[]; busy: boolean; note?: string }>({ lines: [], busy: false }),
     [keys, setKeys] = useState(loadKeys),
     [reported, setReported] = useState<number[]>([]),
     [auto, setAuto] = useState(() => {
@@ -1185,7 +1193,7 @@ function Room({
         gameRef.current = null
         setPage('game')
       } else if (m.t === 'kb') setKbLive(m)
-      else if (m.t === 'press') setPress({ lines: m.lines, busy: m.busy })
+      else if (m.t === 'press') setPress({ lines: m.lines, busy: m.busy, note: m.note })
       else if (m.t === 'chat') {
         const ping = !m.sys && m.from !== name && mine(m.text),
           other = R.current.tab !== m.scope || R.current.page !== 'game'
@@ -2556,6 +2564,7 @@ function Room({
     <RoomPress
       lines={press.lines}
       busy={press.busy}
+      note={press.note}
       canSpeak={!!S.players.find((p: any) => p.id === me)?.seat}
       send={send}
       me={S.players.find((p: any) => p.id === me)?.name || 'You'}
@@ -2572,6 +2581,7 @@ function Room({
             pts: S.ps[p.id]?.pts || 0,
             negs: S.ps[p.id]?.neg || 0,
             heard: S.heard?.[p.id] || 0,
+            ...pressStats(qlog, p.id),
           })),
       }}
     />
@@ -2740,7 +2750,7 @@ const idle = (log: any[], id: string, team: string, sub: string) => {
     if (e.sub !== sub || !(e.dr || e.ai) || typeof e.d !== 'number') continue
     const tu = e.ev.filter((x: any) => x.kind === 'tu' && x.ch !== 'voided'),
       win = tu.find((x: any) => x.ok)
-    if (tu.some((x: any) => x.pid === id)) continue
+    if (tu.some((x: any) => x.pid === id) || (e.in && !e.in.includes(id))) continue
     out.push({
       d: e.d,
       s: 0,
@@ -2774,21 +2784,25 @@ const teamRating = (answers: PAns[], log: any[], team: string, sub: string) => {
 }
 /** Each player's performance rating in this match so far, overall and by subject, from the answers they gave (toss-ups and bonuses) against the difficulty of each question. */
 type PerfProps = { S: any; log: any[]; NM: Record<string, string>; me: string }
-/** The whole Performance tab on one page: the two graphs across the top, then the ratings, with a small subject chart
- *  and lineup beside them. */
+/** The whole Performance tab on one page: the two graphs across the top, then the ratings with the subject chart under
+ *  them and the lineup beside. One against one has no lineup, so the chart takes its place. */
 function PerfPage(p: PerfProps) {
+  const duel = ['A', 'B'].every(T => (p.S.players || []).filter((x: any) => x.seat?.[0] === T).length < 2)
+  const chart = (
+    <div className="card gcard pv-sub">
+      <b>Performance by subject</b>
+      <PerfHex S={p.S} log={p.log} NM={p.NM} />
+    </div>
+  )
   return (
-    <div className="pv">
+    <div className={'pv' + (duel ? ' duel' : '')}>
       <GraphPanel S={p.S} log={p.log} NM={p.NM} noScore />
       <div className="pv-low">
-        <PerfTable {...p} part="table" />
         <div className="pv-side">
-          <div className="card gcard pv-sub">
-            <b>Performance by subject</b>
-            <PerfHex S={p.S} log={p.log} NM={p.NM} />
-          </div>
-          <PerfTable {...p} part="lineup" />
+          <PerfTable {...p} part="table" />
+          {!duel && chart}
         </div>
+        {duel ? chart : <PerfTable {...p} part="lineup" />}
       </div>
     </div>
   )
@@ -2821,7 +2835,7 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
     if (p.seat) {
       const o = by.get(p.id)
       if (o) o.seat = p.seat
-      else if (!p.bench) by.set(p.id, { name: p.name, team: p.seat[0], seat: p.seat, rs: [] })
+      else by.set(p.id, { name: p.name, team: p.seat[0], seat: p.seat, rs: [] })
     }
   // a bonus is a team answer: everyone on the floor for that question shares it, as their ratings do
   for (const e of log) {
@@ -2840,6 +2854,7 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
         })
     }
   }
+  const benched = new Set<string>((S.players || []).filter((p: any) => p.bench).map((p: any) => p.id))
   const subs = ALL_SUBJECTS.map(x => x[0] as string)
   /** A player's rating in each subject: from their answers, or (marked estimated) from the questions they sat out. */
   const perSub = (rs: R[], id: string, team: string) =>
@@ -2903,28 +2918,45 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
       </>
     )
   }
-  /** Who should be on the floor and who takes each subject, going by performance in this match. Where someone has not
-   *  answered in a subject only their overall rating, which everyone can see, stands in: nobody's subject ratings are used. */
-  const answered = (id: string, sub: string) => (by.get(id)?.rs || []).filter(r => r.sub === sub)
+  /** Who should be on the floor and who takes each subject, going by exactly the performance ratings in the table.
+   *  Nobody's profile subject ratings are used; overall rating, which everyone can see, stands in until there is a figure. */
   const lineup = (T: string) => {
     const team: any[] = (S.players || []).filter((p: any) => p.seat?.[0] === T)
     if (team.length < 2) return null
-    const floor = team.filter(p => !p.bench).length
-    return bestLineup(
-      team.map(p => ({ id: p.id, name: p.name, base: p.elo })),
+    const floor = team.filter(p => !p.bench).length,
+      ready = readySubjects(new Set(team.map(p => p.id)), log),
+      figures = new Map(
+        team.map(p => {
+          const l = perSub(by.get(p.id)?.rs || [], p.id, T)
+          return [p.id as string, { l, all: combine(l) }]
+        })
+      )
+    // someone with no figures yet is marked down a point, so they come in only for a player doing clearly worse
+    const unproven = (p: { base?: number | null }) => (p.base ?? 5) - 1
+    const of = (p: { id: string; base?: number | null }, sub: string) => {
+      const f = figures.get(p.id)!
+      return f.l.find(x => x.x === sub)?.v ?? f.all ?? unproven(p)
+    }
+    const everyone = team.map(p => ({ id: p.id as string, name: p.name as string, base: p.elo as number })),
+      overall = (p: { id: string; base?: number | null }) => figures.get(p.id)!.all ?? unproven(p)
+    // a benched player with nothing to show only comes into it when someone on the floor is doing clearly worse
+    const onFloor = everyone.filter(p => !team.find(t => t.id === p.id)!.bench),
+      weakest = Math.min(...onFloor.map(overall)),
+      players = everyone.filter(p => onFloor.includes(p) || figures.get(p.id)!.all != null || weakest < unproven(p))
+    const { four } = bestLineup(
+      players,
       log,
       Math.min(4, floor),
-      (p, sub) => perfRating(answered(p.id, sub), p.base ?? 5, 0.5) ?? p.base ?? 5
+      // until a subject has enough questions, it is judged by performance overall
+      (p, sub) => (ready.includes(sub) ? of(p, sub) : overall(p))
     )
+    const sits = everyone.filter(p => !four.some(x => x.id === p.id))
+    // only people with something to show for this match are named for a subject
+    const shown = four.filter(p => figures.get(p.id)!.all != null)
+    return { four, sits, ready, picks: ready.map(sub => ({ sub, ids: topTwo(shown, sub, log, of) })) }
   }
   if (!by.size)
     return part === 'lineup' ? null : <div className="card mu">Performance ratings appear after the first answers.</div>
-  const note = (text: ReactNode) => (
-    <details className="pv-how">
-      <summary>How these numbers work</summary>
-      <p>{text}</p>
-    </details>
-  )
   return (
     <div className="card sbt2 perf">
       {part !== 'lineup' && (
@@ -2955,10 +2987,12 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
                     {teamCells(all, T)}
                   </tr>
                   {rows.map(([id, v]) => (
-                    <tr key={id} className={id === me ? 'me' : ''}>
+                    <tr key={id} className={[id === me ? 'me' : '', benched.has(id) ? 'sit' : ''].join(' ').trim()}>
                       <td>
+                        <span className="pv-seat">{v.seat?.split('-')[1] || ''}</span>
                         {v.name}
                         {id === me ? <span className="mu"> (you)</span> : ''}
+                        {benched.has(id) ? <span className="mu"> (sits)</span> : ''}
                       </td>
                       {playerCells(v.rs, id, T)}
                     </tr>
@@ -2969,62 +3003,43 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
           </table>
         </div>
       )}
-      {part !== 'lineup' &&
-        note(
-          <>
-            0–10, the same scale as your rating, from this match only: answers are judged as your rating judges them
-            (difficulty, guessing on multiple choice, speed, and bonuses shared by everyone on the floor). All combines
-            the subjects the same way as your overall rating. A faded number is a subject that player or team never
-            buzzed in: it is scored from the questions they let go, and counts toward All.
-          </>
-        )}
       {part !== 'table' && (
         <div className="lu">
           {(['A', 'B'] as const).map(T => {
             const l = lineup(T)
             if (!l) return null
-            const benched = new Set((S.players || []).filter((p: any) => p.bench).map((p: any) => p.id))
-            // a change is suggested only when the floor can actually differ from the best four
+            // a change is suggested only when there is something to go on and the floor can differ from the best four
             const inn = l.four.filter(p => benched.has(p.id)),
-              out = l.sits.filter(p => !benched.has(p.id))
-            // a subject has an owner only once somebody on the team has answered in it
-            const known = (sub: string) => [...l.four, ...l.sits].some(p => answered(p.id, sub).length > 0),
-              open = l.owners.filter(o => !known(o.sub))
+              out = l.sits.filter(p => !benched.has(p.id)),
+              swap = S.phase !== 'over' && l.ready.length > 0 && inn.length > 0 && out.length > 0
+            const waiting = LSUBS.filter(x => !l.ready.includes(x))
             return (
               <section key={T} className={'lu-team t' + T}>
                 <h4>{NM[T]}: best lineup</h4>
-                {S.phase !== 'over' && inn.length > 0 && out.length > 0 && (
-                  <div className="lu-swap">
+                {swap && (
+                  <div className="lu-swap" title={`Suggested sub: ${inn[0].name} in for ${out[0].name}`}>
                     Suggested sub: <b>{inn[0].name}</b> in for <b>{out[0].name}</b>
                   </div>
                 )}
                 <ul>
                   {l.four.map(p => {
-                    const mine = l.owners.filter(o => o.id === p.id && known(o.sub))
+                    const mine = [0, 1].flatMap(rank =>
+                      l.picks.filter(o => o.ids[rank] === p.id).map(o => ({ sub: o.sub, rank }))
+                    )
                     return (
                       <li key={p.id}>
                         <span className="lu-name">{p.name}</span>
                         <span className="lu-subs">
-                          {mine.map(o => {
-                            const seen = answered(p.id, o.sub).length > 0
-                            return (
-                              <span
-                                key={o.sub}
-                                className="lu-chip"
-                                title={
-                                  seen
-                                    ? `${subName(o.sub as any)}: performing at ${o.v.toFixed(2)} of 10 in this match`
-                                    : `${subName(o.sub as any)}: no answers yet, going by overall rating`
-                                }
-                              >
-                                {subName(o.sub as any)}
-                                {seen && <b> {o.v.toFixed(1)}</b>}
-                              </span>
-                            )
-                          })}
-                          {!mine.length && (
-                            <span className="mu">{open.length === l.owners.length ? '—' : 'Backup'}</span>
-                          )}
+                          {mine.map(o => (
+                            <span
+                              key={o.sub}
+                              className={'lu-chip ' + (o.rank ? 'second' : 'first')}
+                              title={`${subName(o.sub as any)}: ${o.rank ? 'second' : 'first'} choice`}
+                            >
+                              {short[o.sub]}
+                            </span>
+                          ))}
+                          {!mine.length && <span className="mu">{l.ready.length ? 'Backup' : '—'}</span>}
                         </span>
                       </li>
                     )
@@ -3036,21 +3051,14 @@ export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table'
                     </li>
                   ))}
                 </ul>
-                {open.length > 0 && (
-                  <div className="mu lu-open">No answers yet: {open.map(o => subName(o.sub as any)).join(', ')}.</div>
+                {waiting.length > 0 && (
+                  <div className="mu lu-open">Needs more questions: {waiting.map(x => short[x]).join(', ')}</div>
                 )}
               </section>
             )
           })}
         </div>
       )}
-      {part !== 'table' &&
-        note(
-          <>
-            Goes by performance in this match (the figure shown, out of 10). A subject with no figure has no answers
-            yet, so overall rating decides.
-          </>
-        )}
     </div>
   )
 }

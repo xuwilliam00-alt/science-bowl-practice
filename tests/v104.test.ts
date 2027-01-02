@@ -3,6 +3,7 @@ import { expected } from '../worker/rating'
 import { matchAwards } from '../src/awards'
 import { bestLineup } from '../src/lineup'
 import { proj } from '../src/pace'
+import { statLines } from '../worker/botstats'
 import { botKnows, planBot, sharedRolls } from '../src/botsim'
 import { readText } from '../src/read'
 import { pressFallback, pressParse, type PressFacts } from '../src/press'
@@ -54,6 +55,22 @@ const got = pressParse(
 )
 check('the AI never speaks for a real player', got.map(x => x.who).join() === 'Rex Harlow,🤖 Ada', got)
 check('there is always a question', pressFallback(f, []).length > 0)
+const bf = {
+  teams: 'A v B',
+  score: '4-0',
+  players: [{ name: '🤖 Volta', team: 'B', bot: true, pts: 4, negs: 1, heard: 3 }],
+}
+const loose = pressParse(
+  '{"lines":[{"who":"volta","text":"Fine."},{"who":"Dana Vickers (The Early Buzz)","text":"Sure?"}]}',
+  bf
+)
+check(
+  'names are matched without the emoji or outlet',
+  loose[0]?.who === '🤖 Volta' && loose[1]?.who === 'Dana Vickers',
+  loose
+)
+const reply = pressFallback(bf, [{ who: 'ann', text: 'Why neg?', to: '🤖 Volta' }])
+check('a bot answers a question put to it', reply[0]?.who === '🤖 Volta', reply)
 check('the server accepts the press prompt', appPrompt(pressPrompt(f, [])))
 const stats = cleanStats({ math: { ok: 3, wrong: 1, neg: 0 }, cooking: { ok: 9 } })
 check('unknown subjects are dropped', Object.keys(stats).join() === 'math', stats)
@@ -200,4 +217,23 @@ const subbed = async (negs: number) => {
     titles({ a: { pts: 8, tu: 2, neg: 0 }, b: { pts: -12, tu: 0, neg: 3 } }).includes('Neg monster:b')
   )
   if (failed) process.exit(1)
+}
+
+// bot lines quote figures that are true, and none that aren't
+{
+  const me = { name: 'Volt', tu: 3, neg: 0, pts: 12, heard: 5, subOk: 2, subNeg: 0 },
+    them = { name: 'Ann', tu: 0, neg: 2, pts: 0, heard: 5, subOk: 0, subNeg: 0 }
+  const brag = statLines('brag', me, them, 12, 'biology'),
+    mock = statLines('mockNeg', me, them, 12, 'biology')
+  check('a brag quotes the speaker’s own figures', brag.includes('2 biology toss-ups now. keep asking'), brag)
+  check(
+    'mocking a neg quotes the target’s',
+    mock.some(l => l.includes('2 negs')),
+    mock
+  )
+  check(
+    'no boast about leading from behind',
+    !statLines('brag', them, me, -12, 'biology').some(l => /^up /.test(l)),
+    statLines('brag', them, me, -12, 'biology')
+  )
 }

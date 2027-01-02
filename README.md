@@ -99,6 +99,11 @@ Newest first.
 - Its rating now moves after every question, including in games that are not finished, and follows challenge rulings.
 - Momentum, win probability, subject graphs and performance figures update as soon as a buzz is ruled on, not when the question ends.
 - The Performance tab keeps graphs, ratings and lineup on one page, in larger type.
+- The lineup uses the same performance ratings as the table, shows first and second choices by subject in team colours without figures, and includes a subject after two answered questions.
+- The moderator star is emerald green. Graphs no longer change shape while hovered.
+- The performance table lists the whole team, with the subject chart under it.
+- Bot chat and the press conference quote the match's real figures. One against one shows the subject chart where the lineup would be.
+- Press conference: bot replies are no longer lost over a name mismatch, players can put questions to bots, and it says why when it falls back to stock lines.
 - Bots only gloat about the score when their team is ahead.
 - On multiple choice, no bot buzzes before the first choice is nearly read. Bots are bold on questions below their rating and careful at or above it.
 - The press conference colours each name and brings lines in one at a time.

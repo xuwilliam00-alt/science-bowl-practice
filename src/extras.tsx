@@ -462,16 +462,20 @@ export function PressCard({
   canSpeak,
   onSay,
   onStart,
+  note,
 }: {
   facts: PressFacts
   me?: string
   lines: PressLine[]
   busy: boolean
   canSpeak: boolean
-  onSay: (text: string) => void
+  onSay: (text: string, to?: string) => void
   onStart: () => void
+  note?: string
 }) {
-  const [text, setText] = useState(''),
+  const [to, setTo] = useState(''),
+    bots = facts.players.filter(p => p.bot),
+    [text, setText] = useState(''),
     box = useRef<HTMLDivElement>(null)
   const { visible, next } = usePaced(lines, me),
     waiting = busy || !!next,
@@ -495,7 +499,16 @@ export function PressCard({
             {visible.map((l, i) => (
               <p key={i} className={l.press ? 'press-q' : ''}>
                 <b className={colors.get(l.who) || colors.get(bare(l.who))}>{l.who}</b>
-                {outlet(l.who) ? <span className="mu"> · {outlet(l.who)}</span> : ''}: {colored(l.text, colors)}
+                {outlet(l.who) ? <span className="mu"> · {outlet(l.who)}</span> : ''}
+                {l.to ? (
+                  <>
+                    {' to '}
+                    <b className={colors.get(l.to)}>{l.to}</b>
+                  </>
+                ) : (
+                  ''
+                )}
+                : {colored(l.text, colors)}
               </p>
             ))}
             {waiting && (
@@ -510,19 +523,30 @@ export function PressCard({
               </p>
             )}
           </div>
+          {note && !waiting && <div className="mu press-note">Stock lines this round: {note}.</div>}
           {canSpeak && (
             <form
               className="row"
               onSubmit={e => {
                 e.preventDefault()
                 if (!text.trim() || waiting) return
-                onSay(text.trim())
+                onSay(text.trim(), to || undefined)
                 setText('')
               }}
             >
+              {bots.length > 0 && (
+                <select aria-label="Who you are talking to" value={to} onChange={e => setTo(e.target.value)}>
+                  <option value="">Answer the press</option>
+                  {bots.map(b => (
+                    <option key={b.name} value={b.name}>
+                      Ask {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
-                aria-label="Your answer to the press"
-                placeholder="Your answer"
+                aria-label={to ? `Your question for ${to}` : 'Your answer to the press'}
+                placeholder={to ? 'Your question' : 'Your answer'}
                 value={text}
                 maxLength={300}
                 onChange={e => setText(e.target.value)}
@@ -552,6 +576,7 @@ export function RoomPress({
   lines: PressLine[]
   busy: boolean
   canSpeak: boolean
+  note?: string
 }) {
   const [asked, setAsked] = useState(0),
     [local, setLocal] = useState(false)
@@ -570,9 +595,9 @@ export function RoomPress({
         <SoloPress facts={facts} me={me} auto />
       </>
     )
-  const ask = (text?: string) => {
+  const ask = (text?: string, to?: string) => {
     setAsked(Date.now())
-    send({ t: 'press', text })
+    send({ t: 'press', text, to })
   }
   return <PressCard {...card} facts={facts} me={me} onStart={() => ask()} onSay={ask} />
 }
@@ -580,15 +605,17 @@ export function RoomPress({
 /** The same conference for a solo match against a bot, kept on this screen only. */
 export function SoloPress({ facts, me, auto }: { facts: PressFacts; me: string; auto?: boolean }) {
   const [lines, setLines] = useState<PressLine[]>([]),
-    [busy, setBusy] = useState(false)
+    [busy, setBusy] = useState(false),
+    [note, setNote] = useState('')
   const next = async (said: PressLine[]) => {
     setLines(said)
     setBusy(true)
     let out: PressLine[] = []
     try {
       out = pressParse(JSON.stringify(await aiJson<unknown>(pressPrompt(facts, said), 'low', 1)), facts)
-    } catch {
-      /* canned questions below */
+      setNote(out.length ? '' : 'the AI reply couldn’t be read')
+    } catch (e) {
+      setNote(String((e as Error)?.message || e).slice(0, 160))
     }
     setLines([...said, ...(out.length ? out : pressFallback(facts, said))].slice(-60))
     setBusy(false)
@@ -605,9 +632,10 @@ export function SoloPress({ facts, me, auto }: { facts: PressFacts; me: string; 
       me={me}
       lines={lines}
       busy={busy}
+      note={note}
       canSpeak
       onStart={() => void next([])}
-      onSay={text => void next([...lines, { who: me, text }])}
+      onSay={(text, to) => void next([...lines, { who: me, text, to }])}
     />
   )
 }

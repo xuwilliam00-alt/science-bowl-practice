@@ -42,8 +42,8 @@ export function form(p: LPlayer, sub: string, log: LLog[]): number {
 /** A group's strength: in each subject mostly its best player, helped by the second, with a little for depth (so that
  *  between two groups with the same stars, the one with the stronger others wins). */
 export type Value = (p: LPlayer, sub: string, log: LLog[]) => number
-export function groupStrength(four: LPlayer[], log: LLog[], of: Value = form): number {
-  return LSUBS.reduce((total, sub) => {
+export function groupStrength(four: LPlayer[], log: LLog[], of: Value = form, subs = LSUBS): number {
+  return subs.reduce((total, sub) => {
     const v = four.map(p => of(p, sub, log)).sort((a, b) => b - a)
     const depth = v.reduce((a, x) => a + x, 0) / (v.length || 1)
     return total + 0.72 * (v[0] ?? 0) + 0.23 * (v[1] ?? v[0] ?? 0) + 0.05 * depth
@@ -67,4 +67,21 @@ export function bestLineup(players: LPlayer[], log: LLog[], n = 4, of: Value = f
     return { sub, id: best?.p.id, name: best?.p.name, v: best?.v ?? 0 }
   })
   return { four, owners, sits: players.filter(p => !four.includes(p)) }
+}
+
+/** Subjects with enough to go on: at least `min` questions of it that someone on the team answered. */
+export function readySubjects(ids: Set<string>, log: LLog[], min = 2): string[] {
+  return LSUBS.filter(
+    sub =>
+      log.filter(e => !e.void && e.sub === sub && e.ev.some(x => x.pid && ids.has(x.pid) && x.ch !== 'voided'))
+        .length >= min
+  )
+}
+/** The first and second choice for a subject among those on the floor; a level figure goes to the higher overall rating. */
+export function topTwo(four: LPlayer[], sub: string, log: LLog[], of: Value) {
+  return four
+    .map(p => ({ id: p.id, v: of(p, sub, log), base: p.base ?? 5 }))
+    .sort((a, b) => b.v - a.v || b.base - a.base)
+    .slice(0, 2)
+    .map(x => x.id)
 }
