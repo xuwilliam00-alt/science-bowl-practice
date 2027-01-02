@@ -2269,62 +2269,6 @@ button:focus-visible {
   padding: 0 4px;
 }
 
-/* performance tab: graphs side by side, table and hexagon below, all in one window */
-@media (min-width: 900px) {
-  .pfit .pgrid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 10px;
-    align-items: stretch;
-  }
-  .pfit .gpanel {
-    display: contents;
-  }
-  .pfit .gtop {
-    display: contents;
-  }
-  .pfit .gstack {
-    grid-column: 1/-1;
-    display: grid;
-    grid-template-rows: auto;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  .pfit .pgrid .card {
-    margin: 0;
-  }
-  .pfit .gsvg {
-    display: block;
-    width: 100%;
-    max-height: 24vh;
-  }
-  .pfit .ghex {
-    grid-column: 2;
-    grid-row: 2;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-  }
-  .pfit .ghexb {
-    display: flex;
-    justify-content: center;
-  }
-  .pfit .ghexb svg {
-    max-width: 100%;
-    height: auto;
-    max-height: 32vh;
-  }
-  .pfit .pgrid > .perf,
-  .pfit .pgrid > .card.mu {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .pfit .sbt2.perf td,
-  .pfit .sbt2.perf tr.th td {
-    padding-top: 3px;
-    padding-bottom: 3px;
-  }
-}
 /* collapsible AI explanation */
 .exv {
   display: grid;
@@ -2425,15 +2369,6 @@ button:focus-visible {
   padding: 24px;
   text-align: center;
 }
-@media (min-width: 900px) {
-  .pfit .ghex {
-    justify-content: flex-start;
-  }
-  .pfit .ghexb {
-    flex: 1;
-    align-items: center;
-  }
-}
 /* statistics bar charts: columns line up and nothing wraps */
 .hbars {
   display: grid;
@@ -2498,4 +2433,157 @@ button:focus-visible {
 .sbcap {
   font-size: 12.5px;
   margin: 0 0 10px;
+}
+
+/* performance tab: one page, larger type */
+.pv {
+  display: grid;
+  gap: 14px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+.pv .gcard {
+  padding: 16px 18px;
+}
+.pv .gcard .mu {
+  font-size: 14px !important;
+}
+.pv-scroll {
+  overflow-x: auto;
+}
+.pv .sbt2.perf table {
+  min-width: 520px;
+}
+.pv .sbt2.perf th,
+.pv .sbt2.perf td {
+  font-size: 16px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.pv .sbt2.perf th:not(:first-child),
+.pv .sbt2.perf td:not(:first-child) {
+  width: 58px;
+}
+.pv .lu {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  padding: 8px;
+}
+.pv .lu-team {
+  padding: 6px 8px;
+}
+.pv .lu-team h4 {
+  font-size: 13.5px;
+  margin-bottom: 2px;
+}
+.pv .lu-team li {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  padding: 3px 0;
+  gap: 6px;
+}
+.pv .lu-name,
+.pv .lu-swap,
+.pv .lu-subs {
+  font-size: 12.5px;
+}
+.pv .lu-subs {
+  justify-content: flex-end;
+  gap: 3px;
+}
+.pv .lu-chip {
+  font-size: 11.5px;
+  padding: 1px 7px;
+}
+.pv .lu-open {
+  font-size: 11.5px;
+}
+.pv-side {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.pv-side > .card {
+  margin: 0;
+}
+.pv .pv-sub {
+  padding: 10px 14px;
+}
+.pv-sub > :not(b) {
+  max-width: 260px;
+  margin: 4px auto 0;
+}
+.pv-sub svg {
+  max-width: 100%;
+  height: auto;
+}
+.pv-side .pv-how {
+  padding: 4px 10px 8px;
+  font-size: 12.5px;
+}
+.pv-how {
+  padding: 10px 14px;
+  font-size: 14px;
+  color: var(--mu);
+}
+.pv-how summary {
+  cursor: pointer;
+}
+.pv-how p {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+.pv-low {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.pv-low > .card {
+  margin: 0;
+  min-width: 0;
+}
+@media (min-width: 900px) {
+  .pv .gpanel .gpair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: stretch;
+  }
+  .pv .gpanel .gpair > .gcard {
+    margin: 0;
+  }
+}
+@media (min-width: 1100px) {
+  .pv-low {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  .pv .sbt2.perf table {
+    min-width: 600px;
+    table-layout: auto;
+  }
+  .pv .sbt2.perf th:first-child,
+  .pv .sbt2.perf td:first-child {
+    min-width: 128px;
+    max-width: none;
+    white-space: nowrap;
+  }
+}
+.pv .gpanel,
+.pv .gpanel .gpair > .gcard {
+  max-width: none;
+  width: auto;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.pv .gpanel .gwrap {
+  max-width: none;
+}
+.pv-sub > :not(b) {
+  zoom: 0.75;
+  max-width: 300px;
+}
+.pv .lu .mu {
+  font-size: 11.5px;
 }

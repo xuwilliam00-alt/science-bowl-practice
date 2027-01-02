@@ -13,7 +13,15 @@ export interface PressLine {
 export interface PressFacts {
   teams: string
   score: string
-  players: { name: string; team: string; bot: boolean; pts: number; negs: number; heard: number }[]
+  players: {
+    name: string
+    team: string
+    side?: string
+    bot: boolean
+    pts: number
+    negs: number
+    heard: number
+  }[]
 }
 const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
@@ -66,7 +74,7 @@ export function pressFallback(f: PressFacts, said: PressLine[]): PressLine[] {
           `${who.name}, ${who.pts} points and you look pleased. Is that really the bar now?`,
         ])
       : pick([
-          `${who.name}, ${who.pts} points from ${who.heard} toss-ups. Did you enjoy watching?`,
+          `${who.name}, ${who.pts} points from ${who.heard} toss-up${who.heard === 1 ? '' : 's'}. Did you enjoy watching?`,
           `${who.name}, sources say your buzzer is still in its packaging. Comment?`,
         ])
   const out: PressLine[] = []

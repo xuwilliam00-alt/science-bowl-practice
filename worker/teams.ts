@@ -18,6 +18,9 @@ import {
   totals,
   type Imported,
   type TeamBot,
+  botForget,
+  cleanMains,
+  cleanStyle,
 } from '../src/teambots'
 import { matchMins, SUBS, type MatchRec, type Side } from '../src/teamstats'
 
@@ -207,7 +210,8 @@ function view(A: Accounts, me: string) {
       code: s.code,
       you: me,
       members,
-      bots: x.bots.map(({ h: _h, ...b }) => b),
+      // a bot's subject ratings stay on the server: only its overall level is shown
+      bots: x.bots.map(({ h: _h, r: _r, n: _n, ...b }) => b),
       invited: s.captain === me ? x.invites : [],
       imports: x.imports,
       note: x.note,
@@ -277,16 +281,21 @@ export async function roomRoutes(A: Accounts, path: string, b: any): Promise<any
   if (path === 'botans') {
     const by = new Map<number, any[]>()
     for (const a of (b.answers || []).slice(0, 2000)) by.set(+a.squad, [...(by.get(+a.squad) || []), a])
-    for (const [squad, list] of by) {
+    // `keys` are all the answers of the game so far: whatever they counted before is taken back first
+    const keys = new Set<string>((b.keys || []).slice(0, 2000).map(String)),
+      out: { squad: number; id: string; level: number; r: Record<string, number> }[] = []
+    for (const squad of new Set<number>([...by.keys(), ...(b.squads || []).map(Number)])) {
       if (!A.one('SELECT 1 AS x FROM squads WHERE id = ?', squad)) continue
       const bots = extra(A, squad).bots
-      for (const a of list) {
+      for (const bot of bots) botForget(bot, keys)
+      for (const a of by.get(squad) || []) {
         const bot = bots.find(x => x.id === a.id)
         if (bot) botAnswer(bot, a)
       }
       setExtra(A, squad, { bots })
+      out.push(...bots.map(x => ({ squad, id: x.id, level: x.level, r: x.r })))
     }
-    return { ok: true }
+    return { ok: true, bots: out }
   }
   if (path === 'scrim') {
     // may this player start a match against this AI team, and with whom?
@@ -477,8 +486,19 @@ export async function teams(A: Accounts, path: string, b: any, auth: string): Pr
       if (!name) throw new Fail(400, 'Give the bot a name.')
       if (x.bots.some(v => plainName(v.name) === plainName(name))) throw new Fail(409, 'A bot already has that name.')
       setExtra(A, t.id, {
-        bots: [...x.bots, newBot(newCode(), name, +b.level, Array.isArray(b.main) ? b.main : [])],
+        bots: [...x.bots, newBot(newCode(), name, +b.level, cleanMains(b.main), b.style)],
       })
+      return view(A, me)
+    }
+    case 'bot/edit': {
+      // style and mains only: the rating is what the bot has earned
+      const t = needCaptain(),
+        x = extra(A, t.id),
+        bot = x.bots.find(v => v.id === b.id)
+      if (!bot) throw new Fail(404, 'That bot is no longer on the team.')
+      if (b.style !== undefined) bot.style = cleanStyle(b.style)
+      if (b.main !== undefined) bot.main = cleanMains(b.main)
+      setExtra(A, t.id, { bots: x.bots })
       return view(A, me)
     }
     case 'bot/remove': {

@@ -4,7 +4,16 @@ import { social } from './account'
 import { confirmBox, toast } from './dialog'
 import { aiJson } from './platform'
 import { pressFallback, pressParse, pressPrompt, REPORTERS, type PressFacts, type PressLine } from './press'
-import { cleanStats, plainName, tallyRating, totals, type Imported, type Tally, type TeamBot } from './teambots'
+import {
+  cleanStats,
+  plainName,
+  tallyRating,
+  totals,
+  type Imported,
+  type Tally,
+  type TeamBot,
+  STYLE_LABELS,
+} from './teambots'
 import { subName } from './types'
 import { LSUBS } from './lineup'
 
@@ -42,7 +51,7 @@ export function TeamInvites({ list, call }: { list: { squad: number; name: strin
 export function TeamPeople({ t, cap, call }: { t: TeamPeopleData; cap: boolean; call: Call }) {
   const [who, setWho] = useState(''),
     [friends, setFriends] = useState<string[]>([]),
-    [bot, setBot] = useState({ name: '', level: 5, main: '' })
+    [bot, setBot] = useState({ name: '', level: 5, main: '', main2: '', style: 'balanced' })
   useEffect(() => {
     if (cap)
       social()
@@ -101,15 +110,50 @@ export function TeamPeople({ t, cap, call }: { t: TeamPeopleData; cap: boolean; 
         </div>
       ))}
       {t.bots.map(b => (
-        <div key={b.id} className="row tm-wrap">
-          <span>
+        <div key={b.id} className="row tm-wrap tm-bot">
+          <span className="tm-botname">
             🤖 <b>{b.name}</b>{' '}
             <span className="mu">
               {b.level.toFixed(3)}
-              {b.main.length ? ' · ' + b.main.map(subName).join(', ') : ''}
+              {/* the captain sees these in the controls */}
+              {!cap && b.main.length ? ' · ' + b.main.map(subName).join(', ') : ''}
+              {!cap && ' · ' + (b.style || 'balanced')}
               {b.standIn ? ` · holding results for ${b.standIn}` : ''}
             </span>
           </span>
+          {cap &&
+            [0, 1].map(i => (
+              <select
+                key={i}
+                aria-label={`${i ? 'Second main' : 'Main'} subject of ${b.name}`}
+                value={b.main[i] || ''}
+                onChange={e => {
+                  const main = [...b.main]
+                  main[i] = e.target.value
+                  void call('bot/edit', { id: b.id, main })
+                }}
+              >
+                <option value="">{i ? 'No second main' : 'No main'}</option>
+                {LSUBS.map(s => (
+                  <option key={s} value={s}>
+                    {subName(s)}
+                  </option>
+                ))}
+              </select>
+            ))}
+          {cap && (
+            <select
+              aria-label={`Play style of ${b.name}`}
+              value={b.style || 'balanced'}
+              onChange={e => call('bot/edit', { id: b.id, style: e.target.value })}
+            >
+              {STYLE_LABELS.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          )}
           {cap && b.standIn && (
             <select
               aria-label={`Who is ${b.standIn}?`}
@@ -142,7 +186,9 @@ export function TeamPeople({ t, cap, call }: { t: TeamPeopleData; cap: boolean; 
           className="row tm-wrap"
           onSubmit={async e => {
             e.preventDefault()
-            if (await call('bot/add', { name: bot.name, level: bot.level, main: bot.main ? [bot.main] : [] }))
+            if (
+              await call('bot/add', { name: bot.name, level: bot.level, main: [bot.main, bot.main2], style: bot.style })
+            )
               setBot({ ...bot, name: '' })
           }}
         >
@@ -164,11 +210,30 @@ export function TeamPeople({ t, cap, call }: { t: TeamPeopleData; cap: boolean; 
               </option>
             ))}
           </select>
-          <select aria-label="Best subject" value={bot.main} onChange={e => setBot({ ...bot, main: e.target.value })}>
-            <option value="">No best subject</option>
+          <select aria-label="Main subject" value={bot.main} onChange={e => setBot({ ...bot, main: e.target.value })}>
+            <option value="">No main</option>
             {LSUBS.map(s => (
               <option key={s} value={s}>
-                {subName(s)}
+                Main: {subName(s)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Second main subject"
+            value={bot.main2}
+            onChange={e => setBot({ ...bot, main2: e.target.value })}
+          >
+            <option value="">No second main</option>
+            {LSUBS.filter(s => s !== bot.main).map(s => (
+              <option key={s} value={s}>
+                Second: {subName(s)}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Play style" value={bot.style} onChange={e => setBot({ ...bot, style: e.target.value })}>
+            {STYLE_LABELS.map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
               </option>
             ))}
           </select>
@@ -346,13 +411,60 @@ export function SubsCard({ S, mt, can, send }: { S: any; mt: string; can: boolea
 }
 
 /** The conference itself: reporters, answers, and a box for yours. */
+const bare = (n: string) => n.replace('🤖', '').trim()
+/** Each speaker's colour: reporters have one each, players and computer players take their team's. */
+function pressColors(facts: PressFacts): Map<string, string> {
+  const m = new Map<string, string>()
+  REPORTERS.forEach((r, i) => m.set(r.name, `press-r${i}`))
+  for (const p of facts.players) {
+    const c = p.side === 'B' ? 'press-tB' : 'press-tA'
+    m.set(p.name, c)
+    m.set(bare(p.name), c)
+  }
+  return m
+}
+/** The words of a line, with anyone it names in their colour. */
+function colored(text: string, colors: Map<string, string>) {
+  const names = [...colors.keys()].filter(Boolean).sort((a, b) => b.length - a.length)
+  if (!names.length) return text
+  const esc = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${esc})(?![\\p{L}\\p{N}])`, 'u')).map((part, i) =>
+    i % 2 ? (
+      <b key={i} className={colors.get(part)}>
+        {part}
+      </b>
+    ) : (
+      part
+    )
+  )
+}
+/** Lines arrive several at a time; they are shown one by one, with the pause it would take to say them. */
+function usePaced(lines: PressLine[], me?: string) {
+  const key = (l?: PressLine) => (l ? `${l.who}\n${l.text}` : '')
+  // what is already there when the card opens is shown at once
+  const [last, setLast] = useState(() => key(lines.at(-1)))
+  const at = lines.map(key).lastIndexOf(last),
+    shown = at + 1,
+    next = lines[shown]
+  useEffect(() => {
+    if (!next) return
+    const wait = next.who === me ? 0 : Math.min(5000, (shown ? 1300 : 500) + next.text.length * 32)
+    const t = setTimeout(() => setLast(key(next)), wait)
+    return () => clearTimeout(t)
+  }, [key(next), shown])
+  return { visible: lines.slice(0, shown), next }
+}
 export function PressCard({
+  facts,
+  me,
   lines,
   busy,
   canSpeak,
   onSay,
   onStart,
 }: {
+  facts: PressFacts
+  me?: string
   lines: PressLine[]
   busy: boolean
   canSpeak: boolean
@@ -361,9 +473,12 @@ export function PressCard({
 }) {
   const [text, setText] = useState(''),
     box = useRef<HTMLDivElement>(null)
+  const { visible, next } = usePaced(lines, me),
+    waiting = busy || !!next,
+    colors = pressColors(facts)
   useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight
-  }, [lines.length])
+  }, [visible.length, waiting])
   const outlet = (n: string) => REPORTERS.find(r => r.name === n)?.outlet
   return (
     <div className="card press">
@@ -377,20 +492,30 @@ export function PressCard({
       ) : (
         <>
           <div className="press-log" ref={box} aria-live="polite">
-            {lines.map((l, i) => (
+            {visible.map((l, i) => (
               <p key={i} className={l.press ? 'press-q' : ''}>
-                <b>{l.who}</b>
-                {outlet(l.who) ? <span className="mu"> · {outlet(l.who)}</span> : ''}: {l.text}
+                <b className={colors.get(l.who) || colors.get(bare(l.who))}>{l.who}</b>
+                {outlet(l.who) ? <span className="mu"> · {outlet(l.who)}</span> : ''}: {colored(l.text, colors)}
               </p>
             ))}
-            {busy && <p className="mu">Someone is reaching for the microphone…</p>}
+            {waiting && (
+              <p className="mu">
+                {next ? (
+                  <>
+                    <b className={colors.get(next.who)}>{next.who}</b> is speaking…
+                  </>
+                ) : (
+                  'Someone is reaching for the microphone…'
+                )}
+              </p>
+            )}
           </div>
           {canSpeak && (
             <form
               className="row"
               onSubmit={e => {
                 e.preventDefault()
-                if (!text.trim() || busy) return
+                if (!text.trim() || waiting) return
                 onSay(text.trim())
                 setText('')
               }}
@@ -402,7 +527,7 @@ export function PressCard({
                 maxLength={300}
                 onChange={e => setText(e.target.value)}
               />
-              <button className="p" disabled={busy || !text.trim()}>
+              <button className="p" disabled={waiting || !text.trim()}>
                 Say it
               </button>
             </form>
@@ -449,7 +574,7 @@ export function RoomPress({
     setAsked(Date.now())
     send({ t: 'press', text })
   }
-  return <PressCard {...card} onStart={() => ask()} onSay={ask} />
+  return <PressCard {...card} facts={facts} me={me} onStart={() => ask()} onSay={ask} />
 }
 
 /** The same conference for a solo match against a bot, kept on this screen only. */
@@ -476,6 +601,8 @@ export function SoloPress({ facts, me, auto }: { facts: PressFacts; me: string; 
   }, [])
   return (
     <PressCard
+      facts={facts}
+      me={me}
       lines={lines}
       busy={busy}
       canSpeak

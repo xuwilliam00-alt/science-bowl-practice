@@ -1,9 +1,8 @@
 import { ExView } from './exview'
 import { otherAnswers } from './distractors'
-import { FitBox } from './fitbox'
 import { Eye, useRoomPresence } from './live'
 import { sourceGroup, hasRating } from './engine'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { stemOnly, listed, bonusChoices, bonusD, qtypeLabel, qtypeOf, readText, readTimes, showWords } from './read'
 import { TypedBox } from './typed'
 import {
@@ -81,6 +80,7 @@ import { GraphPanel, ScoreByQ } from './graphs'
 import { RoomPress, SubsCard } from './extras'
 import type { PressLine } from './press'
 import { bestLineup } from './lineup'
+import { answerD, perfRating, type PAns } from './perf'
 import { Hex } from './hex'
 import { keepAll } from './hist'
 import { mySummary, putSnapshot, takeSnapshot } from './snapshots'
@@ -2410,6 +2410,8 @@ function Room({
       </div>
     </div>
   )
+  // the finished questions plus the one in progress, so the figures move as soon as a buzz is ruled on
+  const glog = S.live && !qlog.some(x => x.qn === S.live.qn) ? [...qlog, S.live] : qlog
   const scorePage = (
     <div className="osb">
       <div>
@@ -2458,7 +2460,7 @@ function Room({
                       </td>
                       <td>{fmtP6(p6(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.phase === 'over'))}</td>
                       {(() => {
-                        const m = momentum(playerRuns(qlog, p.id), S.phase === 'over'),
+                        const m = momentum(playerRuns(glog, p.id), S.phase === 'over'),
                           t = trend(m, p6(S.ps[p.id]?.pts || 0, S.heard?.[p.id] || 0, S.phase === 'over'))
                         return (
                           <td
@@ -2479,7 +2481,7 @@ function Room({
                                 S.heard?.[p.id] || 0,
                                 S.left || 0,
                                 S.phase === 'over',
-                                momentum(playerRuns(qlog, p.id), S.phase === 'over')
+                                momentum(playerRuns(glog, p.id), S.phase === 'over')
                               )
                             )}
                       </td>
@@ -2502,22 +2504,15 @@ function Room({
             it shows a dash for the first {PACE_MIN - 1} toss-ups and equals the real total at the end.
           </div>
         </div>
-        <ScoreByQ S={S} log={qlog} NM={NM} />
+        <ScoreByQ S={S} log={glog} NM={NM} />
       </div>
       <div>
         <PeriodTable S={S} NM={NM} np={np} />
-        <SubjectTable log={qlog} NM={NM} />
+        <SubjectTable log={glog} NM={NM} />
       </div>
     </div>
   )
-  const perfPage = (
-    <FitBox>
-      <div className="pgrid">
-        <GraphPanel S={S} log={qlog} NM={NM} hex={<PerfHex S={S} log={qlog} NM={NM} />} noScore />
-        <PerfTable S={S} log={qlog} NM={NM} me={me} />
-      </div>
-    </FitBox>
-  )
+  const perfPage = <PerfPage S={S} log={glog} NM={NM} me={me} />
   const rdD = (() => {
     const P = getP(),
       o: Record<string, { from: number; to: number; n: number }> = {}
@@ -2572,6 +2567,7 @@ function Room({
           .map((p: any) => ({
             name: p.name,
             team: NM[p.seat[0]],
+            side: p.seat[0],
             bot: p.id.startsWith('bot'),
             pts: S.ps[p.id]?.pts || 0,
             negs: S.ps[p.id]?.neg || 0,
@@ -2721,25 +2717,6 @@ function Room({
 
 /** Live performance rating (0-10): the rating whose expected score on the questions a player answered matches what actually happened. Two average questions are added so that a few results cannot send it to 0 or 10. */
 /** How much a toss-up answer says about a player, by when they buzzed: a right answer early in the question counts as beating a harder question, a late one as beating an easier one; an early wrong buzz is a worse miss than a late one. Bonuses have no buzz. */
-const speedD = (d: number, ok: boolean, intr?: boolean, early?: number, wf?: number): number => {
-  if (typeof early !== 'number') return d
-  const pos = intr ? Math.min(1, Math.max(0, early)) : 1 + Math.min(1, Math.max(0, wf ?? 0)),
-    lead = 1 - pos // +1 = buzzed on the first word, 0 = right at the end of the reading, -1 = at the end of the buzz window
-  return Math.min(10, Math.max(0, d + (ok ? 1.2 : -0.8) * lead))
-}
-const perfRating = (rs: { d: number; s: number; w?: number }[]): number | null => {
-  if (!rs.length) return null
-  const all: { d: number; s: number; w?: number }[] = [...rs, { d: 5, s: 0.5 }, { d: 5, s: 0.5 }],
-    tot = all.reduce((a, x) => a + x.s * (x.w ?? 1), 0)
-  let lo = 0,
-    hi = 10
-  for (let i = 0; i < 30; i++) {
-    const mid = (lo + hi) / 2
-    if (all.reduce((a, x) => a + expected(mid, x.d) * (x.w ?? 1), 0) < tot) lo = mid
-    else hi = mid
-  }
-  return +((lo + hi) / 2).toFixed(3)
-}
 /** What a team's silence says, used only for a subject it has not answered in: a dead toss-up counts as a partial miss (heard in full, nobody got it);
  *  one the other team took counts as a smaller miss, and less the earlier they buzzed, since this team got less of a chance. */
 const silent = (log: any[], team: string, sub: string) => {
@@ -2790,14 +2767,34 @@ const combine = (l: { v: number | null; n: number }[]): number | null => {
   return w > 0 ? +Math.cbrt(a / w).toFixed(3) : null
 }
 /** A team's rating in a subject: from its answers, or (marked estimated) from the questions it let go. */
-const teamRating = (answers: { d: number; s: number }[], log: any[], team: string, sub: string) => {
-  if (answers.length) return { v: perfRating(answers), n: answers.length, est: false }
+const teamRating = (answers: PAns[], log: any[], team: string, sub: string) => {
+  if (answers.length) return { v: perfRating(answers), n: answers.reduce((a, x) => a + (x.w ?? 1), 0), est: false }
   const q = silent(log, team, sub)
   return { v: perfRating(q), n: q.reduce((a, x) => a + x.w, 0), est: true }
 }
 /** Each player's performance rating in this match so far, overall and by subject, from the answers they gave (toss-ups and bonuses) against the difficulty of each question. */
-export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<string, string>; me: string }) {
-  type R = { sub: string; d: number; s: number }
+type PerfProps = { S: any; log: any[]; NM: Record<string, string>; me: string }
+/** The whole Performance tab on one page: the two graphs across the top, then the ratings, with a small subject chart
+ *  and lineup beside them. */
+function PerfPage(p: PerfProps) {
+  return (
+    <div className="pv">
+      <GraphPanel S={p.S} log={p.log} NM={p.NM} noScore />
+      <div className="pv-low">
+        <PerfTable {...p} part="table" />
+        <div className="pv-side">
+          <div className="card gcard pv-sub">
+            <b>Performance by subject</b>
+            <PerfHex S={p.S} log={p.log} NM={p.NM} />
+          </div>
+          <PerfTable {...p} part="lineup" />
+        </div>
+      </div>
+    </div>
+  )
+}
+export function PerfTable({ S, log, NM, me, part }: PerfProps & { part?: 'table' | 'lineup' }) {
+  type R = PAns & { sub: string }
   const by = new Map<string, { name: string; team: string; seat?: string; rs: R[] }>()
   for (const e of log) {
     if (!(e.dr || e.ai) || typeof e.d !== 'number') continue // questions without a difficulty can't be rated
@@ -2807,10 +2804,15 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
       o.name = x.name
       o.team = x.team
       o.seat = x.seat || o.seat
+      if (x.kind === 'bn') {
+        by.set(x.pid, o)
+        continue // a bonus is shared out below
+      }
       o.rs.push({
         sub: e.sub,
-        d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf),
+        d: answerD(e.d, !!x.ok, x.intr, x.early, x.wf),
         s: x.ok ? 1 : 0,
+        mc: !!e.choices,
       })
       by.set(x.pid, o)
     }
@@ -2821,13 +2823,35 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
       if (o) o.seat = p.seat
       else if (!p.bench) by.set(p.id, { name: p.name, team: p.seat[0], seat: p.seat, rs: [] })
     }
+  // a bonus is a team answer: everyone on the floor for that question shares it, as their ratings do
+  for (const e of log) {
+    if (!(e.dr || e.ai) || typeof e.d !== 'number') continue
+    for (const x of e.ev) {
+      if (x.kind !== 'bn' || x.ch === 'voided') continue
+      const floor = ((e.in as string[]) || []).filter(id => by.get(id)?.team === x.team),
+        who = floor.length ? floor : [x.pid]
+      for (const id of who)
+        by.get(id)?.rs.push({
+          sub: e.sub,
+          d: typeof e.bd === 'number' ? e.bd : e.d,
+          s: x.ok ? 1 : 0,
+          w: 0.6 / who.length,
+          mc: !!e.bc,
+        })
+    }
+  }
   const subs = ALL_SUBJECTS.map(x => x[0] as string)
   /** A player's rating in each subject: from their answers, or (marked estimated) from the questions they sat out. */
   const perSub = (rs: R[], id: string, team: string) =>
     subs.map(x => {
       const l = rs.filter(r => r.sub === x),
         q = l.length ? [] : idle(log, id, team, x)
-      return { x, v: perfRating(l.length ? l : q), n: l.length || q.reduce((a, y) => a + y.w, 0), est: !l.length }
+      return {
+        x,
+        v: perfRating(l.length ? l : q),
+        n: (l.length ? l : q).reduce((a, y) => a + (y.w ?? 1), 0),
+        est: !l.length,
+      }
     })
   const playerCells = (rs: R[], id: string, team: string) => {
     const l = perSub(rs, id, team),
@@ -2841,7 +2865,9 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
           <td
             key={t.x}
             className={t.est ? 'est' : ''}
-            title={t.v == null ? 'no questions yet' : t.est ? 'never buzzed in this subject' : `${t.n} answered`}
+            title={
+              t.v == null ? 'no questions yet' : t.est ? 'never buzzed in this subject' : `${+t.n.toFixed(1)} answers`
+            }
           >
             {t.v == null ? '—' : t.v.toFixed(t.est ? 1 : 2)}
           </td>
@@ -2869,7 +2895,7 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
           <td
             key={t.x}
             className={t.est ? 'est' : ''}
-            title={t.v == null ? 'no questions yet' : t.est ? '' : `${t.n} answered`}
+            title={t.v == null ? 'no questions yet' : t.est ? '' : `${+t.n.toFixed(1)} answers`}
           >
             {t.v == null ? '—' : t.v.toFixed(t.est ? 1 : 2)}
           </td>
@@ -2877,128 +2903,169 @@ export function PerfTable({ S, log, NM, me }: { S: any; log: any[]; NM: Record<s
       </>
     )
   }
-  /** Who should be on the floor and who takes each subject: saved ratings moved by every answer so far, so it updates at once. */
+  /** Who should be on the floor and who takes each subject, going by performance in this match. Where someone has not
+   *  answered in a subject only their overall rating, which everyone can see, stands in: nobody's subject ratings are used. */
+  const answered = (id: string, sub: string) => (by.get(id)?.rs || []).filter(r => r.sub === sub)
   const lineup = (T: string) => {
     const team: any[] = (S.players || []).filter((p: any) => p.seat?.[0] === T)
     if (team.length < 2) return null
     const floor = team.filter(p => !p.bench).length
     return bestLineup(
-      team.map(p => ({ id: p.id, name: p.name, sr: p.sr, base: p.elo })),
+      team.map(p => ({ id: p.id, name: p.name, base: p.elo })),
       log,
-      Math.min(4, floor)
+      Math.min(4, floor),
+      (p, sub) => perfRating(answered(p.id, sub), p.base ?? 5, 0.5) ?? p.base ?? 5
     )
   }
-  if (!by.size) return <div className="card mu">Performance ratings appear after the first answers.</div>
+  if (!by.size)
+    return part === 'lineup' ? null : <div className="card mu">Performance ratings appear after the first answers.</div>
+  const note = (text: ReactNode) => (
+    <details className="pv-how">
+      <summary>How these numbers work</summary>
+      <p>{text}</p>
+    </details>
+  )
   return (
     <div className="card sbt2 perf">
-      <table>
-        <thead>
-          <tr>
-            <th>Performance</th>
-            <th title="Overall">All</th>
-            {subs.map(x => (
-              <th key={x} title={subName(x as any)}>
-                {ab[x].slice(0, 3)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {(['A', 'B'] as const).map(T => {
-          const rows = [...by.entries()]
-              .filter(([, v]) => v.team === T)
-              .sort((a, b) => seatNo(a[1].seat) - seatNo(b[1].seat)),
-            all = rows.flatMap(([, v]) => v.rs)
-          return (
-            <tbody key={T} className={'t' + T}>
-              <tr className="th">
-                <td>
-                  <b>{NM[T]}</b>
-                </td>
-                {teamCells(all, T)}
-              </tr>
-              {rows.map(([id, v]) => (
-                <tr key={id} className={id === me ? 'me' : ''}>
-                  <td>
-                    {v.name}
-                    {id === me ? <span className="mu"> (you)</span> : ''}
-                  </td>
-                  {playerCells(v.rs, id, T)}
-                </tr>
-              ))}
-            </tbody>
-          )
-        })}
-      </table>
-      <div className="mu" style={{ padding: '6px 10px', fontSize: 12.5 }}>
-        0–10 scale, this match only: answers compared with the difficulty of the questions. Subjects are shown to the
-        hundredth and estimates to the tenth; everything is calculated to at least the thousandth. All combines the
-        subjects the same way as your overall rating. A faded number is a subject that player or team never buzzed in:
-        it is scored from the questions they let go, and counts toward All.
-      </div>
-      <div className="lu">
-        {(['A', 'B'] as const).map(T => {
-          const l = lineup(T)
-          if (!l) return null
-          const benched = new Set((S.players || []).filter((p: any) => p.bench).map((p: any) => p.id))
-          // a change is suggested only when the floor can actually differ from the best four
-          const inn = l.four.filter(p => benched.has(p.id)),
-            out = l.sits.filter(p => !benched.has(p.id))
-          return (
-            <section key={T} className={'lu-team t' + T}>
-              <h4>{NM[T]}: best lineup</h4>
-              {S.phase !== 'over' && inn.length > 0 && out.length > 0 && (
-                <div className="lu-swap">
-                  Suggested sub: <b>{inn[0].name}</b> in for <b>{out[0].name}</b>
-                </div>
-              )}
-              <ul>
-                {l.four.map(p => {
-                  const mine = l.owners.filter(o => o.id === p.id)
-                  return (
-                    <li key={p.id}>
-                      <span className="lu-name">{p.name}</span>
-                      <span className="lu-subs">
-                        {mine.map(o => (
-                          <span
-                            key={o.sub}
-                            className="lu-chip"
-                            title={`${subName(o.sub as any)}: ${o.v.toFixed(2)} of 10`}
-                          >
-                            {subName(o.sub as any)} <b>{o.v.toFixed(1)}</b>
-                          </span>
-                        ))}
-                        {!mine.length && <span className="mu">Backup</span>}
-                      </span>
-                    </li>
-                  )
-                })}
-                {l.sits.map(p => (
-                  <li key={p.id} className="lu-sit">
-                    <span className="lu-name">{p.name}</span>
-                    <span className="mu">Sits</span>
-                  </li>
+      {part !== 'lineup' && (
+        <div className="pv-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Performance</th>
+                <th title="Overall">All</th>
+                {subs.map(x => (
+                  <th key={x} title={subName(x as any)}>
+                    {ab[x].slice(0, 3)}
+                  </th>
                 ))}
-              </ul>
-            </section>
-          )
-        })}
-      </div>
-      <div className="mu lu-note">
-        Each subject goes to the player strongest in it right now (out of 10), counting every answer in this match.
-      </div>
+              </tr>
+            </thead>
+            {(['A', 'B'] as const).map(T => {
+              const rows = [...by.entries()]
+                  .filter(([, v]) => v.team === T)
+                  .sort((a, b) => seatNo(a[1].seat) - seatNo(b[1].seat)),
+                all = rows.flatMap(([, v]) => v.rs)
+              return (
+                <tbody key={T} className={'t' + T}>
+                  <tr className="th">
+                    <td>
+                      <b>{NM[T]}</b>
+                    </td>
+                    {teamCells(all, T)}
+                  </tr>
+                  {rows.map(([id, v]) => (
+                    <tr key={id} className={id === me ? 'me' : ''}>
+                      <td>
+                        {v.name}
+                        {id === me ? <span className="mu"> (you)</span> : ''}
+                      </td>
+                      {playerCells(v.rs, id, T)}
+                    </tr>
+                  ))}
+                </tbody>
+              )
+            })}
+          </table>
+        </div>
+      )}
+      {part !== 'lineup' &&
+        note(
+          <>
+            0–10, the same scale as your rating, from this match only: answers are judged as your rating judges them
+            (difficulty, guessing on multiple choice, speed, and bonuses shared by everyone on the floor). All combines
+            the subjects the same way as your overall rating. A faded number is a subject that player or team never
+            buzzed in: it is scored from the questions they let go, and counts toward All.
+          </>
+        )}
+      {part !== 'table' && (
+        <div className="lu">
+          {(['A', 'B'] as const).map(T => {
+            const l = lineup(T)
+            if (!l) return null
+            const benched = new Set((S.players || []).filter((p: any) => p.bench).map((p: any) => p.id))
+            // a change is suggested only when the floor can actually differ from the best four
+            const inn = l.four.filter(p => benched.has(p.id)),
+              out = l.sits.filter(p => !benched.has(p.id))
+            // a subject has an owner only once somebody on the team has answered in it
+            const known = (sub: string) => [...l.four, ...l.sits].some(p => answered(p.id, sub).length > 0),
+              open = l.owners.filter(o => !known(o.sub))
+            return (
+              <section key={T} className={'lu-team t' + T}>
+                <h4>{NM[T]}: best lineup</h4>
+                {S.phase !== 'over' && inn.length > 0 && out.length > 0 && (
+                  <div className="lu-swap">
+                    Suggested sub: <b>{inn[0].name}</b> in for <b>{out[0].name}</b>
+                  </div>
+                )}
+                <ul>
+                  {l.four.map(p => {
+                    const mine = l.owners.filter(o => o.id === p.id && known(o.sub))
+                    return (
+                      <li key={p.id}>
+                        <span className="lu-name">{p.name}</span>
+                        <span className="lu-subs">
+                          {mine.map(o => {
+                            const seen = answered(p.id, o.sub).length > 0
+                            return (
+                              <span
+                                key={o.sub}
+                                className="lu-chip"
+                                title={
+                                  seen
+                                    ? `${subName(o.sub as any)}: performing at ${o.v.toFixed(2)} of 10 in this match`
+                                    : `${subName(o.sub as any)}: no answers yet, going by overall rating`
+                                }
+                              >
+                                {subName(o.sub as any)}
+                                {seen && <b> {o.v.toFixed(1)}</b>}
+                              </span>
+                            )
+                          })}
+                          {!mine.length && (
+                            <span className="mu">{open.length === l.owners.length ? '—' : 'Backup'}</span>
+                          )}
+                        </span>
+                      </li>
+                    )
+                  })}
+                  {l.sits.map(p => (
+                    <li key={p.id} className="lu-sit">
+                      <span className="lu-name">{p.name}</span>
+                      <span className="mu">Sits</span>
+                    </li>
+                  ))}
+                </ul>
+                {open.length > 0 && (
+                  <div className="mu lu-open">No answers yet: {open.map(o => subName(o.sub as any)).join(', ')}.</div>
+                )}
+              </section>
+            )
+          })}
+        </div>
+      )}
+      {part !== 'table' &&
+        note(
+          <>
+            Goes by performance in this match (the figure shown, out of 10). A subject with no figure has no answers
+            yet, so overall rating decides.
+          </>
+        )}
     </div>
   )
 }
 /** Each team's performance rating per subject in this match so far, as a hexagon. */
 export function PerfHex({ S, log, NM }: { S: any; log: any[]; NM: Record<string, string> }) {
-  const rs: Record<string, Record<string, { d: number; s: number }[]>> = { A: {}, B: {} }
+  const rs: Record<string, Record<string, PAns[]>> = { A: {}, B: {} }
   for (const e of log) {
     if (!(e.dr || e.ai) || typeof e.d !== 'number') continue
     for (const x of e.ev) {
       if (!x.pid || x.ch === 'voided' || (x.team !== 'A' && x.team !== 'B')) continue
       ;(rs[x.team][e.sub] ||= []).push({
-        d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : speedD(e.d, !!x.ok, x.intr, x.early, x.wf),
+        d: x.kind === 'bn' ? (typeof e.bd === 'number' ? e.bd : e.d) : answerD(e.d, !!x.ok, x.intr, x.early, x.wf),
         s: x.ok ? 1 : 0,
+        w: x.kind === 'bn' ? 0.6 : 1,
+        mc: !!(x.kind === 'bn' ? e.bc : e.choices),
       })
     }
   }

@@ -397,3 +397,16 @@ form.tm-card label {
 .row.tm-chips > * {
   flex: 0 0 auto;
 }
+.row.tm-bot {
+  border-top: 1px solid var(--bd);
+  padding-top: 8px;
+}
+.row.tm-bot > .tm-botname {
+  flex: 1 0 100%;
+}
+.row.tm-bot > select {
+  flex: 1 1 130px;
+}
+.row.tm-bot > button {
+  flex: 0 0 auto;
+}

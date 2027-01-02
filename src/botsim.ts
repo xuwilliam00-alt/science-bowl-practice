@@ -66,6 +66,25 @@ export function earliestIndex(
   return { at: Math.min(at, nq), needsChoices: false }
 }
 
+/**
+ * On multiple choice nobody sensibly buzzes in the stem: the choices are whole phrases and what they say, or what order
+ * they come in, can't be guessed. The floor is the first choice almost read (all of it, when it is only a few words).
+ * Returns 0 for a question without choices.
+ */
+export function choiceFloor(q: { choices?: unknown }, words: string[], nq: number): number {
+  if (!q.choices) return 0
+  const marks: number[] = []
+  words.forEach((w, i) => {
+    if (i >= nq && /^[WXYZ]\)$/.test(w)) marks.push(i)
+  })
+  if (marks.length < 2) return 0
+  const long = marks[1] - marks[0] - 1
+  return long >= 4 ? marks[1] - 1 : marks[1]
+}
+/** How willing a bot is to jump in, going by how its rating compares with the question: a question well below it is
+ *  fair game, one around its level gets about half the nerve, and one above it very little. */
+export const nerveFor = (gap: number) => Math.max(0.15, Math.min(1.15, 0.5 + 0.32 * gap))
+
 export interface BotPlan {
   mode: 'know' | 'gamble' | 'none'
   at: number
@@ -155,7 +174,9 @@ export function planBot(
     aggressive = style === 'aggressive',
     patient = style === 'patient',
     urge = urgency(ctx),
-    end = needsChoices ? total : nq
+    end = needsChoices ? total : nq,
+    floor = choiceFloor(q, words, nq),
+    bold = nerveFor(gap)
   const knows = (ctx.roll ?? Math.random()) < acc
   const calc =
     /^(math|physics|chemistry)$/.test(q.sub || '') &&
@@ -163,20 +184,25 @@ export function planBot(
     /\b(?:what is|find|calculate|compute|solve|evaluate|determine|how (?:many|much|far|long|fast))\b/i.test(
       words.slice(0, nq).join(' ')
     )
-  /** A word well before the question can be answered. */
-  const jumpAt = (from: number, to: number) => Math.max(3, Math.round(earliest * (from + (to - from) * Math.random())))
+  /** A word before the question can fairly be answered; on multiple choice, never before the floor. */
+  const jumpAt = (from: number, to: number) => {
+    const r = from + (to - from) * Math.random()
+    if (!floor) return Math.max(3, Math.round(earliest * r))
+    // between the floor and the point where the answer's own choice has been heard
+    return Math.round(floor + Math.max(0, earliest - floor) * Math.max(0, (r - 0.35) * 1.4))
+  }
 
   if (!knows) {
     const none: BotPlan = { mode: 'none', at: Infinity, winT: Infinity, correct: false, earliest }
     const nerve = 1.3 - (0.6 * elo) / 10, // weaker players misjudge what they know more often
       share = 2 / ((ctx.mates ?? 1) + 1)
     // an aggressive bot's nerve isn't shared out: the room already lets only one bot a side jump in early
-    const risk = (aggressive ? 0.6 : (patient ? 0.07 : 0.3) * nerve * share) + 0.25 * urge * share
+    const risk = (aggressive ? 0.6 : (patient ? 0.07 : 0.3) * nerve * share) * bold + 0.25 * urge * share
     if (Math.random() < risk) {
       const early = Math.random() < (aggressive ? 0.85 : patient ? 0.15 : 0.4)
       const at = early
         ? jumpAt(0.35, 0.85)
-        : Math.max(earliest, Math.round(earliest + (end - earliest) * (0.05 + 0.5 * Math.random())))
+        : Math.max(earliest, floor, Math.round(earliest + (end - earliest) * (0.05 + 0.5 * Math.random())))
       if (at < end)
         return { mode: 'gamble', at, winT: Infinity, correct: Math.random() < (q.choices ? 0.2 : 0.08), earliest }
     }
@@ -187,7 +213,7 @@ export function planBot(
   }
   // How far past the earliest point this bot needs to hear: 0 = right there, 1 or more = the whole question.
   let need = 0.8 - 0.1 * gap + (Math.random() - 0.5) * 0.8
-  need += patient ? 0.08 : aggressive ? -0.2 : 0
+  need += patient ? 0.08 : aggressive ? -0.2 * Math.min(1, bold) : 0
   need -= 0.3 * urge
   if (calc) need += 0.35 * (1 - adv) // still working it out while the question is read
   need = Math.max(0, need)
@@ -198,9 +224,11 @@ export function planBot(
   const calm: BotPlan =
     need >= 1 || solid >= end
       ? { mode: 'know', at: Infinity, winT: Math.min(4.6, think), correct: Math.random() >= slip, earliest }
-      : { mode: 'know', at: Math.max(solid, earliest), winT: Infinity, correct: Math.random() >= slip, earliest }
-  const jump = (aggressive ? 0.85 : patient ? 0.04 : 0.22) + 0.3 * Math.max(0, urge)
-  if (Math.random() < jump) {
+      : { mode: 'know', at: Math.max(solid, earliest, floor), winT: Infinity, correct: Math.random() >= slip, earliest }
+  const jump = (aggressive ? 0.85 : patient ? 0.04 : 0.22) * bold + 0.3 * Math.max(0, urge)
+  // when the answer is a later choice, even a bold player mostly waits to hear it
+  const blind = floor && earliest > floor + 3 ? 0.55 : 1
+  if (Math.random() < jump * blind) {
     const at = aggressive ? jumpAt(0.35, 0.85) : jumpAt(0.7, 0.98),
       heard = Math.min(1, at / Math.max(1, calm.at === Infinity ? end : calm.at))
     if (at < calm.at && at < end)
@@ -208,7 +236,12 @@ export function planBot(
         mode: 'know',
         at,
         winT: Infinity,
-        correct: Math.random() < Math.min(0.92, Math.max(0.1, Math.pow(heard, 1.2) + 0.08 * gap)),
+        // on multiple choice, a buzz before the right choice has been read has little to go on
+        correct:
+          Math.random() <
+          (floor && at < earliest
+            ? Math.min(0.65, Math.max(0.1, 0.3 + 0.06 * gap))
+            : Math.min(0.92, Math.max(0.1, Math.pow(heard, 1.2) + 0.08 * gap))),
         earliest,
         calm,
       }

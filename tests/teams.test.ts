@@ -352,7 +352,13 @@ async function main() {
     check('uninvited people cannot accept', await refused(t2('invite/accept', { squad: sid }, 'ben')))
     await t2('invite/accept', { squad: sid }, 'ann')
     check('only the captain invites', await refused(t2('invite', { user: 'ben' }, 'ann')))
-    await t2('bot/add', { name: 'Volt', level: 6, main: ['math'] }, 'cap')
+    await t2('bot/add', { name: 'Volt', level: 6, main: ['math', 'energy', 'biology'], style: 'aggressive' }, 'cap')
+    let volt0 = (await t2('get', {}, 'cap')).team.bots[0]
+    check('a bot’s subject ratings are not sent', !('r' in volt0) && !('h' in volt0), volt0)
+    check('two mains and a style', volt0.main.join() === 'math,energy' && volt0.style === 'aggressive', volt0)
+    volt0 = (await t2('bot/edit', { id: volt0.id, style: 'patient', main: ['physics'] }, 'cap')).team.bots[0]
+    check('the captain can change them', volt0.style === 'patient' && volt0.main.join() === 'physics', volt0)
+    check('only the captain can', await refused(t2('bot/edit', { id: volt0.id, style: 'balanced' }, 'ann')))
     let v = (
       await t2('import', { rows: [{ csv: 'Ben', to: '', stats: { physics: { ok: 8, wrong: 2, neg: 0 } } }] }, 'cap')
     ).team
@@ -398,7 +404,9 @@ async function main() {
     check('outsiders cannot substitute', annP.bench === true)
 
     // a bot answers: its saved rating moves
-    const was = (await t2('get', {}, 'cap')).team.bots[0]
+    // subject ratings are only readable by the team room
+    const stored = async () => (await call('internal/team-bots', { user: 'cap' }, '')).bots[0]
+    const was = await stored()
     room.sat = { [volt.id]: 'A' }
     room.satTid = { [volt.id]: volt.bot.tid }
     room.qlog = [
@@ -406,7 +414,7 @@ async function main() {
     ]
     room.recordBots()
     await wait()
-    const now = (await t2('get', {}, 'cap')).team.bots[0]
+    const now = await stored()
     check('the team bot learns', now.r.physics > was.r.physics && now.n.physics === 1, [was.r, now.r])
 
     room.phase = 'over'

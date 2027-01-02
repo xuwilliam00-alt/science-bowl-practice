@@ -89,6 +89,20 @@ Moderator tools > Players > **Guest codes**. A moderator types the code they wan
 
 Newest first.
 
+### v10.6
+
+**Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.**
+
+- Performance ratings now judge answers the way your rating does: guessing on multiple choice, speed, and bonuses shared across the floor, with far less pull towards 5.
+- The in-game lineup suggestion goes by performance in the match. Bots’ subject ratings are no longer sent to players.
+- A team bot has a play style and up to two mains, which the captain can change later.
+- Its rating now moves after every question, including in games that are not finished, and follows challenge rulings.
+- Momentum, win probability, subject graphs and performance figures update as soon as a buzz is ruled on, not when the question ends.
+- The Performance tab keeps graphs, ratings and lineup on one page, in larger type.
+- Bots only gloat about the score when their team is ahead.
+- On multiple choice, no bot buzzes before the first choice is nearly read. Bots are bold on questions below their rating and careful at or above it.
+- The press conference colours each name and brings lines in one at a time.
+
 ### v10.5
 
 **Redeploy the Worker (`cd worker && npx wrangler deploy`) as well as the site.**

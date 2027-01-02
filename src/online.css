@@ -985,6 +985,21 @@ td.mom.down {
 .press-log p.press-q {
   font-style: italic;
 }
+.press-tA {
+  color: var(--ta);
+}
+.press-tB {
+  color: var(--tb);
+}
+.press-r0 {
+  color: #9b59d0;
+}
+.press-r1 {
+  color: #c26a12;
+}
+.press-r2 {
+  color: #14917f;
+}
 .press form input {
   flex: 1;
 }
@@ -1179,4 +1194,10 @@ td.mom.down {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.lu-open {
+  padding-top: 6px;
+  border-top: 1px solid var(--bd);
+  font-size: 12.5px;
 }

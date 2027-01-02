@@ -41,20 +41,21 @@ export function form(p: LPlayer, sub: string, log: LLog[]): number {
 }
 /** A group's strength: in each subject mostly its best player, helped by the second, with a little for depth (so that
  *  between two groups with the same stars, the one with the stronger others wins). */
-export function groupStrength(four: LPlayer[], log: LLog[]): number {
+export type Value = (p: LPlayer, sub: string, log: LLog[]) => number
+export function groupStrength(four: LPlayer[], log: LLog[], of: Value = form): number {
   return LSUBS.reduce((total, sub) => {
-    const v = four.map(p => form(p, sub, log)).sort((a, b) => b - a)
+    const v = four.map(p => of(p, sub, log)).sort((a, b) => b - a)
     const depth = v.reduce((a, x) => a + x, 0) / (v.length || 1)
     return total + 0.72 * (v[0] ?? 0) + 0.23 * (v[1] ?? v[0] ?? 0) + 0.05 * depth
   }, 0)
 }
 /** The best `n` to have on the floor and who takes each subject among them. */
-export function bestLineup(players: LPlayer[], log: LLog[], n = 4) {
+export function bestLineup(players: LPlayer[], log: LLog[], n = 4, of: Value = form) {
   let four = players.slice(0, n),
     top = -1
   const pick = (from: number, chosen: LPlayer[]) => {
     if (chosen.length === Math.min(n, players.length)) {
-      const s = groupStrength(chosen, log)
+      const s = groupStrength(chosen, log, of)
       if (s > top) ((top = s), (four = chosen))
       return
     }
@@ -62,7 +63,7 @@ export function bestLineup(players: LPlayer[], log: LLog[], n = 4) {
   }
   pick(0, [])
   const owners = LSUBS.map(sub => {
-    const best = four.map(p => ({ p, v: form(p, sub, log) })).sort((a, b) => b.v - a.v)[0]
+    const best = four.map(p => ({ p, v: of(p, sub, log) })).sort((a, b) => b.v - a.v)[0]
     return { sub, id: best?.p.id, name: best?.p.name, v: best?.v ?? 0 }
   })
   return { four, owners, sits: players.filter(p => !four.includes(p)) }

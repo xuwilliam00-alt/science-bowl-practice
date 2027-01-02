@@ -1,9 +1,12 @@
+import { perfRating } from '../src/perf'
+import { expected } from '../worker/rating'
 import { matchAwards } from '../src/awards'
 import { bestLineup } from '../src/lineup'
 import { proj } from '../src/pace'
 import { botKnows, planBot, sharedRolls } from '../src/botsim'
+import { readText } from '../src/read'
 import { pressFallback, pressParse, type PressFacts } from '../src/press'
-import { botAnswer, cleanStats, newBot, tallyRating, totals } from '../src/teambots'
+import { botAnswer, botForget, cleanStats, newBot, tallyRating, totals } from '../src/teambots'
 import { appPrompt } from '../worker/prompts'
 import { pressPrompt } from '../src/press'
 
@@ -85,7 +88,37 @@ check('a point above the question is far from certain', six.right > 0.45 && six.
 check('and rarely at the first chance', six.instant < 0.3, six)
 const wild = run(5, 'aggressive'),
   calm = run(5, 'patient')
-check('aggressive bots neg often', wild.neg > 0.45, wild)
+check('aggressive bots neg often', wild.neg > 0.2, wild)
+// aggression depends on how the question compares with the bot: bold below its rating, careful at or above it
+const early = (d: number) => {
+  let n = 0
+  for (let i = 0; i < 4000; i++) {
+    const p = planBot({ ...question, d } as any, 5, botKnows(5, d), words, 30, { style: 'aggressive' })
+    if (p.at < p.earliest) n++
+  }
+  return n / 4000
+}
+const under = early(2),
+  level = early(5),
+  over = early(8)
+check('bolder on questions under their rating', under > level + 0.15 && level > over, { under, level, over })
+// multiple choice with sentence-long choices: nobody buzzes before the first choice is nearly read
+const choices = {
+    W: 'it speeds up only the forward reaction',
+    X: 'it lowers the activation energy both ways',
+    Y: 'it shifts the equilibrium to the products',
+    Z: 'it raises the equilibrium constant overall',
+  },
+  mcTu = 'Which of the following best describes what a catalyst does?'
+const rx = readText(mcTu, choices),
+  second = rx.words.indexOf('X)')
+let soonest = Infinity
+for (let i = 0; i < 6000; i++) {
+  const ans = 'WXYZ'[i % 4],
+    p = planBot({ tu: mcTu, d: 2, dr: true, ans, choices } as any, 9, 0.95, rx.words, rx.nq, { style: 'aggressive' })
+  soonest = Math.min(soonest, p.at)
+}
+check('no multiple-choice buzz before the first choice is nearly done', soonest >= second - 1, { soonest, second })
 check('patient bots hardly ever', calm.neg < 0.1, calm)
 const tied = Array.from({ length: 4000 }, () => sharedRolls(5).some(x => x < 0.5)).filter(Boolean).length / 4000
 check('five level bots are not five independent chances', tied > 0.6 && tied < 0.85, tied)
@@ -111,6 +144,44 @@ const subbed = async (negs: number) => {
   console.log(failed ? `v104: ${failed} failed` : 'v104: all passed')
   if (failed) process.exit(1)
 })()
+
+// a ruling can take an answer back, and recording a game twice counts it once
+{
+  const b = newBot('x', 'Volt', 5, ['math'], 'patient'),
+    a = { sub: 'math', d: 6, ok: true, key: 'g-1-tu' }
+  botAnswer(b, a)
+  const once = b.r.math
+  botForget(b, new Set([a.key]))
+  check('taken back', b.r.math === 6 && b.n.math === 0, [b.r.math, b.n])
+  botAnswer(b, a)
+  botForget(b, new Set([a.key]))
+  botAnswer(b, a)
+  check('recorded once', Math.abs(b.r.math - once) < 0.002 && b.n.math === 1, [b.r.math, once, b.n])
+  check('style is kept', b.style === 'patient')
+}
+
+// performance: answers from a player of a known rating should read back as about that rating
+{
+  let seed = 7
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (const r of [3, 5, 8]) {
+    let total = 0
+    for (let g = 0; g < 200; g++)
+      total += perfRating(
+        Array.from({ length: 12 }, () => {
+          const d = 2 + rnd() * 6,
+            mc = rnd() < 0.5,
+            e = expected(r, d)
+          return { d, mc, s: rnd() < (mc ? 0.25 + 0.75 * e : e) ? 1 : 0 }
+        })
+      )!
+    check('performance reads back a rating of ' + r, Math.abs(total / 200 - r) < 0.6, total / 200)
+  }
+  check(
+    'a lucky guess counts less than knowing',
+    perfRating([{ d: 7, s: 1, mc: true }])! < perfRating([{ d: 7, s: 1 }])!
+  )
+}
 
 // titles: the star is never also the neg monster, and minor things earn nothing
 {

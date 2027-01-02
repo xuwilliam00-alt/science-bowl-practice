@@ -40,7 +40,11 @@ export function useSeries(S: any, log: any[]) {
       A = e.score?.A || 0,
       B = e.score?.B || 0
     const bonus = !!e.bn && !!e.won && (e.ev.some((x: any) => x.kind === 'bn') || e.bto)
-    if (bonus) {
+    if (e.live && !bonus) {
+      // still in progress: the score has moved, and a toss-up that is still open isn't counted as played
+      const n = e.open ? i : i + 1
+      pts.push({ t, qn: e.qn, sub: e.sub, a: A, b: B, nt: n, nb: i, end, part: e.won ? 'tu' : 'q', live: true })
+    } else if (bonus) {
       // the toss-up and the bonus each get their own point (the score before the bonus is the end score without the bonus points)
       pts.push({
         t: prev.t + 0.55 * (t - prev.t),
@@ -90,7 +94,8 @@ export function useSeries(S: any, log: any[]) {
     rB = rate('B')
   // packets in order: the odds look at what the queue still holds, and are redrawn when packets are added to it
   const pk: { left: number; d: number; bq: number } | null = S.pk || null,
-    unlogged = ['read', 'win', 'ans'].includes(S.st) && !log.some(e => e.qn === S.qn) ? 1 : 0
+    unlogged = ['read', 'win', 'ans'].includes(S.st) && !log.some(e => e.qn === S.qn && !e.open) ? 1 : 0,
+    played = log.filter(e => !e.open).length
   const dm = pk?.d || ((S.rules?.dMin ?? 1) + (S.rules?.dMax ?? 10)) / 2,
     wpm = S.cfg?.wpm || 160,
     tm = S.timing || { gap: 10, bgap: 5, bonus: 20, win: 5 }
@@ -143,7 +148,7 @@ export function useSeries(S: any, log: any[]) {
       spqPrior,
       pending,
       // at an earlier point, the questions played since then were still to come too
-      left: pk ? pk.left + Math.max(0, log.length - p.nt + unlogged - (pending?.kind === 'tu' ? 1 : 0)) : undefined,
+      left: pk ? pk.left + Math.max(0, played - p.nt + unlogged - (pending?.kind === 'tu' ? 1 : 0)) : undefined,
       bonusShare: pk?.bq,
       over: over && k === pts.length - 1,
     }).p

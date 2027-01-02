@@ -34,7 +34,19 @@ import {
   type Timing,
 } from '../src/rules'
 type T = 'A' | 'B'
-import { aiLine, CHAT, claimsNeg, cleanLine, HEARD, LINES, say1, threadLength, type Kind } from './banter'
+import {
+  aiLine,
+  CHAT,
+  claimsNeg,
+  cleanLine,
+  fitsScore,
+  HEARD,
+  LINES,
+  say1,
+  threadLength,
+  type Kind,
+  type Standing,
+} from './banter'
 import { teamRating } from '../src/winprob'
 import { groupStrength, type LPlayer } from '../src/lineup'
 import { playerRuns } from '../src/pace'
@@ -580,6 +592,7 @@ export class Room {
     const x = [...this.pl.values()].find(x => x.seat === seat)
     if (!x?.bot) return
     x.bot.tid = { squad, id: b.id }
+    x.bot.style = b.style
     x.bot.sr = { ...x.bot.sr, ...b.r }
     x.elo = b.level
   }
@@ -595,6 +608,7 @@ export class Room {
       players: Object.entries(this.sat).map(([id, t]) => ({
         name: this.satName[id] || this.name(id),
         team: this.tn(t),
+        side: t,
         bot: id.startsWith('bot'),
         pts: this.ps[id]?.pts || 0,
         negs: this.ps[id]?.neg || 0,
@@ -738,6 +752,8 @@ export class Room {
   satName: Record<string, string> = {}
   teamR: [number, number] = [5, 5]
   satTid: Record<string, { squad: number; id: string }> = {}
+  /** Names this game's answers, so a bot's record of them can be replaced after a ruling. */
+  botGame = ''
   /** A teammate holding the fifth seat of a team match: they can join, but the game doesn't wait for them. */
   alt = ''
   subbed: Partial<Record<T, boolean>> = {}
@@ -748,15 +764,17 @@ export class Room {
   waitSaid = false
   /** Sends what each saved-team bot answered, so its ratings move. A bonus is a team answer: shared by everyone on the floor. */
   recordBots() {
-    if (!Object.keys(this.satTid).length) return
-    const answers: any[] = []
+    if (!Object.keys(this.satTid).length || !this.env.ACCOUNTS || this.scrim?.test) return
+    const answers: any[] = [],
+      keys: string[] = []
     for (const e of this.qlog) {
-      if (e.void || !e.q) continue
+      if (!e.q) continue
       for (const x of e.ev) {
-        if (x.ch === 'voided') continue
         const bn = x.kind === 'bn',
+          key = `${this.botGame}-${e.qn}-${x.kind}`,
           d = bn ? (e.q.bd ?? e.q.d) : e.q.d
-        if (typeof d !== 'number') continue
+        keys.push(key)
+        if (e.void || x.ch === 'voided' || typeof d !== 'number') continue
         const floor = (e.in as string[]).filter(id => this.sat[id] === x.team),
           who = bn ? floor : [x.pid]
         for (const id of who) {
@@ -764,6 +782,7 @@ export class Room {
           if (!tid) continue
           answers.push({
             ...tid,
+            key,
             sub: e.q.sub,
             d,
             ok: !!x.ok,
@@ -774,7 +793,21 @@ export class Room {
         }
       }
     }
-    if (answers.length) void this.team_('botans', { answers }).catch(() => {})
+    if (!keys.length) return
+    const squads = [...new Set(Object.values(this.satTid).map(t => t.squad))]
+    void this.team_('botans', { answers, keys, squads })
+      .then((j: any) => {
+        // the bots at the table play at their new ratings from the next question
+        for (const u of j?.bots || [])
+          for (const p of this.bots())
+            if (p.bot!.tid?.id === u.id && p.bot!.tid.squad === u.squad) {
+              p.bot!.level = u.level
+              p.bot!.sr = { ...p.bot!.sr, ...u.r }
+              p.elo = u.level
+              this.dirty = true
+            }
+      })
+      .catch(() => {})
   }
   tmo_: Record<number, T> = {}
 
@@ -1078,6 +1111,52 @@ export class Room {
         wf: x.wf,
         wi: x.wi,
         rel: x.rel,
+      })),
+    }
+  }
+  /**
+   * The question in progress, for the graphs, momentum and performance figures: they move as soon as a buzz is ruled on.
+   * It carries no question text and no answers, since the other team may still be able to answer.
+   */
+  liveEntry() {
+    if (!this.q || !this.qn || !this.ev.length || this.qlog.some(x => x.qn === this.qn)) return null
+    const q = this.q
+    return {
+      live: true,
+      // open: the toss-up can still be answered, so it doesn't count as a played question yet
+      open: !this.won && ['read', 'win', 'ans'].includes(this.st),
+      qn: this.qn,
+      per: this.half,
+      clk: this.clock,
+      clk0: this.clk0,
+      sub: q.sub,
+      d: q.d,
+      bd: q.bd,
+      dr: !!q.dr,
+      ai: !!q.ai,
+      choices: !!q.choices,
+      bc: !!bonusChoices(q),
+      bn: !!q.bn,
+      won: this.won,
+      in: this.whoIn(),
+      rt: this.teamR,
+      void: this.qVoid,
+      score: { ...this.score },
+      tuD: this.tuD,
+      bnD: this.bnD,
+      bto: this.tmo.some(x => x.kind === 'bn'),
+      ev: this.ev.map(x => ({
+        kind: x.kind,
+        team: x.team,
+        name: x.name,
+        seat: x.seat,
+        pid: x.pid,
+        ok: x.ok,
+        neg: x.neg,
+        ch: x.ch || null,
+        intr: x.intr,
+        early: x.early,
+        wf: x.wf,
       })),
     }
   }
@@ -1995,8 +2074,16 @@ export class Room {
     return !!p && (this.ps[p.id]?.neg || 0) > 0
   }
   /** `about` is who a neg in the line would refer to: the person spoken to, or the speaker for an apology. */
-  line(kind: Kind, to?: Pl | null, about = to) {
-    return say1(LINES[kind], this.used, nm(to), this.negged(about))
+  line(by: Pl, kind: Kind, to?: Pl | null, about = to) {
+    return say1(LINES[kind], this.used, nm(to), this.negged(about), this.standing(by))
+  }
+  /** Whether the speaker's team is ahead, so that nobody gloats from behind. */
+  standing(b: Pl): Standing {
+    const t = this.team(b)
+    if (!t) return 'even'
+    const a = this.score[t],
+      o = this.score[other(t)]
+    return a > o ? 'up' : a < o ? 'down' : 'even'
   }
   /** A bot says something at someone, which may turn into a long argument. Only one argument runs at a time. */
   provoke(b: Pl, to: Pl | null | undefined, kind: Kind, scope: 'main' | 'team', delay = 1200) {
@@ -2004,7 +2091,7 @@ export class Room {
     this.say(
       b,
       scope,
-      this.line(kind, to),
+      this.line(b, kind, to),
       delay,
       0,
       false,
@@ -2022,7 +2109,7 @@ export class Room {
     if (!can.length) return
     const next = target?.bot && can.includes(target) && Math.random() < 0.8 ? target : pick(can)
     const kind: Kind = scope === 'main' ? 'clap' : Math.random() < 0.55 ? 'defend' : 'teamClap'
-    this.say(next, scope, this.line(kind, from), 1300 + Math.random() * 1600, 0, false, { s, to: from.id })
+    this.say(next, scope, this.line(next, kind, from), 1300 + Math.random() * 1600, 0, false, { s, to: from.id })
   }
   /** Talk after something happens in the game: praise and blame between teammates, needling across the table. */
   banter(kind: 'tu' | 'neg' | 'miss' | 'bonusOk' | 'bonusNo' | 'over' | 'half', T: T, who?: Pl) {
@@ -2042,7 +2129,7 @@ export class Room {
       if (who?.bot && chance(0.6)) this.provoke(who, someone(f), 'brag', 'main')
       else if (chance(0.65)) {
         const m = one(T)
-        if (m) this.say(m, mates(T), this.line('nice', who), 1200)
+        if (m) this.say(m, mates(T), this.line(m, 'nice', who), 1200)
       }
       if (chance(0.4)) {
         const o = one(f)
@@ -2050,7 +2137,7 @@ export class Room {
       }
     } else if (kind === 'neg' || kind === 'miss') {
       const neg = kind === 'neg'
-      if (who?.bot && chance(neg ? 0.45 : 0.3)) this.say(who, mates(T), this.line('sorry', null, who), 900)
+      if (who?.bot && chance(neg ? 0.45 : 0.3)) this.say(who, mates(T), this.line(who, 'sorry', null, who), 900)
       if (who && chance(neg ? 0.5 : 0.28)) {
         const m = one(T)
         if (m) this.provoke(m, who, neg ? 'blame' : 'blameMiss', mates(T), 2000)
@@ -2062,7 +2149,7 @@ export class Room {
     } else if (kind === 'bonusOk') {
       if (chance(0.45)) {
         const m = one(T)
-        if (m) this.say(m, mates(T), this.line('bonusYay', this.cap(T)), 1000)
+        if (m) this.say(m, mates(T), this.line(m, 'bonusYay', this.cap(T)), 1000)
       }
     } else if (kind === 'bonusNo') {
       if (chance(0.55)) {
@@ -2107,7 +2194,10 @@ export class Room {
     const mine = this.team(b) === this.team(p),
       rule = HEARD.find(r => r.re.test(low)),
       pool = rule ? (mine ? rule.mate : rule.foe) : mine ? CHAT.mate : CHAT.foe
-    return say1(pool, this.used, nm(p), this.negged(p)).replace('{score}', this.scoreText(this.team(b)!))
+    return say1(pool, this.used, nm(p), this.negged(p), this.standing(b)).replace(
+      '{score}',
+      this.scoreText(this.team(b)!)
+    )
   }
   /** Now and then the AI writes the reply instead of a stock line. It is given the chat and the score, never a live answer. */
   aiReply(b: Pl, p: Pl, scope: 'main' | 'team', fallback: string, delay: number): boolean {
@@ -2119,15 +2209,19 @@ export class Room {
       ac = new AbortController(),
       to = setTimeout(() => ac.abort(), 5000)
     const negs = [...this.pl.values()].filter(x => this.negged(x)).map(x => nm(x))
-    void gemini(this.env, aiLine(nm(b), this.team(p) === t, nm(p), this.scoreText(t), this.chatLog, negs), {
-      json: true,
-      temp: 1,
-      maxTokens: 120,
-      signal: ac.signal,
-    })
+    void gemini(
+      this.env,
+      aiLine(nm(b), this.team(p) === t, nm(p), this.scoreText(t), this.chatLog, negs, this.standing(b)),
+      {
+        json: true,
+        temp: 1,
+        maxTokens: 120,
+        signal: ac.signal,
+      }
+    )
       .then(r => cleanLine(JSON.parse((r.match(/\{[\s\S]*\}/) || ['{}'])[0]).line))
-      // talk of a neg is dropped unless the person replied to has one
-      .then(line => (claimsNeg(line) && !this.negged(p) ? '' : line))
+      // talk of a neg is dropped unless the person replied to has one, and gloating unless the bot's team is ahead
+      .then(line => ((claimsNeg(line) && !this.negged(p)) || !fitsScore(line, this.standing(b)) ? '' : line))
       .catch(() => '')
       .then(line => {
         clearTimeout(to)
@@ -2338,7 +2432,7 @@ export class Room {
     const mine = this.team(b) === this.team(p),
       say = (line: string) => ({ scope, line })
     const heard = !asks && HEARD.slice(0, 1).find(r => r.re.test(low))
-    if (heard) return say(say1(mine ? heard.mate : heard.foe, this.used, nm(p), this.negged(p)))
+    if (heard) return say(say1(mine ? heard.mate : heard.foe, this.used, nm(p), this.negged(p), this.standing(b)))
     if (/\b(gg|good game)\b/.test(low)) return say(pick(REPLY.gg))
     if (/\b(good luck|glhf|gl)\b/.test(low)) return say(pick(REPLY.luck))
     if (/\b(good at|best subject|strong|mains?)\b/.test(low))
@@ -2348,7 +2442,7 @@ export class Room {
     if (/\b(wait|slow down|careful|hold|don'?t)\b/.test(low) && mine) return say(pick(REPLY.careful))
     if (/\b(thanks|thank you|ty|nice|great|good job)\b/.test(low)) return say(pick(REPLY.thanks))
     if (/\b(hi|hey|hello|yo)\b/.test(low) && !asks) return say(pick(REPLY.hi))
-    if (!mine) return say(pick(REPLY.rival))
+    if (!mine) return say(pick(REPLY.rival.filter(l => fitsScore(l, this.standing(b)))))
     if (asks) {
       if (this.st === 'bonus' && this.won === this.team(b) && this.q?.bn) {
         if (!this.bsug[b.id]) this.suggest()
@@ -2430,6 +2524,7 @@ export class Room {
     this.clearEnd()
     this.gone.clear()
     this.satTid = {}
+    this.botGame = crypto.randomUUID().slice(0, 8)
     this.subbed = {}
     this.press = []
     this.pressBusy = false
@@ -2900,6 +2995,7 @@ export class Room {
     )
   }
   afterGap() {
+    this.recordBots()
     if (this.endReq) return this.endEarly(this.endReq)
     if (this.clock <= 0) return this.endHalf()
     this.next()
@@ -3285,7 +3381,9 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
         left: this.tossupsLeft(),
         roll: rolls[n],
         mates: this.active(t).length,
-        style: b.bot!.style,
+        // a specialist plays its own subjects normally and holds back in the others
+        style:
+          b.bot!.style === 'specialist' ? (b.bot!.main?.includes(this.q.sub) ? 'balanced' : 'patient') : b.bot!.style,
       }))
       if (pl.mode !== 'none' && !pl.correct && !this.q.choices)
         void this.aiGuess(pl, this.q.tu, String(this.q.ans), this.q.ax || [])
@@ -3679,6 +3777,7 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
     const now = Date.now()
     this.all({
       t: 'state',
+      live: this.liveEntry(),
       scrim: this.scrim && { name: this.scrim.name, test: this.scrim.test, waiting: this.waitingFor() },
       phase: this.phase,
       half: this.half,
@@ -3784,7 +3883,8 @@ ${typedMC ? '' : '- Judge by meaning otherwise: an equivalent form, synonym, equ
         name: p.name,
         seat: p.seat,
         elo: p.elo,
-        sr: p.bot ? p.bot.sr : p.sr,
+        // a bot's subject ratings are never sent: finding its weak spots is part of playing it
+        sr: p.bot ? undefined : p.sr,
         bot: p.bot ? { level: p.bot.level, main: p.bot.main || [], style: p.bot.style || 'balanced' } : false,
         bench: !!p.bench,
       })),
