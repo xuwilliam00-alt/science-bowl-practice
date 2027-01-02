@@ -1,0 +1,412 @@
+.teams {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1180px;
+}
+.teams h1,
+.teams h3,
+.teams h4 {
+  margin: 0;
+}
+.teams .card {
+  margin: 0;
+}
+.tm-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tm-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.tm-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  gap: 12px;
+  align-items: start;
+}
+.tm-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.tm-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.tm-home .tm-two {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+.tm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.tm-card p {
+  margin: 0;
+}
+.tm-card > button,
+.tm-adv > button {
+  align-self: flex-start;
+}
+.tm-card form label,
+form.tm-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tm-stats {
+  display: grid;
+  gap: 10px;
+}
+.tm-stats.four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tm-stat b {
+  display: block;
+  font: 700 24px/1.2 var(--serif);
+  font-variant-numeric: tabular-nums;
+}
+.tm-stat .mu {
+  font-size: 12px;
+}
+.tm-table td,
+.tm-table th {
+  text-align: left;
+}
+.tm-table .num,
+.teams .num {
+  font-variant-numeric: tabular-nums;
+}
+.tm-low td {
+  color: var(--bad);
+  font-weight: 600;
+}
+.tm-sel td {
+  background: var(--sub);
+}
+.tm-best {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  font-weight: 700;
+}
+.tm-unsure {
+  font-style: italic;
+  color: var(--mu);
+}
+.tm-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bd);
+  margin-right: 6px;
+}
+.tm-dot.on {
+  background: var(--ok);
+}
+.tm-acts {
+  white-space: nowrap;
+}
+.tm-acts button {
+  margin-right: 8px;
+  font-size: 12.5px;
+}
+.tm-wrap {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.teams .row > button {
+  flex: none;
+}
+.teams .row > input {
+  flex: 1;
+  min-width: 0;
+}
+.teams .row > select {
+  width: auto;
+  flex: none;
+}
+.tm-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.tm-inline select {
+  width: auto;
+}
+.tm-seg {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tm-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  min-height: 420px;
+}
+.tm-chat-h {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.tm-on {
+  color: var(--ok);
+  font-weight: 600;
+  font-size: 13px;
+}
+.tm-pin {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--sub);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.tm-msgs {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 160px;
+}
+.tm-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tm-msg.own {
+  align-items: flex-end;
+}
+.tm-who {
+  font-size: 12.5px;
+}
+.tm-menu {
+  opacity: 0;
+  margin-left: 8px;
+}
+.tm-msg:hover .tm-menu,
+.tm-msg:focus-within .tm-menu {
+  opacity: 1;
+}
+.tm-menu button {
+  margin-right: 6px;
+  font-size: 12px;
+}
+@media (hover: none) {
+  .tm-menu {
+    opacity: 1;
+  }
+}
+.tm-msg.own .tm-bubble {
+  background: var(--btn);
+  color: var(--btn-tx);
+  border-radius: 10px;
+  padding: 7px 11px;
+}
+.tm-q,
+.tm-ready {
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-self: stretch;
+}
+.tm-q {
+  background: var(--sub);
+}
+.tm-sys {
+  font-size: 12px;
+  text-align: center;
+}
+.tm-serif {
+  font-family: var(--serif);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.tm-bars {
+  display: flex;
+  gap: 10px;
+  height: 110px;
+  align-items: flex-end;
+}
+.tm-bars > div {
+  flex: 1;
+  max-width: 34px;
+  height: 100%;
+  display: flex;
+  gap: 2px;
+  align-items: flex-end;
+}
+.tm-bars i {
+  flex: 1;
+  background: var(--ac);
+  border-radius: 2px 2px 0 0;
+}
+.tm-bars i.o {
+  background: var(--bd);
+}
+.tm-meter {
+  height: 7px;
+  border-radius: 4px;
+  background: var(--sub);
+  min-width: 120px;
+  overflow: hidden;
+}
+.tm-meter i {
+  display: block;
+  height: 100%;
+  background: var(--ac);
+}
+.tm-meter.bad i {
+  background: var(--bad);
+}
+.tm-seats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.teams button.tm-seat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+  background: var(--sub);
+  cursor: grab;
+}
+.teams button.tm-seat b {
+  font-family: var(--serif);
+  font-size: 18px;
+}
+.teams button.tm-seat.sel {
+  outline: 2px solid var(--ac);
+}
+.tm-adv {
+  border-top: 1px solid var(--bd);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tm-tag {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font: 600 11px/1.6 var(--sans, inherit);
+  padding: 0 8px;
+  vertical-align: middle;
+}
+.tm-tag.cost {
+  color: var(--bad);
+}
+.tm-tag.pattern {
+  color: var(--warn);
+}
+.tm-tag.gain {
+  color: var(--ok);
+}
+.tm-tag.ai {
+  color: var(--ac);
+}
+.tm-ai {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.tm-ai .tm-card > button {
+  align-self: stretch;
+}
+.tm-answer {
+  white-space: pre-line;
+}
+@media (max-width: 1100px) {
+  .tm-home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tm-chat {
+    position: static;
+    max-height: 520px;
+  }
+}
+@media (max-width: 700px) {
+  .tm-stats.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ai-p {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) 74px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  border: 0;
+  border-top: 1px solid var(--bd);
+  margin: 0;
+  padding: 8px 0 0;
+}
+.ai-p input,
+.ai-p select {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 700px) {
+  .ai-p {
+    grid-template-columns: minmax(0, 1fr) 80px;
+  }
+}
+.teams button.link {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 2px 0;
+  text-decoration: underline;
+  font-size: 12.5px;
+  align-self: flex-start;
+  color: inherit;
+}
+.tm-pin button {
+  flex: none;
+}
+.tm-table th,
+.tm-table td {
+  white-space: nowrap;
+}
+.tm-table td:first-child {
+  white-space: nowrap;
+}
+.tm-acts button.link {
+  margin-right: 12px;
+}
+.row.tm-chips > * {
+  flex: 0 0 auto;
+}
+.row.tm-bot {
+  border-top: 1px solid var(--bd);
+  padding-top: 8px;
+}
+.row.tm-bot > .tm-botname {
+  flex: 1 0 100%;
+}
+.row.tm-bot > select {
+  flex: 1 1 130px;
+}
+.row.tm-bot > button {
+  flex: 0 0 auto;
+}

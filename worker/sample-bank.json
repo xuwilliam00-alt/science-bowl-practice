@@ -1,0 +1,121 @@
+{
+  "subjects": [
+    "math",
+    "physics",
+    "biology",
+    "chemistry",
+    "earth-space",
+    "energy"
+  ],
+  "meta": {
+    "Sample packet 1": {
+      "src": "Sample Set",
+      "year": "2026",
+      "set": "Set 1",
+      "rnd": "Round 1"
+    }
+  },
+  "notes": {
+    "Sample packet 1": "Example packet for checking the format."
+  },
+  "qs": [
+    {
+      "sub": "biology",
+      "topic": "Cell organelles",
+      "tu": "Name the organelle, found in plant cells but not animal cells, in which the light-dependent reactions of photosynthesis occur on the thylakoid membranes.",
+      "ans": "CHLOROPLAST",
+      "ax": [
+        "CHLOROPLASTS"
+      ],
+      "nx": [
+        "MITOCHONDRION"
+      ],
+      "bn": "Multiple choice: which pigment mainly absorbs red and blue light in the thylakoid? W) Chlorophyll a X) Carotene Y) Xanthophyll Z) Anthocyanin",
+      "bc": {
+        "W": "Chlorophyll a",
+        "X": "Carotene",
+        "Y": "Xanthophyll",
+        "Z": "Anthocyanin"
+      },
+      "ba": "W",
+      "d": 3.5,
+      "bd": 4,
+      "dr": true,
+      "eb": "Name the organelle, found in plant cells but not animal cells, in which the light-dependent reactions",
+      "ex": "The light-dependent reactions happen on the thylakoid membranes inside chloroplasts.",
+      "pk": "Sample packet 1",
+      "ord": 100,
+      "bt": "Photosynthesis pigments"
+    },
+    {
+      "sub": "math",
+      "topic": "Quadratics",
+      "tu": "What is the sum of the roots of the quadratic equation 2x squared minus 10x plus 7 equals 0?",
+      "ans": "5",
+      "d": 4,
+      "dr": true,
+      "eb": "What is the sum of the roots of the quadratic equation 2x squared minus 10x plus 7",
+      "pk": "Sample packet 1",
+      "ord": 200
+    },
+    {
+      "sub": "math",
+      "topic": "Geometry",
+      "tu": "What is the area of a circle with radius 3, in terms of pi?",
+      "ans": "9 PI",
+      "ax": [
+        "9π"
+      ],
+      "bn": "What is the circumference of that same circle, in terms of pi?",
+      "ba": "6 PI",
+      "bx": [
+        "6π"
+      ],
+      "bt": "Circle measurement",
+      "d": 2.5,
+      "bd": 3,
+      "dr": true,
+      "eb": "What is the area of a circle with radius 3,",
+      "pk": "Sample packet 1",
+      "ord": 250
+    },
+    {
+      "sub": "physics",
+      "topic": "Mechanics",
+      "tu": "A 2 kilogram block slides down a frictionless incline of height 5 meters. To the nearest meter per second, what is its speed at the bottom?",
+      "ans": "10",
+      "d": 5,
+      "dr": true,
+      "eb": "A 2 kilogram block slides down a frictionless incline of height 5 meters. To the nearest meter per second,",
+      "pk": "Sample packet 1",
+      "ord": 300
+    },
+    {
+      "sub": "chemistry",
+      "topic": "Acids and bases",
+      "tu": "According to the Bronsted-Lowry definition, a base is which of the following?",
+      "choices": {
+        "W": "Electron pair acceptor",
+        "X": "Proton acceptor",
+        "Y": "Proton donor",
+        "Z": "Hydroxide donor"
+      },
+      "ans": "X",
+      "d": 3,
+      "dr": true,
+      "pk": "Sample packet 1",
+      "ord": 400
+    },
+    {
+      "sub": "earth-space",
+      "topic": "Astronomy",
+      "tu": "Name the dwarf planet in the Kuiper belt, discovered in 1930 and long considered the ninth planet.",
+      "ans": "PLUTO",
+      "d": 2,
+      "dr": true,
+      "eb": "Name the dwarf planet in the Kuiper belt, discovered in 1930",
+      "pk": "Sample packet 1",
+      "ord": 500
+    }
+  ]
+}
